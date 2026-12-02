@@ -109,12 +109,8 @@ later changes to the note stop resume rather than overwrite it. Work on a draft 
 one CLI session at a time. Drafts are local working files ignored by Git; published
 notes and assertions remain in their normal authoritative stores.
 
-For quick prose-only capture use `knot add --writing-only`. For an existing note,
-`save --navigation FILE --expected REVISION_IRI` updates navigation through the same
-revision API. The JSON object has `themes` (`id`, `label`), `links` (`note`, `reason`)
-and `declarations` (`id`, `label`, `type`, `quote`, `offset`) lists. An empty list
-clears that category; omitted `--navigation` retains it. Declaration quotes must
-still match the body. Original revision manifests are never rewritten.
+For quick prose-only capture use `knot add --writing-only`. Use the [navigation
+contract](#themes-links-and-declarations) to add or update selections from a file.
 
 To write a separate interpretation of saved sources, use `knot curate`. It guides
 source and passage selection before returning to this entity and relationship
@@ -129,8 +125,9 @@ preferred CLI agent in this repository and ask it to carry out that task file.
 KNOT does not start an agent, call a model endpoint or require a local model.
 
 The handoff identifies the dataset, logical note, immutable revision and body hash.
-It asks the agent to search existing knowledge, preserve your source writing, and
-create useful source-backed relationships through the existing APIs. New substantive
+It asks the agent to search existing knowledge, preserve your source writing,
+associate resolved entities, declare distinct source-backed referents where useful,
+and create source-backed relationships through the existing APIs. New substantive
 claims remain Unreviewed; ambiguous connections stay as questions. It does not
 authorise acceptance, access changes or historical cleanup.
 
@@ -195,6 +192,28 @@ The [CLI design](../design_decisions/0025-owner-local-note-cli.md) records the t
 
 ## Themes, links and declarations
 
-The versioned `navigation` object is described above under guided capture. For the
-revision model and programmatic operations, see the [Python API](reference/python-api.md).
-For derived notes and claims, see [curation](curation.md).
+Use `--navigation FILE` with `just notes add` or `just notes save` to set the
+note's versioned navigation metadata. The JSON object contains all three lists:
+
+- `themes` entries contain `id` and `label` from the theme catalogue.
+- `links` entries contain an existing note IRI in `note` and an explanation in `reason`.
+- `declarations` entries contain a fresh `urn:knot:entity:<uuid>` ID in `id`, a
+  specific `label`, a supported `type`, and an
+  exact `quote` from the note body with its zero-based Unicode character `offset`.
+  The declaration itself connects the new entity to the note. Use `--entity` or
+  `entities` to connect to a resolved existing IRI. [Supported types](../src/knot/shared/vocabulary.py)
+
+For an existing note, read its current revision and start from its saved `navigation`
+object, or start with three empty lists for a note without navigation. Retain the
+entries you want to keep. An empty list clears its category. Omitting `--navigation`
+preserves the whole object. Use the same body bytes for a metadata-only update:
+
+```sh
+just notes show NOTE_IRI --revision REVISION_IRI --body-only > /tmp/knot-body.md
+just notes save NOTE_IRI /tmp/knot-body.md --expected REVISION_IRI --navigation FILE --agent AGENT
+```
+
+All declaration quotes must match the body being saved at the stated offsets.
+Read back the saved revision and verify the entity appears in lookup. See the
+[Python API](reference/python-api.md) for programmatic operations and the
+[curation guide](curation.md) for substantive claims.

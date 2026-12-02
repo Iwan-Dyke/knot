@@ -119,7 +119,10 @@ def register_owner_tools(server, root, ceiling, *, allow_review):
         limit: Limit = 20,
     ) -> str:
         """Discover authoring vocabulary, themes, metadata shapes and permissions.
-        Existing theme definitions are operator-managed. Do not infer identity from labels.
+        Search for existing identities first. For a new declaration, use the entity ID from
+        knot_identifiers, a specific label, and the narrowest supported type from entity_types.
+        A declaration links its entity to the note. Save it before publishing relationships that
+        use its ID. Existing theme definitions are operator-managed.
         """
         if section == 'themes':
             return page(theme_choices(root), offset, limit)
@@ -167,11 +170,12 @@ def register_owner_tools(server, root, ceiling, *, allow_review):
                         }
                     ],
                 },
-                'workflow': 'Search first. Capture exact source writing. Use note navigation for themes, '
-                'links and source-backed new entities. Curated prose needs separate authorship and derivation. '
-                'Construct exact pins, check candidates, inspect warnings, then publish Unreviewed. '
-                'Use note_read/history for full source text. Rebuild organisation after graph changes. '
-                'Review requires separate user authorisation and startup permission.',
+                'workflow': 'Search names and aliases first. Associate existing IRIs in metadata.entities. '
+                'Declare new referents in metadata.navigation.declarations with an exact body quote at '
+                'its zero-based Unicode character offset. Capture sources exactly. Curated notes need '
+                'separate authorship and derivation. Pin evidence, check candidate warnings, publish '
+                'Unreviewed, and rebuild organisation after graph changes. Review requires user '
+                'authorisation and startup permission.',
                 'boundaries': 'No arbitrary paths, shell commands, grants, archive imports or identity merges. '
                 'Theme definitions and identity reviews remain operator-managed file workflows.',
             }
@@ -278,8 +282,10 @@ def register_owner_tools(server, root, ceiling, *, allow_review):
     ) -> str:
         """Capture exact writing using a reserved note UUID from knot_identifiers.
         Same ID and same creation inputs safely replay; conflicting retries fail. Metadata can
-        include author, title, kind, entities, navigation and curated derivation. Search identities
-        before creating declarations. No automatic claim acceptance or access-grant changes.
+        include author, title, kind and curated derivation. After lookup, put existing entity IRIs
+        in metadata.entities and new source-backed referents in metadata.navigation.declarations.
+        See knot_catalogue for the declaration fields and supported types.
+        Claim acceptance and access grants have separate workflows.
         """
         metadata = _metadata(metadata)
         if not agent.strip():
@@ -326,7 +332,8 @@ def register_owner_tools(server, root, ceiling, *, allow_review):
     ) -> str:
         """Revise a note with optimistic concurrency. Read the current note first and supply its
         revision as expected. Omitted body/metadata are retained; explicit null clears nullable fields.
-        To change navigation supply its full object; empty lists clear selections. Exact old revisions
+        Supply the full entities list or navigation object when changing it. Empty lists clear
+        selections. Use knot_catalogue for new declaration fields. Exact old revisions
         remain readable. A timeout requires reading the head before retrying; never force stale writes.
         """
         metadata = _metadata(metadata)

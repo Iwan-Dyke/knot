@@ -97,10 +97,10 @@ or accepted. The CLI supports resumable drafts; a general external-editor workin
 is not implemented. Drafts are not committed note revisions.
 
 `navigation` records themes, explained note links and source-backed entity
-declarations; see the [navigation contract](../notes.md#guided-capture). Omitting it
-on save retains the existing navigation. To clear a category, supply its empty list
-alongside the other categories you want to retain. These connections never accept
-claims or resolve identities by matching labels.
+declarations. Omitting it on save retains the existing navigation. To clear a
+category, supply its empty list alongside the other categories you want to retain.
+These connections never accept claims or resolve identities by matching labels.
+See the [navigation contract](../notes.md#themes-links-and-declarations).
 
 Native notes use the existing bounded retrieval API:
 

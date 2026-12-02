@@ -205,7 +205,10 @@ def create_server(
             + (
                 ' Owner authoring is enabled. Start with knot_catalogue for vocabulary and workflow, '
                 'and knot_identifiers for stable IDs/current time. Use explicit user instructions '
-                'for capture and curation. Publish source-backed candidates as Unreviewed. '
+                'for capture and curation. Search names and aliases before adding an entity. '
+                'Use metadata.entities to associate existing IRIs and metadata.navigation.declarations '
+                'for new referents supported by an exact note quotation. Follow knot_catalogue for '
+                'the declaration fields and update workflow. Publish source-backed candidates as Unreviewed. '
                 "A tool being enabled is not permission to accept claims on the owner's behalf."
                 if allow_write
                 else ' This server is read-only; authoring tools are not enabled.'

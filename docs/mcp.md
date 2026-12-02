@@ -63,10 +63,20 @@ messages, not interactive note wizards.
 | Integrity diagnostics and organisation | `knot_quality`, `knot_organise` |
 | Explicit assertion review, when separately enabled | `knot_review_decide` |
 
-Lookup and retrieval remain available. `knot_catalogue` describes metadata and the
-navigation object used for themes, explained note links and new source-backed
-entity declarations. Use existing identities when supported. Curated notes remain
-separate from their source and require author/agent and verified derivation pins.
+Use `knot_lookup` to search existing names and aliases first. Put resolved existing
+IRIs in `metadata.entities`. For a distinct new referent, use
+`metadata.navigation.declarations` with the `entity` ID from `knot_identifiers`, a
+specific label, a supported type from `knot_catalogue`, and an exact quote with its
+zero-based Unicode character offset in the note body. The declaration associates
+the entity with that note. See the [navigation contract](notes.md#themes-links-and-declarations).
+
+To add either kind of metadata to a saved note, read the head and pass its revision
+as `expected` to `knot_note_update`. Omit `body` for a metadata-only update. If you
+supply `entities`, send the full list. If you supply `navigation`, send all three
+lists and carry forward entries you want to keep. Save new declarations before
+publishing relationships that use their IDs. Read back the saved metadata and
+verify the entity in `knot_lookup`. Curated notes remain separate from their source
+and require author/agent and verified derivation pins.
 
 Capture uses a reserved note ID from `knot_identifiers`: retain it, the original
 body and metadata on retry. Identical retries return the original creation receipt;

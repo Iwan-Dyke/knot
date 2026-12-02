@@ -24,8 +24,9 @@ For MCP authoring, inspect `knot_catalogue` and tool availability first. Use
 `knot_identifiers` for new IDs and the actual time; retain IDs on retries. Capture
 with `knot_note_create`, revise with `knot_note_update` and the last observed revision,
 and build exact evidence through `knot_source_pin`. Check candidate warnings before
-`knot_candidate_publish`; new assertions remain Unreviewed. Note themes, links and
-entity declarations use the versioned `navigation` metadata described in [the notes guide](docs/notes.md).
+`knot_candidate_publish`; new assertions remain Unreviewed. Use `metadata.entities`
+for resolved existing IRIs and `metadata.navigation.declarations` for new
+source-backed referents. See the [navigation contract](docs/notes.md#themes-links-and-declarations).
 Call `knot_organise` after assertion changes and `knot_quality` to verify integrity.
 Tool availability does not authorise accepting claims, impersonating the owner as
 reviewer, merging identities or changing access. Scoped read grants cannot enable
@@ -193,6 +194,16 @@ Use the entity section of the [curation standard](design_decisions/0030-continuo
 and the detailed [naming conventions in ADR 0028](design_decisions/0028-meaningful-entity-names-and-value-presentation.md).
 Check the referent, existing identities, alternative note/literal representation,
 independent name meaning, type and granularity before creating a node.
+
+Associate a resolved existing entity with `--entity EXISTING_IRI` or the
+`entities` field. For a distinct new referent, add a `navigation.declarations`
+entry with a fresh `urn:knot:entity:<uuid>` ID, a specific `label`, the narrowest
+supported `type`, and an exact `quote` from the saved body with its zero-based
+Unicode character `offset`. The declaration links the entity to its note. For
+metadata-only changes, preserve the body and save against the observed revision.
+When supplying `entities` or `navigation`, carry forward the entries you want to
+retain. Save the declaration before publishing any relationship that uses its ID.
+Read the saved revision back and check the entity in lookup.
 
 Keep stable IRIs. Apply a supported display correction through
 `data/curation/entity-labels.json` with verified source pins and historical aliases;

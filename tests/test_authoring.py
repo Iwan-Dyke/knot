@@ -30,6 +30,8 @@ class AuthoringTests(unittest.TestCase):
         self.assertIn(saved['revision'], task)
         self.assertIn(saved['body_sha256'], task)
         self.assertIn('Unreviewed', task)
+        self.assertIn('--entity', task)
+        self.assertIn('navigation.declarations', task)
         self.assertFalse((self.root / 'graph/additions.trig').exists())
 
     def setUp(self):

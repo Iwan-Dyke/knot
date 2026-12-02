@@ -103,8 +103,12 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(history['items']), 2)
 
     async def test_navigation_entity_creation_retry_and_curated_provenance(self):
-        server = create_server(self.root, AccessScope.all(), allow_write=True)
+        server = create_server(self.root, AccessScope.all(), allow_write=True, max_chars=2048)
         async with Client(server, cache=None, read_timeout_seconds=10) as client:
+            self.assertIn('metadata.entities', client.instructions)
+            self.assertIn('metadata.navigation.declarations', client.instructions)
+            catalogue = await self.call(client, 'knot_catalogue', {})
+            self.assertIn('zero-based Unicode character offset', catalogue['workflow'])
             ids = await self.call(client, 'knot_identifiers', {})
             request = {
                 'note': ids['note'],
@@ -157,6 +161,39 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
             current = await self.call(client, 'knot_note_read', {'note': source['note']})
             self.assertEqual(current['revision'], source['revision'])
             self.assertNotEqual(curated['note'], source['note'])
+
+            new_ids = await self.call(client, 'knot_identifiers', {})
+            body = 'λ. A second concept.'
+            saved = await self.call(
+                client,
+                'knot_note_create',
+                {'note': new_ids['note'], 'body': body, 'agent': 'Test'},
+            )
+            declaration = {
+                'id': new_ids['entity'],
+                'label': 'Second concept',
+                'type': 'Concept',
+                'quote': 'A second concept',
+                'offset': 3,
+            }
+            updated = await self.call(
+                client,
+                'knot_note_update',
+                {
+                    'note': saved['note'],
+                    'expected': saved['revision'],
+                    'agent': 'Test',
+                    'metadata': {
+                        'entities': [ids['entity']],
+                        'navigation': {'themes': [], 'links': [], 'declarations': [declaration]},
+                    },
+                },
+            )
+            self.assertNotEqual(updated['revision'], saved['revision'])
+            self.assertEqual(updated['body_sha256'], saved['body_sha256'])
+            current = await self.call(client, 'knot_note_read', {'note': saved['note']})
+            self.assertEqual(current['entities'], [ids['entity']])
+            self.assertEqual(current['navigation']['declarations'], [declaration])
 
     async def test_chunks_respect_wire_budget_and_reject_metadata_paths(self):
         from knot.mcp_server import result_size
