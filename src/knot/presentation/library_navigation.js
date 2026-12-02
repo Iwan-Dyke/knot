@@ -13,6 +13,9 @@ const LibraryNavigation = (() => {
           view: route.view,
           id: route.id ?? manual?.id ?? null,
           revision: route.revision ?? (route.view === 'library' ? manual?.revision : null) ?? null,
+          ...(route.view === 'graph' && (route.map || (!route.id && manual?.map))
+            ? { map: route.map || manual.map }
+            : {}),
           ...modelRoutes.folderPath(
             route.id || route.folder || route.view !== 'library' ? route : manual,
           ),
@@ -25,6 +28,7 @@ const LibraryNavigation = (() => {
         view: route.view || current.view,
         id: route.id ?? null,
         revision: route.revision || null,
+        ...(route.view === 'graph' && route.map ? { map: route.map } : {}),
         ...modelRoutes.folderPath(route),
       },
     };
@@ -110,6 +114,7 @@ const LibraryNavigation = (() => {
       } else if (
         focus ||
         (selection.view === 'graph' &&
+          !selection.map &&
           selection.id &&
           ((!graph.seed && !graph.full) ||
             (previous.view === 'library' &&
@@ -121,12 +126,15 @@ const LibraryNavigation = (() => {
           expanded: [],
           collapsed: [],
           preferred: [],
+          extra: 0,
+          inspected: null,
           full: false,
           positions: {},
           camera: null,
         });
       }
       if (
+        previous.map !== selection.map ||
         previous.id !== selection.id ||
         previous.folder !== selection.folder ||
         previous.group !== selection.group
@@ -134,8 +142,14 @@ const LibraryNavigation = (() => {
         resetScroll(selection.view);
       paint();
       save();
-      const target = selection.view === 'idle' ? $('idle-toggle') : $('selection-title');
-      target.tabIndex = selection.view === 'idle' ? 0 : -1;
+      const target =
+        selection.view === 'idle'
+          ? $('idle-toggle')
+          : (selection.map &&
+              ($('network-map').querySelector('.map-landmark[aria-current="true"]') ||
+                $('network-map').querySelector('h2'))) ||
+            $('selection-title');
+      if (target.tagName !== 'A') target.tabIndex = selection.view === 'idle' ? 0 : -1;
       target.focus({ preventScroll: true });
     }
     function exitIdle() {
@@ -145,6 +159,7 @@ const LibraryNavigation = (() => {
       else navigate(idleReturn?.selection || { view: 'graph' });
     }
     function restore() {
+      const previous = selection;
       const leavingIdle = leaveIdle();
       restoring = true;
       const saved =
@@ -177,6 +192,8 @@ const LibraryNavigation = (() => {
           expanded: [],
           collapsed: [],
           preferred: [],
+          extra: 0,
+          inspected: null,
           hops: 1,
         });
       }
@@ -185,6 +202,17 @@ const LibraryNavigation = (() => {
       restoring = false;
       save();
       if (leavingIdle) restoreFocus();
+      else if (selection.map) {
+        const map = $('network-map');
+        const landmark = [...map.querySelectorAll('.map-landmark')].find(
+          (link) => link.hash === LibraryModel.hash(previous),
+        );
+        (
+          landmark ||
+          map.querySelector('details[open] summary, .map-landmark[aria-current="true"]') ||
+          $('whole-map')
+        ).focus({ preventScroll: true });
+      }
     }
     window.addEventListener('popstate', restore);
     window.addEventListener('hashchange', () => {
@@ -202,6 +230,7 @@ const LibraryNavigation = (() => {
           id: manual?.id,
           revision: view === 'library' ? manual?.revision : null,
           ...(view === 'library' ? modelRoutes.folderPath(manual) : {}),
+          ...(view === 'graph' && manual?.map ? { map: manual.map } : {}),
         });
       },
       get selection() {

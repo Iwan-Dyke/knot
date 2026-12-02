@@ -212,7 +212,7 @@ const LibraryModel = (() => {
         expanded = new Set(state.expanded || []),
         collapsed = new Set(state.collapsed || []);
       const omitted = new Set(),
-        priorities = new Set(state.preferred || []);
+        priorities = new Map((state.preferred || []).map((id, i) => [id, i]));
       for (let i = 0; i < queue.length; i++) {
         const id = queue[i],
           depth = reached.get(id);
@@ -221,18 +221,21 @@ const LibraryModel = (() => {
           const an = a.from === id ? a.to : a.from,
             bn = b.from === id ? b.to : b.from;
           return (
-            Number(priorities.has(bn)) - Number(priorities.has(an)) ||
+            (priorities.get(an) ?? Infinity) - (priorities.get(bn) ?? Infinity) ||
             an.localeCompare(bn) ||
             a.id.localeCompare(b.id)
           );
         });
+        let added = 0;
         for (const e of neighbours) {
           const other = e.from === id ? e.to : e.from;
           if (reached.has(other)) continue;
-          if (reached.size >= limits.nodes) {
+          if (reached.size >= limits.nodes || added >= (limits.branch ?? Infinity)) {
             omitted.add(other);
             continue;
           }
+          omitted.delete(other);
+          added++;
           reached.set(other, depth + 1);
           queue.push(other);
           tree.add(e.id);
@@ -240,7 +243,10 @@ const LibraryModel = (() => {
       }
       const all = connections.filter((e) => reached.has(e.from) && reached.has(e.to));
       all.sort(
-        (a, b) => Number(tree.has(b.id)) - Number(tree.has(a.id)) || a.id.localeCompare(b.id),
+        (a, b) =>
+          Number(b.id === state.inspected) - Number(a.id === state.inspected) ||
+          Number(tree.has(b.id)) - Number(tree.has(a.id)) ||
+          a.id.localeCompare(b.id),
       );
       return {
         nodes: [...reached.keys()].map((id) => byId.get(id)),
@@ -274,6 +280,7 @@ const LibraryModel = (() => {
       view: ['library', 'idle'].includes(params.get('view')) ? params.get('view') : 'graph',
       id: hash ? params.get('id') : initialRecord,
       revision: params.get('revision'),
+      ...(params.get('view') === 'graph' && params.get('map') ? { map: params.get('map') } : {}),
       ...folderPath({
         view: params.get('view'),
         folder: params.get('folder'),
@@ -288,6 +295,7 @@ const LibraryModel = (() => {
   function hash(selection) {
     const params = new URLSearchParams({ view: selection.view });
     if (selection.id) params.set('id', selection.id);
+    if (selection.view === 'graph' && selection.map) params.set('map', selection.map);
     if (selection.revision) params.set('revision', selection.revision);
     for (const [key, value] of Object.entries(folderPath(selection))) params.set(key, value);
     return '#' + params;

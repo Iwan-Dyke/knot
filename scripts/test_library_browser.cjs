@@ -329,44 +329,145 @@ async function checkDenseFocus(page, folder) {
   );
   await page.goto(pathToFileURL(output).href);
   await page.evaluate((id) => knotLibrary.navigate({ view: 'graph', id }, { focus: true }), root);
-  assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 100);
-  assert.ok(await page.evaluate(() => knotLibrary.graph.visible.omitted > 0));
-  await page.evaluate(() => {
-    window.overlaps = () => {
-      const network = knotLibrary.graph.network;
-      const boxes = knotLibrary.graph.visible.nodes.map((n) => network.getBoundingBox(n.id));
-      return boxes.reduce(
-        (count, a, i) =>
-          count +
-          boxes
-            .slice(i + 1)
-            .filter(
-              (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
-            ).length,
-        0,
-      );
+  const shown = () => page.evaluate(() => knotLibrary.graph.visible.nodes.length);
+  assert.equal(await shown(), 11);
+  await page.locator('#show-neighbours').click();
+  assert.equal(await shown(), 19);
+  const list = page.locator('#connection-list');
+  await list.getByRole('button', { name: 'Next' }).click();
+  const include = list.getByRole('button', { name: 'Include' }).first();
+  await include.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'branch');
+  assert.ok(await list.getByText('101–120 of 120').isVisible());
+  const outside = list
+    .locator('.connection')
+    .filter({ has: page.getByRole('button', { name: 'Include' }) })
+    .first();
+  const chosen = await outside.getAttribute('data-edge');
+  await outside.getByRole('button', { name: 'Inspect' }).click();
+  assert.ok(
+    await page.evaluate(
+      (id) => knotLibrary.graph.network.body.data.edges.get(id)?.width === 4,
+      chosen,
+    ),
+  );
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  assert.equal(
+    await page.evaluate(() => document.activeElement.closest('.connection')?.dataset.edge),
+    chosen,
+  );
+  await page.locator('#whole-map').click();
+  const map = page.locator('#network-map');
+  assert.match(await map.locator('.map-summary').innerText(), /121 records · 120 connections/);
+  const overview = page.url();
+  const stage = map.locator('.map-stage');
+  // A burst of input must share a display frame and stop painting once settled.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const sampleWheel = () =>
+    stage.evaluate(async (s) => {
+      const ctx = s.querySelector('canvas').getContext('2d'),
+        clear = ctx.clearRect;
+      let paints = 0;
+      ctx.clearRect = function (...args) {
+        paints++;
+        return clear.apply(this, args);
+      };
+      try {
+        const r = s.getBoundingClientRect();
+        for (let i = 0; i < 8; i++)
+          s.dispatchEvent(
+            new WheelEvent('wheel', {
+              deltaY: -10,
+              clientX: r.x + r.width / 2,
+              clientY: r.y + r.height / 2,
+              cancelable: true,
+            }),
+          );
+        const sync = paints;
+        await new Promise(requestAnimationFrame);
+        const first = paints;
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        const settled = paints;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return { sync, first, settled, final: paints };
+      } finally {
+        ctx.clearRect = clear;
+      }
+    });
+  const motion = await sampleWheel();
+  assert.equal(motion.sync, 0);
+  assert.equal(motion.first, 1);
+  assert.ok(motion.settled > motion.first, 'Normal wheel input eases across frames');
+  assert.equal(motion.final, motion.settled);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const reduced = await sampleWheel();
+  assert.deepEqual(
+    reduced,
+    { sync: 0, first: 1, settled: 1, final: 1 },
+    'Reduced motion applies the whole gesture in one frame',
+  );
+  await map.getByRole('button', { name: 'Fit whole graph' }).click();
+  const home = await page.evaluate(() => knotLibrary.graph.getState().mapOpen.camera);
+  const camera = () => page.evaluate(() => knotLibrary.graph.getState().mapOpen.camera);
+  // Compare the drawn node centres in overview coordinates. Zoom can also
+  // take peripheral records outside the viewport, so a total alone is insufficient.
+  await stage.evaluate((s) => {
+    const ctx = s.querySelector('canvas').getContext('2d'),
+      original = ctx.arc;
+    s.centres = [];
+    ctx.arc = function (x, y, ...args) {
+      s.centres.push([x - s.clientWidth / 2, y - s.clientHeight / 2]);
+      return original.call(this, x, y, ...args);
     };
   });
-  const before = await page.evaluate(() => overlaps());
-  assert.ok(before > 0, 'The dense radial fixture reproduces overlapping labels');
-  await page.evaluate(() => {
-    window.layoutSettled = false;
-    knotLibrary.graph.network.once('stabilized', () => (window.layoutSettled = true));
-  });
-  await page.locator('#layout-toggle').click();
-  await page.waitForFunction(() => window.layoutSettled);
-  await page.locator('#layout-toggle').click();
+  await map.getByRole('button', { name: 'Fit whole graph' }).click();
+  const drawn = () =>
+    stage.evaluate(async (s) => {
+      await new Promise(requestAnimationFrame);
+      return s.centres.splice(0);
+    });
+  const before = await drawn();
+  await map.getByRole('button', { name: 'Zoom in' }).click();
+  assert.equal(page.url(), overview);
+  const after = await drawn();
+  const radius = (await camera()).radius;
   assert.ok(
-    (await page.evaluate(() => overlaps())) < before / 5,
-    'Settled focused forces leave room between the dense fixture labels',
+    after.some(([x, y]) =>
+      before.every(([a, b]) => Math.hypot(x * radius - a, y * radius - b) > 0.5),
+    ),
+    'Zoom reveals previously crowded records at stable world coordinates',
   );
-  assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 100);
-  assert.equal(await page.locator('#focused-graph').getAttribute('aria-pressed'), 'true');
-  await page.locator('#graph-fit').click();
-  await page.screenshot({ path: path.join(folder, 'focused-live-dense.png') });
-  console.log(
-    `Dense focused layout: ${before} overlapping label pairs -> ${await page.evaluate(() => overlaps())}`,
-  );
+  await stage.focus();
+  await page.keyboard.press('ArrowRight');
+  assert.ok((await camera()).x > home.x);
+  await page.keyboard.press('Home');
+  assert.deepEqual(await camera(), home);
+  const bounds = await stage.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width * 0.6, bounds.y + bounds.height / 2);
+  await page.mouse.wheel(0, -160);
+  await page.waitForFunction(() => knotLibrary.graph.getState().mapOpen.camera.radius < 1);
+  assert.ok((await camera()).x > home.x, 'Wheel zoom follows the pointer');
+  await map.getByRole('button', { name: 'Fit whole graph' }).click();
+  await map.locator('.map-landmark').first().click();
+  assert.notEqual(page.url(), overview);
+  await page.goBack();
+  assert.equal(page.url(), overview);
+  assert.ok(await map.locator('.map-landmark:focus').count());
+  await page.locator('#knowledge-search').fill('Synthetic connected project 119');
+  const result = page.locator('#search-results .record-choice').first();
+  await result.click();
+  assert.ok(await map.locator('.map-landmark[aria-current=true]').isVisible());
+  await map.getByRole('button', { name: 'Explore this record' }).click();
+  assert.equal(await page.evaluate(() => knotLibrary.selection.map), undefined);
+  await list.getByRole('button', { name: 'Inspect' }).first().click();
+  assert.ok(await page.locator('#active-relationship').isVisible());
+  await page.goBack();
+  assert.ok(await map.locator('.map-landmark[aria-current=true]').isVisible());
+  await map.getByRole('link', { name: 'Return to overview' }).click();
+  await page.screenshot({ path: path.join(folder, 'whole-map.png') });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  console.log('Dense branch disclosure, map landmarks, accessible inspection and history passed.');
 }
 
 async function main() {
@@ -411,13 +512,19 @@ async function main() {
     }
     await page.goto(pathToFileURL(path.join(folder, 'library.html')).href);
     await page.waitForFunction(() => window.knotLibrary);
+    if (process.argv.includes('--map-only')) {
+      await checkDenseFocus(page, folder);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(requests, []);
+      return;
+    }
     assert.equal(await page.locator('#view-graph').getAttribute('aria-pressed'), 'true');
     assert.equal(
       await page.locator('#node-spacing').isVisible(),
-      true,
-      'Spacing is available in Focused mode before choosing a record',
+      false,
+      'Graph layout controls appear after there is a graph to adjust',
     );
-    assert.equal(await page.locator('#layout-toggle').isVisible(), true);
+    assert.equal(await page.locator('#context-panel').isVisible(), false);
     assert.equal(await page.locator('#layout-toggle').isDisabled(), true);
     assert.equal(
       await page.evaluate(() => knotLibrary.graph.network),
@@ -467,7 +574,11 @@ async function main() {
     );
     await page.locator('#folder-path').getByRole('link', { name: 'Library folders' }).click();
     await page.locator('#view-graph').click();
+    await page.locator('#live-tools').evaluate((el) => {
+      el.open = true;
+    });
     await page.locator('#full-graph').click();
+    assert.equal(await page.locator('#node-spacing').isVisible(), true);
     assert.equal(await page.locator('#full-graph').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 14);
     assert.equal(
@@ -608,12 +719,18 @@ async function main() {
       false,
     );
     assert.equal(await page.locator('#node-spacing-value').innerText(), `${nextSpacing}%`);
+    await page.locator('#live-tools').evaluate((el) => {
+      el.open = true;
+    });
     await page.locator('#full-graph').click();
     await page.locator('#focused-graph').click();
     assert.deepEqual(
       await page.evaluate(() => knotLibrary.graph.network.getPositions()),
       fixedPositions,
     );
+    await page.locator('#live-tools').evaluate((el) => {
+      el.open = true;
+    });
     await page.locator('#full-graph').click();
     const pausedPositions = await page.evaluate(() => knotLibrary.graph.network.getPositions());
     await page.locator('#node-spacing').focus();
@@ -694,6 +811,9 @@ async function main() {
       await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
       true,
     );
+    await page.locator('#live-tools').evaluate((el) => {
+      el.open = true;
+    });
     await page.locator('#full-graph').click();
     assert.equal(
       await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
@@ -709,6 +829,9 @@ async function main() {
     const arranged = await page.evaluate(() => knotLibrary.graph.network.getPositions());
     await page.waitForTimeout(200);
     assert.deepEqual(await page.evaluate(() => knotLibrary.graph.network.getPositions()), arranged);
+    await page.locator('#live-tools').evaluate((el) => {
+      el.open = true;
+    });
     await page.locator('#full-graph').click();
     await page.locator('#focused-graph').click();
     const afterModeChange = await page.evaluate(() => knotLibrary.graph.network.getPositions());
@@ -818,6 +941,12 @@ async function main() {
     assert.equal(await page.evaluate(() => knotLibrary.graph.seed), ids.project);
     assert.ok(await page.evaluate(() => knotLibrary.graph.visible.nodes.length >= 8));
     assert.ok(await page.evaluate(() => knotLibrary.graph.visible.edges.length >= 8));
+    const drawnEdges = () => page.evaluate(() => knotLibrary.graph.network.body.data.edges.length);
+    const treeEdges = await drawnEdges();
+    assert.equal(await page.locator('#cross-links').isChecked(), false);
+    await page.locator('#cross-links').check();
+    assert.ok((await drawnEdges()) > treeEdges);
+    await page.locator('#cross-links').uncheck();
     await page.screenshot({ path: path.join(folder, 'example-start.png') });
     await page.locator('#view-library').click();
     assert.ok((await page.locator('#reader-panel .history-row a').count()) > 1);
@@ -859,6 +988,9 @@ async function main() {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(pathToFileURL(path.join(folder, 'library.html')).href);
     assert.equal(await page.evaluate(() => knotLibrary.recents.length), 0);
+    await page.locator('#live-tools').evaluate((el) => {
+      el.open = true;
+    });
     await page.locator('#full-graph').click();
     assert.equal(
       await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),

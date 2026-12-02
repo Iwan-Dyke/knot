@@ -24,6 +24,8 @@
   const reader = LibraryReader.create(index, navigate, setCollection);
   const graph = LibraryGraph.create(index, {
     navigate,
+    route: () => navigation.selection,
+    citation: reader.citation,
     selected: () => navigation.selection.id,
     changed: () => {
       if (idle?.active) return;
@@ -67,10 +69,9 @@
   }
   function choose(record) {
     const selection = navigation.selection;
-    navigate(
-      { view: selection.view, id: record.id },
-      { focus: selection.view === 'graph' && !graph.full },
-    );
+    navigate(selection.map ? graph.locate(record.id) : { view: selection.view, id: record.id }, {
+      focus: selection.view === 'graph' && !selection.map && !graph.full,
+    });
     if ($('navigation-panel').classList.contains('drawer-open')) {
       $('navigation-panel').classList.remove('drawer-open');
       $('toggle-navigation').setAttribute('aria-expanded', 'false');
@@ -103,7 +104,9 @@
     for (const item of results.slice(page * size, (page + 1) * size)) {
       const { record, excerpt } = item,
         row = element('a', undefined, 'record-choice');
-      row.href = LibraryModel.hash({ view: selection.view, id: record.id });
+      row.href = LibraryModel.hash(
+        selection.map ? graph.locate(record.id) : { view: selection.view, id: record.id },
+      );
       row.setAttribute('aria-current', String(record.id === selection.id));
       row.dataset.record = record.id;
       row.append(
@@ -282,14 +285,16 @@
     $('graph-panel').hidden = selection.view !== 'graph';
     $('reader-panel').hidden = selection.view !== 'library';
     $('folder-path').hidden = selection.view !== 'library' || !(selection.id || selection.folder);
-    graph.setActive(selection.view === 'graph');
+    graph.setActive(selection.view === 'graph' && !selection.map);
     $('selection-title').textContent =
       source?.title ||
       record?.title ||
       (selection.id
         ? 'Not included in this snapshot'
         : selection.view === 'graph'
-          ? 'Explore your knowledge'
+          ? selection.map
+            ? 'Whole map'
+            : 'Graph'
           : 'Knowledge Library');
     $('selection-type').textContent = source
       ? 'Pinned evidence'
@@ -329,7 +334,10 @@
   $('explore-selection').addEventListener('click', () =>
     navigate({ view: 'graph', id: navigation.selection.id }, { focus: true }),
   );
-  $('start-library').addEventListener('click', () => navigate({ view: 'library' }));
+  $('start-search').addEventListener('click', () => {
+    if (!$('knowledge-search').getClientRects().length) $('toggle-navigation').click();
+    $('knowledge-search').focus();
+  });
   document.querySelector('.skip').addEventListener('click', (event) => {
     event.preventDefault();
     $('main-panel').focus();

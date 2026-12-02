@@ -725,6 +725,25 @@ Separate deterministic browser-scale fixtures cover the agreed M/L sizes without
 The [performance record](../docs/library-performance.md) distinguishes actual measured
 results from proposed targets and records the remaining validation limits.
 
+## Whole-map navigation
+
+Whole map assigns permanent coordinates within a snapshot. A small network is
+laid out directly. For a large network, the viewer computes positions within
+bounded neighbourhoods and embeds those layouts around their landmarks. Stronger
+connections draw records and areas closer. At overview scale, closely spaced
+records compete for space in degree order. Moving the camera closer reveals the
+same coordinates in greater detail. Every displayed edge joins its actual
+endpoints; grouped counts and the underlying evidence are available as text.
+This bounds visual density while allowing movement across the whole graph.
+
+Focused exploration starts with ten neighbours and exposes additional records
+on demand. Native links and buttons provide keyboard access to the map and its
+relationships. Screen-space labels stay horizontal as the camera zooms. This
+approach draws on the [GraphMaps study](https://www.microsoft.com/en-us/research/publication/graphmaps-browsing-large-graphs-interactive-maps/)
+and W3C guidance on [complex graphics](https://www.w3.org/WAI/tutorials/images/complex/),
+[keyboard operation](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html)
+and [text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
+
 ## Documentation verification
 
 This proposal was checked against the implementation and ADRs listed above, the

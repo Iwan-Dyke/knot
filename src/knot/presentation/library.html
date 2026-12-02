@@ -107,12 +107,12 @@
           <div class="graph-toolbar">
             <div class="button-row" role="group" aria-label="Graph mode">
               <button id="focused-graph" aria-pressed="true">Focused</button>
-              <button id="full-graph" aria-pressed="false">Live network</button>
+              <button id="whole-map" aria-pressed="false">Whole map</button>
             </div>
             <button id="hop-less">− Hop</button><span id="hop-count">1 hop</span
             ><button id="hop-more">+ Hop</button><button id="graph-reset">Reset branches</button
             ><button id="graph-fit">Fit</button
-            ><label><input id="cross-links" type="checkbox" checked /> Cross-links</label>
+            ><label><input id="cross-links" type="checkbox" /> Cross-links</label>
           </div>
           <div id="graph-layout-controls" class="graph-toolbar">
             <label for="node-spacing">Node spacing</label>
@@ -164,20 +164,36 @@
               note navigation; the selected root stays visible.
             </p>
           </details>
+          <details id="live-tools">
+            <summary>Live network options</summary>
+            <button id="full-graph" aria-pressed="false">Live network</button>
+          </details>
+          <section id="network-map" hidden aria-label="Whole network map"></section>
           <p id="graph-status" role="status" aria-live="polite"></p>
           <div
             id="graph-canvas"
             role="img"
             aria-label="Knowledge connections. The Connections list below provides keyboard access."
           ></div>
+          <div
+            id="camera-controls"
+            class="button-row"
+            aria-label="Graph camera"
+            role="group"
+            hidden
+          >
+            <button data-zoom="1.4" aria-label="Zoom in">+</button>
+            <button data-zoom="0.7142857" aria-label="Zoom out">−</button>
+            <button data-pan="left" aria-label="Pan left">←</button>
+            <button data-pan="right" aria-label="Pan right">→</button>
+            <button data-pan="up" aria-label="Pan up">↑</button>
+            <button data-pan="down" aria-label="Pan down">↓</button>
+          </div>
+          <div id="active-relationship" role="status" hidden></div>
           <div id="graph-empty" class="empty-state">
-            <span class="empty-symbol">⌘</span>
-            <h2>Start with a question or a connection</h2>
-            <p>
-              Find a note, project or concept on the left.<br />Explore its neighbourhood, one step
-              at a time.
-            </p>
-            <button id="start-library">Browse the Library</button>
+            <h2>Choose a starting point</h2>
+            <p>Select a note or subject to see its connections.</p>
+            <button id="start-search">Find a record</button>
           </div>
           <div class="graph-legend">
             ▭ Note · ● Entity · → Claim · ⇢ Saved note connection<br />Solid: explicit · Dashed:
@@ -185,6 +201,7 @@
           </div>
           <details id="connections-panel" open>
             <summary>Connections · keyboard exploration</summary>
+            <button id="show-neighbours" hidden>Show more neighbours</button>
             <div id="connection-list"></div>
             <div id="connection-pages" class="button-row"></div>
           </details>

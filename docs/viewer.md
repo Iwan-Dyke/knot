@@ -34,7 +34,7 @@ full export on the next open.
 The default output is `views/library.html`
 under the selected dataset. The interface opens in **Graph**.
 For an ordinary dataset, no network is constructed until you select a record or
-choose **Live network**. The synthetic demo starts on its connected garden project.
+choose a graph layout. **Whole map** opens a zoomable overview. The synthetic demo starts on its connected garden project.
 **Library** opens the same
 selection in a three-panel reading view. An explicit Library URL fragment opens the
 reader directly. Browser Back/Forward restores selection, filters, branches and view
@@ -172,23 +172,43 @@ carry no editing session or permission to write back to a dataset.
 
 ## Focused and live graph exploration
 
-Graph exploration starts with one hop. Use hop controls, individual Expand/Collapse
-buttons, or Focus to change the centre. The keyboard-accessible Connections list
-provides the same navigation without using the canvas. Shared neighbours survive
-when another branch still reaches them. **Focused** starts with a static layout.
+Choose **Whole map** to explore one continuous network. The dots are individual
+records. At overview scale, well-connected records are given space first. Zoom
+towards a cluster to reveal more of its records and their links in place. Scroll
+over the graph or pinch to zoom, and drag the background to pan. Wheel zoom eases
+towards the pointer as nearby records fade into view. The system reduced-motion
+setting makes these changes immediate. The **Zoom in**,
+**Zoom out** and **Fit whole graph** buttons also work by keyboard. With the map
+focused, use the arrow keys to pan, + and − to zoom, or Home to fit the network.
+
+Choose a node or search result to see that record. **Follow a connection** moves
+to a neighbour on the same map; **Explore this record** opens Focused mode.
+Select a line to inspect every relationship connecting its endpoints, with
+directions and available evidence. **Browse all connections** provides the same
+information as a keyboard-accessible list. Browser Back restores the earlier camera and selection.
+The viewer keeps record positions fixed across filters within a snapshot.
+
+**Focused** starts at one record and up to ten neighbours. **Show more neighbours**
+increases the drawing budget. Use **Include** on a specific connection to prioritise
+its endpoint, or **Focus** to centre that record. Extra hops and expanded branches
+increase the budget progressively up to 100 records. Connections are available in
+the paginated list even when their labels would collide on screen. Choose **Inspect**
+or select a drawn edge for its horizontal sentence, review state and available
+source evidence. The named zoom and pan buttons work by keyboard or pointer.
+
 Choose **Live layout** to let the visible neighbourhood rearrange itself, then
-**Pause layout** to keep the resulting positions. Expanding branches and changing
-filters respect that choice; enabling motion does not load the full network.
+**Pause layout** to keep the resulting positions.
 The shared **Node spacing** slider adjusts the distance between moving nodes. While
 paused, it spreads or draws together existing positions around the centre without
 changing zoom or starting animation, retaining manual placement. The percentage
 applies to both modes and is retained when switching views within the page session.
-Use **Fit** to see the arrangement, then zoom to read crowded areas; a dense graph
-can still contain overlapping labels and edges.
-Cross-links can be hidden explicitly. A focused graph is capped at 100 records and
+Use **Fit** to see the arrangement, then zoom in to reveal additional labels.
+Labels stay horizontal at the same text size. The connection list gives the full
+record names when space is tight.
+Enable **Cross-links** to see additional relationships between visible neighbours. A focused graph is capped at 100 records and
 300 connections, with counts and paged selection for omitted neighbours.
 
-Choose **Live network** for the full network with moving nodes, live relationship
+Open **Live network options** and choose **Live network** for the full network with moving nodes, live relationship
 filters and spacing controls. Use **Pause layout** to inspect it without motion and
 **Resume layout** to rearrange it again. Opening Library or hiding the browser tab
 pauses simulation; returning resumes only if you left motion enabled. Reduced-motion
@@ -201,7 +221,7 @@ Live network requires confirmation above 100 records and can be slower; it is ou
 the bounded focused-graph performance target. “Live” describes the layout and filters,
 not automatic updates from files.
 
-Notes use boxes labelled Note; entities use circles with their types in the label.
+Notes use boxes and entities use circles. The viewer draws names at a fixed screen size, giving the selection priority and suppressing overlapping labels. Full titles remain available in the record and connection lists.
 Arrows show direction; dashed navigation links and inferred claims remain distinct
 from explicit claims. In the default Matrix palette, accepted claims are bright
 green, unreviewed claims muted green and saved navigation blue. Inspect the selected

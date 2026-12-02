@@ -899,6 +899,31 @@ body.idle-active,
   font-size: 0.85rem;
   color: var(--muted);
 }
+.graph-start > .graph-toolbar > :not([role='group']),
+.graph-start #focused-graph,
+.graph-start #graph-layout-controls,
+.graph-start .graph-filters,
+.graph-start #graph-status,
+.graph-start .graph-legend,
+.graph-start #connections-panel {
+  display: none;
+}
+.graph-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.graph-start .empty-state {
+  order: -1;
+  padding-bottom: 0;
+}
+.graph-start .graph-toolbar {
+  justify-content: center;
+}
+.graph-start #start-search {
+  border-color: var(--accent);
+  font-weight: 600;
+}
 .directory-row {
   display: flex;
   align-items: center;
@@ -937,4 +962,120 @@ body.idle-active,
   gap: 0.4rem;
   max-width: 28rem;
   margin-bottom: 1rem;
+}
+
+#live-tools,
+#network-map,
+#active-relationship,
+#camera-controls {
+  margin: 0.7rem 1.2rem;
+}
+#camera-controls button {
+  min-width: 2.5rem;
+  text-align: center;
+}
+.graph-start #live-tools {
+  order: 1;
+}
+.map-mode #graph-canvas,
+.map-mode #graph-empty,
+.map-mode .graph-legend,
+.map-mode #connections-panel,
+.map-mode #graph-status,
+.map-mode #camera-controls,
+.map-mode #live-tools,
+.map-mode #active-relationship,
+.map-mode > .graph-toolbar > :not([role='group']),
+.map-mode #graph-layout-controls {
+  display: none;
+}
+#network-map {
+  padding: 0.5rem 0 1rem;
+}
+.map-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.map-summary {
+  color: var(--text);
+}
+.map-stage {
+  position: relative;
+  isolation: isolate;
+  height: clamp(21rem, 52vh, 36rem);
+  overflow: hidden;
+  margin: 0.75rem 0;
+  background: radial-gradient(ellipse at center, var(--panel), var(--background));
+  cursor: grab;
+  touch-action: none;
+}
+.map-stage:active {
+  cursor: grabbing;
+}
+.map-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.map-landmark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  max-width: min(12rem, 30%);
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--text);
+  background: var(--panel);
+  font-size: 0.91rem;
+  line-height: 1.2;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.map-landmark:focus-visible,
+.map-landmark:hover {
+  z-index: 2;
+  text-decoration: underline;
+}
+.map-landmark[aria-current='true'] {
+  color: var(--accent);
+}
+.map-tools {
+  align-items: center;
+}
+.map-count {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.map-neighbours a {
+  display: block;
+  margin-block: 0.4rem;
+}
+.relationship-detail small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+#network-map h3 {
+  margin-top: 1.25rem;
+}
+.relationship-detail {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  #network-map {
+    margin: 0.75rem;
+  }
+  .map-stage {
+    height: clamp(23rem, 58vh, 32rem);
+  }
 }

@@ -89,8 +89,9 @@ one browser tab, with **Graph** and **Library** buttons. It starts in Graph View
 Search for a note or entity to explore
 its immediate connections, then expand or collapse branches. Select **Library** to
 read the same record with its notes, backlinks, sources and revision history.
-Within Graph, choose **Focused** for a local neighbourhood or **Live network** for
-the moving full network. In Focused mode, **Live layout** lets the visible nodes
+Within Graph, choose **Whole map** for a network overview. Scroll or pinch to zoom
+towards a record. More nodes and links appear around it as space opens up. **Focused**
+opens a local neighbourhood. **Live network options** contains the moving full network. In Focused mode, **Live layout** lets the visible nodes
 spread out; **Pause layout** keeps their new positions. **Node spacing** works in
 both modes, whether moving or paused. Both modes share filters, selection and the
 Library in the same tab.
