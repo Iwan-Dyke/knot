@@ -123,7 +123,9 @@ module.exports = async function checkCinematicIdle(page, folder) {
   assert.equal(initial.state.current, 'a');
   assert.equal(initial.panel, 0);
   const modelBefore = await page.evaluate(() => JSON.stringify(knotLibrary.index.model));
-  await page.clock.runFor(9900);
+  assert.equal(await page.locator('#idle-focus, #idle-travel').count(), 0);
+  assert.equal(await page.locator('#idle-reading').inputValue(), '15');
+  await page.clock.runFor(2900);
   assert.equal((await capture()).state.phase, 'focus');
   assert.equal(await page.locator('#idle-card').isVisible(), false);
   await page.screenshot({ path: path.join(folder, 'cinematic-focus.png') });
@@ -132,16 +134,16 @@ module.exports = async function checkCinematicIdle(page, folder) {
   assert.equal((await capture()).panel, 1);
   assert.equal(await page.locator('#idle-excerpt').innerText(), fixture.bodies.text.text);
   await page.screenshot({ path: path.join(folder, 'cinematic-reading.png') });
-  await page.clock.runFor(8000);
+  await page.clock.runFor(14000);
   assert.equal((await capture()).state.phase, 'reading', 'A full reading interval precedes motion');
-  await page.clock.runFor(4000);
+  await page.clock.runFor(1600);
   const early = await capture();
   assert.equal(early.state.phase, 'travel');
   assert.equal(early.state.target, 'b');
   assert.equal(early.panel, 0);
   assert.equal(early.nodes.c, 0, 'New neighbours do not appear at departure');
   assert.equal(early.nodes.x, 1, 'The old neighbourhood is retained during departure');
-  await page.clock.runFor(12000);
+  await page.clock.runFor(1900);
   const middle = await capture();
   assert.equal(middle.state.current, 'a', 'The destination is committed only on arrival');
   assert.ok(
@@ -167,7 +169,7 @@ module.exports = async function checkCinematicIdle(page, folder) {
   const fraction = (delta.x * vector.x + delta.y * vector.y) / distanceSquared;
   assert.ok(
     fraction > 0.3 && fraction < 0.7,
-    'The camera occupies intermediate positions over the 24-second journey',
+    'The camera occupies intermediate positions over the 4-second journey',
   );
   assert.notDeepEqual(
     middle.screen.a,
@@ -183,7 +185,7 @@ module.exports = async function checkCinematicIdle(page, folder) {
   await page.clock.runFor(60000);
   assert.deepEqual(await capture(), paused, 'Pause freezes both camera and visual fades');
   await page.locator('#idle-toggle').click();
-  await page.clock.runFor(6500);
+  await page.clock.runFor(1100);
   const late = await capture();
   assert.ok(late.nodes.c > middle.nodes.c);
   assert.ok(late.nodes.x < middle.nodes.x);
@@ -193,7 +195,7 @@ module.exports = async function checkCinematicIdle(page, folder) {
   );
   assert.deepEqual(late.positions.b, initial.positions.b);
   await page.screenshot({ path: path.join(folder, 'cinematic-travel-arriving.png') });
-  await page.clock.runFor(6000);
+  await page.clock.runFor(1100);
   const arrived = await capture();
   assert.equal(arrived.state.current, 'b');
   assert.equal(arrived.nodes.x, undefined, 'An old neighbour is removed only after its fade');
@@ -202,8 +204,6 @@ module.exports = async function checkCinematicIdle(page, folder) {
   assert.ok(Math.abs(arrived.camera.x - initial.camera.x - vector.x) < 0.001);
   assert.ok(Math.abs(arrived.camera.y - initial.camera.y - vector.y) < 0.001);
 
-  await page.locator('#idle-focus').selectOption('5');
-  await page.locator('#idle-travel').selectOption('4');
   const visited = ['b'];
   let regionFade = false;
   for (let i = 0; i < 120 && visited.at(-1) !== 'island'; i++) {
@@ -245,8 +245,6 @@ module.exports = async function checkCinematicIdle(page, folder) {
   );
   await page.locator('#view-idle').click();
   await page.locator('#idle-depth').selectOption('2');
-  await page.locator('#idle-focus').selectOption('5');
-  await page.locator('#idle-travel').selectOption('4');
   await page.locator('#idle-toggle').click();
   for (let i = 0; i < 25; i++) {
     await page.clock.runFor(1000);
@@ -291,7 +289,6 @@ async function checkIdleInterruptions(page, output) {
       window.idleNetworkCheck = knotLibrary.graph.network;
     });
     await page.locator('#view-idle').click();
-    await page.locator('#idle-focus').selectOption('5');
     await page.locator('#idle-toggle').click();
   }
   async function reach(phase, progress = 0) {

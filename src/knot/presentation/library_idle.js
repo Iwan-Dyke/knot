@@ -56,7 +56,8 @@ const LibraryIdle = (() => {
       changed: controls,
       failed: (error) => controls('Exploration paused: ' + error.message),
     });
-    const duration = (id) => Number($(id).value) * 1000;
+    const focusMs = 3000;
+    const travelMs = 4000;
     const animated = (ms) => (reduced.matches ? 0 : ms);
     function stage(name, ms, paint, done, moving = true) {
       phase = name;
@@ -240,7 +241,7 @@ const LibraryIdle = (() => {
     }
     function beginFocus() {
       target = null;
-      const brighten = animated(Math.min(1400, duration('idle-focus')));
+      const brighten = animated(1400);
       stage(
         'focus',
         brighten,
@@ -251,8 +252,7 @@ const LibraryIdle = (() => {
             (id) => (id === committed.id ? 0.35 + 0.65 * ease(p) : 0),
           );
         },
-        () =>
-          stage('focus', Math.max(0, duration('idle-focus') - brighten), () => {}, reveal, false),
+        () => stage('focus', focusMs - brighten, () => {}, reveal, false),
       );
     }
     function reveal() {
@@ -264,7 +264,10 @@ const LibraryIdle = (() => {
         'reveal',
         animated(800),
         (p) => panelOpacity(ease(p)),
-        () => stage('reading', duration('idle-reading'), () => panelOpacity(1), chooseNext, false),
+        () => {
+          const readingMs = Number($('idle-reading').value) * 1000;
+          stage('reading', readingMs, () => panelOpacity(1), chooseNext, false);
+        },
       );
     }
     function chooseNext() {
@@ -279,7 +282,7 @@ const LibraryIdle = (() => {
       const key = `${policy.current}:${step.id}`;
       if (step.cooldown && cooldown !== key) {
         cooldown = key;
-        stage('reading', duration('idle-focus'), () => {}, chooseNext, false);
+        stage('reading', focusMs, () => {}, chooseNext, false);
         return;
       }
       target = step.id;
@@ -325,7 +328,7 @@ const LibraryIdle = (() => {
         panelOpacity(0);
         stage(
           'travel',
-          animated(duration('idle-travel')),
+          animated(travelMs),
           (p) => {
             const t = ease(p),
               entering = ease((p - 0.45) / 0.55),

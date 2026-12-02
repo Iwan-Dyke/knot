@@ -164,9 +164,13 @@ async function checkIdle(page, context, folder, ids) {
   if (await page.evaluate(() => !!document.fullscreenElement)) {
     await page.keyboard.press('Escape');
     // Some headless window managers do not implement the browser's Escape exit.
-    if (await page.evaluate(() => !!document.fullscreenElement))
+    const fullscreen = page.locator(':fullscreen');
+    try {
+      await fullscreen.waitFor({ state: 'detached', timeout: 1200 });
+    } catch {
       await page.locator('#idle-fullscreen').click();
-    await page.waitForFunction(() => !document.fullscreenElement);
+    }
+    await fullscreen.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => knotLibrary.selection.view), 'idle');
   } else assert.ok((await page.locator('#idle-state').innerText()).includes('window'));
   await page.locator('#idle-exit').click();

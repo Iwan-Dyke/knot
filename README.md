@@ -124,8 +124,8 @@ See [Library editing](docs/viewer.md#write-notes-in-the-local-library) for its l
 
 Choose **Idle**, then **Start**, to let KNOT travel through existing connections
 and reveal excerpts from your notes. It observes each node, presents its knowledge,
-then slowly follows a connection while the surrounding map unfolds. Adjust focus,
-reading and travel times, choose one or two hops,
+then slowly follows a connection while the surrounding map unfolds. Focus lasts
+3 seconds and travel lasts 4 seconds. Adjust the 15-second reading time, choose one or two hops,
 or open it in another window for a second monitor. **Full screen** hides browser
 chrome; **Exit Idle** restores your previous reading or graph context. Idle works
 offline and never generates or changes knowledge. See [Idle Mode](docs/viewer.md#idle-mode).

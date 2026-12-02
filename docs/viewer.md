@@ -217,10 +217,10 @@ The nearly black canvas uses fine emerald connections and softly glowing nodes.
 It starts from your selection when eligible, otherwise chooses a suitable starting
 point. It needs no AI service or internet connection and never changes knowledge.
 
-A node brightens and remains the focus for **10 seconds**. Its existing curated or
-authored excerpt then fades into a reading panel for **10 seconds**, with attribution
+A node brightens and remains the focus for **3 seconds**. Its existing curated or
+authored excerpt then fades into a reading panel for **15 seconds** by default, with attribution
 and qualifications. After the panel fades away, the camera follows a real connecting
-edge over **24 seconds**. Neighbours around the destination gradually appear while
+edge over **4 seconds**. Neighbours around the destination gradually appear while
 old peripheral nodes fade. Fades are additional to the reading and travel periods.
 Nodes without suitable text skip the reading stage and remain part of the journey.
 
@@ -241,9 +241,7 @@ remain offscreen, and long labels or dense cross-links can still overlap.
   camera position and fades; Resume continues from that point. Mouse movement does
   not stop it. Space also toggles playback outside interactive controls.
 - **Depth:** choose one hop (default) or two.
-- **Focus / Read / Travel:** choose the observation time, reading time and camera
-  travel duration separately. Focus can be as short as 3 seconds; Read includes a
-  15-second option. Changes apply when that phase next starts.
+- **Read** sets the reading time for the next excerpt. Choose 10, 15, 20, 30, 60 or 120 seconds.
 - **Exploration filters:** start with your Graph filters. Changes here affect only
   Idle and restart its focus sequence. Accepted-only hides authored navigation; it
   does not mark source notes as accepted claims.

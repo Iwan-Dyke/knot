@@ -85,17 +85,17 @@ silently starting. Automatic steps never append history or Library recents.
 
 The default sequence is:
 
-1. **Focus — 10 seconds.** Compose around the selected node at a fixed zoom. Its
+1. **Focus — 3 seconds.** Compose around the selected node at a fixed zoom. Its
    glow increases gently during the first 1.4 seconds, included in the focus period.
    Nearby real connections remain visible. The knowledge panel is absent.
-2. **Reveal and read — 10 seconds.** Fade in the panel over 0.8 seconds, then retain
+2. **Reveal and read — 15 seconds.** Fade in the panel over 0.8 seconds, then retain
    it for the full configured reading duration. Show a complete existing excerpt,
    actual author or curator, source reference and qualifications. Preserve line
    breaks. A node without suitable text skips this stage, not its graph connections.
 3. **Choose.** Select one real adjacent edge according to the traversal policy.
    Fade out the panel over 0.8 seconds. If the destination was omitted by the scene
    cap, reveal that endpoint and its real connecting edge before departure.
-4. **Travel — 24 seconds.** Emphasise that edge and move the camera from the source
+4. **Travel — 4 seconds.** Emphasise that edge and move the camera from the source
    coordinate to the destination coordinate using smooth quintic easing. Use fixed
    zoom and fixed endpoint coordinates. Neither node changes location.
 5. **Reveal the destination neighbourhood.** During the latter part of travel,
@@ -103,8 +103,8 @@ The default sequence is:
    Keep shared nodes and both journey endpoints visible. Commit the destination
    only on arrival, then begin its focus period.
 
-Focus supports 3/5/10/20/30 seconds, reading 10/15/20/30/60/120 seconds and travel
-4/12/24/40 seconds. Settings apply when the corresponding phase next starts.
+Focus and travel have fixed durations. Reading supports 10/15/20/30/60/120 seconds.
+The selected duration applies when the next reading phase starts.
 Reading duration excludes fades; travel duration excludes panel dismissal and any
 pre-departure reveal. These are product defaults, not measured performance claims.
 
@@ -262,7 +262,7 @@ remains stale until regenerated. Scoped export remains separate architectural wo
 
 ## Controls, accessibility and restoration
 
-Provide Start/Pause/Resume, Full screen, focus/reading/travel timing, one/two hops,
+Provide Start/Pause/Resume, Full screen, adjustable reading time, one/two hops,
 existing relationship/theme filters, Open another window and Exit. Mouse movement
 never exits or pauses the tour. A visible second-monitor window continues even when
 another application has focus; a hidden/minimised document suspends work.
@@ -327,10 +327,10 @@ and stale snapshots. The view is not exhaustive retrieval or proof of causal mea
 
 Acceptance requires observable behaviour:
 
-- The panel stays absent through approximately ten seconds of focus, then remains
+- The panel stays absent through approximately three seconds of focus, then remains
   readable for the configured reading period before movement.
 - Camera coordinates occupy intermediate points on a real connection during the
-  default 24-second journey; actual canvas positions change at a constant zoom.
+  four-second journey; actual canvas positions change at a constant zoom.
 - Existing world coordinates remain unchanged before, during and after travel and
   revisits. Source and destination stay in the scene; no force simulation runs.
 - New-neighbour opacity increases and old-neighbour opacity decreases across sampled
