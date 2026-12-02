@@ -46,6 +46,7 @@ def render_snapshot(model, *, visual_theme='matrix'):
                 'library_idle_scene.js',
                 'library_dom.js',
                 'library_reader.js',
+                'library_folders.js',
                 'library_layout.js',
                 'library_graph_style.js',
                 'library_graph.js',

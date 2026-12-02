@@ -430,6 +430,42 @@ async function main() {
       null,
       'Library needs no graph instance',
     );
+    const reader = page.locator('#reader-panel');
+    assert.equal(await page.locator('#knowledge-search').isVisible(), true);
+    assert.equal(await page.locator('#search-results').isVisible(), false);
+    await page.locator('#knowledge-search').fill('independent question');
+    await page.locator('#search-results .record-choice').first().waitFor();
+    await page.locator('#knowledge-search').fill('');
+    await page.locator('#search-results').waitFor({ state: 'hidden' });
+    assert.equal(await reader.getByRole('link', { name: /^Unfiled/ }).count(), 0);
+    await reader.getByRole('link', { name: /^Note kinds/ }).click();
+    await reader.getByRole('link', { name: /^Question/ }).click();
+    const folderURL = page.url();
+    const file = reader.locator('.note-entry').first();
+    const noteId = new URL(await file.getAttribute('href'), folderURL).hash;
+    await file.click();
+    assert.equal(await page.locator('#selection-title').innerText(), 'An independent question');
+    const exactSource = reader.getByRole('button', { name: 'Exact source' });
+    assert.equal(await exactSource.isVisible(), false);
+    await reader.getByText('Reading options', { exact: true }).click();
+    await exactSource.click();
+    assert.ok(await reader.locator('pre.source-text').isVisible());
+    assert.equal(new URL(page.url()).hash, noteId);
+    assert.equal(await page.locator('#folder-path a').count(), 3);
+    await page.goBack();
+    assert.equal(page.url(), folderURL);
+    await page.reload();
+    assert.ok(await reader.locator('.note-entry').count());
+    await page.locator('#folder-path').getByRole('link', { name: 'Library folders' }).click();
+    assert.equal(await page.locator('#selection-title').innerText(), 'Library folders');
+    await reader.getByRole('link', { name: /^Subjects/ }).click();
+    await reader.getByRole('link', { name: /^Community garden project/ }).click();
+    await reader.locator('.note-entry').first().click();
+    assert.equal(
+      await page.locator('#folder-path a').last().innerText(),
+      'Community garden project',
+    );
+    await page.locator('#folder-path').getByRole('link', { name: 'Library folders' }).click();
     await page.locator('#view-graph').click();
     await page.locator('#full-graph').click();
     assert.equal(await page.locator('#full-graph').getAttribute('aria-pressed'), 'true');
@@ -757,6 +793,7 @@ async function main() {
     await page.evaluate((id) => knotLibrary.navigate({ view: 'library', id }), ids.garden);
     await page.screenshot({ path: path.join(folder, 'library.png') });
     assert.equal(await page.evaluate(() => localStorage.length), 0);
+    await page.locator('#search-options').evaluate((options) => (options.open = true));
     await page.locator('#record-filter').selectOption('note');
     await page.locator('#knowledge-search').fill('');
     await page.waitForTimeout(170);
@@ -782,6 +819,15 @@ async function main() {
     assert.ok(await page.evaluate(() => knotLibrary.graph.visible.nodes.length >= 8));
     assert.ok(await page.evaluate(() => knotLibrary.graph.visible.edges.length >= 8));
     await page.screenshot({ path: path.join(folder, 'example-start.png') });
+    await page.locator('#view-library').click();
+    assert.ok((await page.locator('#reader-panel .history-row a').count()) > 1);
+    await page.locator('#search-options > summary').click();
+    await page.getByText('More note collections', { exact: true }).click();
+    const standalone = page.getByRole('button', { name: 'Standalone notes', exact: true });
+    await standalone.click();
+    assert.equal(await standalone.getAttribute('aria-current'), 'true');
+    assert.equal(await page.locator('#collection-title').innerText(), 'Standalone notes');
+    await page.locator('#view-graph').click();
     await page.reload();
     assert.equal(await page.evaluate(() => knotLibrary.graph.seed), ids.project);
     await page.locator('#hop-more').click();
@@ -842,6 +888,12 @@ async function main() {
     assert.equal(await page.locator('#navigation-panel').isVisible(), true);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: path.join(folder, 'narrow.png') });
+    await page.goto(pathToFileURL(path.join(folder, 'library.html')).href + '#view=library');
+    assert.ok(await page.locator('#knowledge-search').isVisible());
+    await reader.getByRole('link', { name: /^Note kinds/ }).click();
+    await reader.getByRole('link', { name: /^Question/ }).click();
+    await reader.locator('.note-entry').first().click();
+    assert.equal(await page.locator('#selection-title').innerText(), 'An independent question');
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
     console.log('Offline Graph/Library browser checks passed. Artifacts: ' + folder);

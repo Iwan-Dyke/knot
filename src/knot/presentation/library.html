@@ -18,9 +18,7 @@
   <body>
     <a class="skip" href="#main-panel">Skip to content</a>
     <header class="app-header">
-      <a class="brand" href="#view=graph" aria-label="KNOT home"
-        >❯ KNOT <span>KNOWLEDGE, CONNECTED</span></a
-      >
+      <a class="brand" href="#view=graph" aria-label="KNOT home">❯ KNOT</a>
       <nav aria-label="Views">
         <button id="view-library" aria-pressed="false">Library</button>
         <button id="view-graph" aria-pressed="true">Graph</button>
@@ -32,9 +30,9 @@
         <span id="authoring-status" role="status" aria-live="polite"></span>
       </div>
       <div class="snapshot">
-        <span id="snapshot-time"></span>
         <details>
           <summary>About this snapshot</summary>
+          <p id="snapshot-time"></p>
           <p id="snapshot-info"></p>
           <p id="snapshot-help">
             To see saved changes, run <code>knot browse</code> again and reload this file. All
@@ -45,49 +43,55 @@
     </header>
     <div class="mobile-tools">
       <button id="toggle-navigation" aria-expanded="false" aria-controls="navigation-panel">
-        Navigation</button
+        Find a record</button
       ><button id="toggle-context" aria-expanded="false" aria-controls="context-panel">
         Context
       </button>
     </div>
     <main class="workspace">
       <aside id="navigation-panel" aria-label="Knowledge navigation">
-        <label for="knowledge-search">Search knowledge</label>
+        <label for="knowledge-search">Find a note or subject</label>
         <input
           id="knowledge-search"
           type="search"
           placeholder="Titles, aliases and note text…"
           autocomplete="off"
         />
-        <div class="filter-row">
-          <label
-            >Show
-            <select id="record-filter">
-              <option value="all">Notes &amp; entities</option>
-              <option value="note">Notes</option>
-              <option value="entity">Entities</option>
-            </select></label
-          ><label
-            >Kind
-            <select id="note-kind">
-              <option value="">Any kind</option>
-            </select></label
-          >
-        </div>
-        <div id="library-tree"></div>
-        <details id="recent-group">
-          <summary>Recently viewed</summary>
-          <div id="recent-list"></div>
-          <button id="clear-recents">Clear recent list</button>
+        <details id="search-options">
+          <summary>Search options</summary>
+          <div class="filter-row">
+            <label
+              >Show
+              <select id="record-filter">
+                <option value="all">Notes &amp; entities</option>
+                <option value="note">Notes</option>
+                <option value="entity">Entities</option>
+              </select></label
+            ><label
+              >Kind
+              <select id="note-kind">
+                <option value="">Any kind</option>
+              </select></label
+            >
+          </div>
+          <div id="library-tree"></div>
+          <details id="recent-group">
+            <summary>Recently viewed</summary>
+            <div id="recent-list"></div>
+            <button id="clear-recents">Clear recent list</button>
+          </details>
         </details>
-        <div class="section-heading">
-          <h2 id="collection-title">All knowledge</h2>
-          <span id="result-count" role="status" aria-live="polite"></span>
+        <div id="result-list">
+          <div class="section-heading">
+            <h2 id="collection-title">All knowledge</h2>
+            <span id="result-count" role="status" aria-live="polite"></span>
+          </div>
+          <div id="search-results"></div>
+          <div id="result-pages" class="button-row"></div>
         </div>
-        <div id="search-results"></div>
-        <div id="result-pages" class="button-row"></div>
       </aside>
       <section id="main-panel" tabindex="-1" aria-label="Selected knowledge">
+        <nav id="folder-path" aria-label="Folder path" hidden></nav>
         <div id="selection-bar">
           <div>
             <span id="selection-type" class="eyebrow"></span>
@@ -305,8 +309,7 @@
       </section>
     </dialog>
     <footer>
-      <span id="collection-counts"></span
-      ><span id="interface-mode">OFFLINE SNAPSHOT · ONE KNOWLEDGE SYSTEM · READ ONLY</span>
+      <span id="collection-counts"></span><span id="interface-mode">Read-only snapshot</span>
       <details class="software-notices">
         <summary>Software licences</summary>
         <pre>KNOT_NOTICES</pre>

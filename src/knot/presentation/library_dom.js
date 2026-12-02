@@ -34,8 +34,10 @@ const LibraryDOM = (() => {
       .at(-1);
   const date = (value) => (value ? new Date(value).toLocaleString() : 'Not recorded');
   function link(record, view, navigate, revision = null) {
-    const el = element('a', record.title || record.id);
-    const route = { view, id: record.id, revision };
+    return routeLink(record.title || record.id, { view, id: record.id, revision }, navigate);
+  }
+  function routeLink(title, route, navigate) {
+    const el = element('a', title);
     el.href = LibraryModel.hash(route);
     el.addEventListener('click', (event) => {
       if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -45,12 +47,17 @@ const LibraryDOM = (() => {
     });
     return el;
   }
-  function paged(parent, items, render, { size = 100, empty = 'None recorded.' } = {}) {
+  function paged(
+    parent,
+    items,
+    render,
+    { size = 100, empty = 'None recorded.', initialPage = 0 } = {},
+  ) {
     const content = element('div'),
       controls = element('div', undefined, 'button-row');
-    let page = 0;
+    let page = Math.max(0, Math.min(initialPage, Math.ceil(items.length / size) - 1));
     parent.append(content, controls);
-    const draw = () => {
+    const draw = (direction) => {
       content.replaceChildren();
       controls.replaceChildren();
       if (!items.length) content.append(element('p', empty, 'muted'));
@@ -58,11 +65,11 @@ const LibraryDOM = (() => {
       if (items.length > size) {
         const prev = button('Previous', () => {
             page--;
-            draw();
+            draw('previous');
           }),
           next = button('Next', () => {
             page++;
-            draw();
+            draw('next');
           });
         prev.disabled = page === 0;
         next.disabled = (page + 1) * size >= items.length;
@@ -74,9 +81,11 @@ const LibraryDOM = (() => {
           ),
           next,
         );
+        if (direction)
+          ((direction === 'next' && !next.disabled) || prev.disabled ? next : prev).focus();
       }
     };
     draw();
   }
-  return { element, button, details, section, field, badge, local, date, link, paged };
+  return { element, button, details, section, field, badge, local, date, link, routeLink, paged };
 })();

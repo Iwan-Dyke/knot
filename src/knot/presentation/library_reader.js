@@ -113,16 +113,18 @@ const LibraryReader = (() => {
             'notice',
           ),
         );
-      field(parent, 'Canonical ID', id);
+      const identity = details('Record details');
+      parent.append(identity);
+      field(identity, 'Canonical ID', id);
       if (record.role === 'entity') {
-        field(parent, 'Types', record.entityTypes.join(', '));
+        field(identity, 'Types', record.entityTypes.join(', '));
         for (const typing of record.typing || [])
           field(
-            parent,
+            identity,
             'Typing qualification',
             `${typing.origin || 'Unknown'} · ${typing.status} ${typing.rationale || ''}`,
           );
-        if (record.aliases?.length) field(parent, 'Aliases', record.aliases.join(' · '));
+        if (record.aliases?.length) field(identity, 'Aliases', record.aliases.join(' · '));
       }
       const groups = [
         [
@@ -232,7 +234,9 @@ const LibraryReader = (() => {
       smaller.setAttribute('aria-label', 'Decrease reading text size');
       larger.setAttribute('aria-label', 'Increase reading text size');
       toolbar.append(smaller, larger);
-      parent.append(toolbar, article);
+      const options = details('Reading options');
+      options.append(toolbar);
+      parent.append(options, article);
       draw();
       article.addEventListener('click', (event) => {
         const a = event.target.closest('a');
@@ -252,16 +256,6 @@ const LibraryReader = (() => {
       parent.replaceChildren();
       const record = index.byId.get(id),
         source = revision ? model.sources[revision] : null;
-      if (!id) {
-        parent.append(
-          element('h2', 'Your knowledge, ready to read'),
-          element(
-            'p',
-            'Choose a note, entity or topic on the left. Unclassified and standalone notes are included.',
-          ),
-        );
-        return;
-      }
       if (revision) {
         const valid =
           record?.role === 'note'
@@ -308,7 +302,6 @@ const LibraryReader = (() => {
         parent.append(badge(record.kind || 'Unspecified kind'), badge(record.format));
         field(parent, record.method ? 'Curated author' : 'Author', record.author);
         field(parent, 'Modified', date(record.modified_at));
-        field(parent, 'Current revision as of export', record.revision);
         if (record.qualification)
           parent.append(element('p', record.qualification, 'qualification'));
         content(parent, record, record.format);
@@ -317,6 +310,7 @@ const LibraryReader = (() => {
           record.sources.forEach((p) => group.append(citation(p)));
         }
         const timeline = details(`Revision history (${record.history.length})`);
+        field(timeline, 'Current revision as of export', record.revision);
         paged(timeline, [...record.history].reverse(), (r) => {
           const row = element('div', undefined, 'history-row');
           field(row, 'When', date(r.modified_at));
@@ -348,7 +342,11 @@ const LibraryReader = (() => {
         field(parent, 'Types', record.entityTypes.join(', '));
         field(parent, 'Aliases', record.aliases.join(' · ') || 'None recorded');
         const group = section(parent, 'Associated notes');
-        paged(group, index.associated.get(id) || [], (note) => recordLink(note));
+        paged(group, index.associated.get(id) || [], (note) => {
+          const row = element('div', undefined, 'history-row');
+          row.append(recordLink(note));
+          return row;
+        });
         const attributes = (index.claimIndex.get(id) || []).filter((c) => c.object.literal);
         if (attributes.length) {
           const values = section(parent, 'Attributes');

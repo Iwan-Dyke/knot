@@ -17,6 +17,10 @@
     scrolls = { library: 0, graph: 0 };
   const navigate = (...args) => navigation.navigate(...args);
   const save = () => navigation.save();
+  const scrollPanel = () =>
+    document.body.classList.contains('folder-view')
+      ? document.querySelector('.workspace')
+      : $('main-panel');
   const reader = LibraryReader.create(index, navigate, setCollection);
   const graph = LibraryGraph.create(index, {
     navigate,
@@ -35,6 +39,7 @@
       ...(includeRecents ? { recent: [...recent] } : {}),
       graph: graph.getState(),
       query: $('knowledge-search').value,
+      searchOptionsOpen: $('search-options').open,
       role: $('record-filter').value,
       kind: $('note-kind').value,
       collection,
@@ -43,12 +48,13 @@
       branches: [...$('library-tree').querySelectorAll('details[open]')].map(
         (d) => d.dataset.branch,
       ),
-      scrolls: { ...scrolls, [selection.view]: $('main-panel').scrollTop },
+      scrolls: { ...scrolls, [selection.view]: scrollPanel().scrollTop },
     };
   }
   function applyState(saved) {
     graph.setState(saved.graph);
     $('knowledge-search').value = saved.query;
+    $('search-options').open = saved.searchOptionsOpen;
     $('record-filter').value = saved.role;
     $('note-kind').value = saved.kind;
     collection = saved.collection;
@@ -65,10 +71,21 @@
       { view: selection.view, id: record.id },
       { focus: selection.view === 'graph' && !graph.full },
     );
-    if (innerWidth < 700) $('navigation-panel').classList.remove('drawer-open');
+    if ($('navigation-panel').classList.contains('drawer-open')) {
+      $('navigation-panel').classList.remove('drawer-open');
+      $('toggle-navigation').setAttribute('aria-expanded', 'false');
+    }
   }
   function renderResults() {
     const selection = navigation.selection;
+    const searching =
+      $('knowledge-search').value.trim() ||
+      $('note-kind').value ||
+      $('record-filter').value !== 'all' ||
+      collection.type !== 'all' ||
+      collection.showAll;
+    $('result-list').hidden = selection.view === 'library' && !selection.id && !searching;
+    if ($('result-list').hidden) return;
     const results = index.search($('knowledge-search').value, {
       role: $('record-filter').value,
       kind: $('note-kind').value,
@@ -77,7 +94,10 @@
     const size = 100;
     page = Math.min(page, Math.max(0, Math.ceil(results.length / size) - 1));
     $('collection-title').textContent = collectionTitle;
-    $('result-count').textContent = `${results.length} records`;
+    for (const choice of $('library-tree').querySelectorAll('button[data-collection]'))
+      choice.setAttribute('aria-current', String(choice.dataset.collection === collection.type));
+    $('result-count').textContent =
+      `${results.length} ${results.length === 1 ? 'record' : 'records'}`;
     $('search-results').replaceChildren();
     $('result-pages').replaceChildren();
     for (const item of results.slice(page * size, (page + 1) * size)) {
@@ -129,7 +149,7 @@
     }
   }
   function setCollection(type, id, title, options = {}) {
-    collection = { type, id, entityType: options.entityType };
+    collection = { type, id, entityType: options.entityType, showAll: type === 'all' };
     $('record-filter').value =
       options.role ||
       (['notes', 'unclassified', 'standalone', 'created', 'modified'].includes(type)
@@ -144,6 +164,8 @@
   }
   function tree() {
     const parent = $('library-tree');
+    const more = details('More note collections');
+    more.dataset.branch = 'note-collections';
     for (const [title, type] of [
       ['All knowledge', 'all'],
       ['All notes', 'notes'],
@@ -152,8 +174,13 @@
       ['Standalone notes', 'standalone'],
       ['Recently created', 'created'],
       ['Recently modified', 'modified'],
-    ])
-      parent.append(button(title, () => setCollection(type, null, title)));
+    ]) {
+      const target = ['all', 'notes', 'entities'].includes(type) ? parent : more;
+      const choice = button(title, () => setCollection(type, null, title));
+      choice.dataset.collection = type;
+      target.append(choice);
+    }
+    parent.append(more);
     const themes = details('Themes');
     themes.dataset.branch = 'themes';
     const themeList = element('ul');
@@ -239,6 +266,7 @@
     authoring?.update();
     const isIdle = selection.view === 'idle';
     document.body.classList.toggle('idle-active', isIdle);
+    document.body.classList.toggle('folder-view', selection.view === 'library' && !selection.id);
     $('idle-panel').hidden = !isIdle;
     $('view-idle').setAttribute('aria-pressed', String(isIdle));
     if (isIdle) {
@@ -248,10 +276,12 @@
     }
     const record = index.byId.get(selection.id),
       source = model.sources[selection.revision || selection.id];
+    document.body.classList.toggle('no-context', !record);
     $('view-graph').setAttribute('aria-pressed', String(selection.view === 'graph'));
     $('view-library').setAttribute('aria-pressed', String(selection.view === 'library'));
     $('graph-panel').hidden = selection.view !== 'graph';
     $('reader-panel').hidden = selection.view !== 'library';
+    $('folder-path').hidden = selection.view !== 'library' || !(selection.id || selection.folder);
     graph.setActive(selection.view === 'graph');
     $('selection-title').textContent =
       source?.title ||
@@ -267,7 +297,7 @@
         ? record.role === 'note'
           ? 'Note'
           : record.entityTypes.join(' · ')
-        : 'One knowledge system · two views';
+        : '';
     $('read-selection').hidden = selection.view !== 'graph' || !record;
     $('explore-selection').hidden = selection.view !== 'library' || !record;
     renderRecents();
@@ -275,12 +305,20 @@
     reader.renderContext($('context-content'), selection.id, graph.filters, selection.revision);
     if (selection.view === 'library') {
       const key = JSON.stringify(selection);
-      if (readerKey !== key) {
-        reader.render($('reader-panel'), selection.id, selection.revision);
+      if (!selection.id || readerKey !== key) {
+        const title = LibraryFolders.render(
+          index,
+          selection,
+          navigate,
+          $('folder-path'),
+          $('reader-panel'),
+        );
+        if (selection.id) reader.render($('reader-panel'), selection.id, selection.revision);
+        else $('selection-title').textContent = title;
         readerKey = key;
       }
     } else graph.draw();
-    $('main-panel').scrollTop = scrolls[selection.view] || 0;
+    scrollPanel().scrollTop = scrolls[selection.view] || 0;
     performance.mark('knot-view-ready');
   }
   for (const view of ['graph', 'library', 'idle'])
@@ -323,14 +361,17 @@
       $(panel).classList.toggle('drawer-open');
       $(id).setAttribute('aria-expanded', String($(panel).classList.contains('drawer-open')));
     });
-  $('main-panel').addEventListener(
-    'scroll',
-    () => {
-      scrolls[navigation.selection.view] = $('main-panel').scrollTop;
-      save();
-    },
-    { passive: true },
-  );
+  for (const panel of [$('main-panel'), document.querySelector('.workspace')])
+    panel.addEventListener(
+      'scroll',
+      () => {
+        if (panel === scrollPanel()) {
+          scrolls[navigation.selection.view] = panel.scrollTop;
+          save();
+        }
+      },
+      { passive: true },
+    );
   const option = (select, value, title) => {
     const o = element('option', title || value);
     o.value = value;

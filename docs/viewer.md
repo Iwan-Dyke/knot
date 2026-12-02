@@ -59,8 +59,23 @@ filters for review status, origin, kind, type and topic. Export-time `--graph`,
 
 ## Read in Library
 
+With no record selected, **Library** shows a search box above the note folders.
+Type to see matching records, or open a folder to browse. From any open note
+or entity, choose **Library folders** above its title. Open a theme folder, choose
+a note kind, then open a note. **Subjects** groups notes by their explicitly associated
+entities, including projects, people and concepts. **Note kinds** groups notes by
+their saved kind across the whole Library. **Unfiled** holds notes with no theme,
+associated subject or saved kind. Within a theme, **Unspecified** holds notes
+without a saved kind. A note can appear in several folders. Each folder counts
+it once, and every path opens the same note. The path above the title lets you go up a level.
+Large folders offer **Find in this folder** to filter entries by name. Browser Back,
+Forward and bookmarked folder links work in the offline export.
+
 The Library includes standalone and unclassified notes, overlapping theme groups,
 entity-type groups, recently created/modified notes and title/alias/body search.
+Open **Search options** for filters, recently viewed records and **More note
+collections**. In the reader, **Reading options** contains the exact source view
+and text size controls. **Revision history** includes the current revision ID.
 Groups are virtual navigation paths. One note keeps one identity even when several
 themes include it. Recently viewed items stay in memory and reset on reload/close;
 KNOT writes no browsing history to the dataset or browser storage. The browser may
@@ -81,6 +96,7 @@ Binary originals are not embedded; extracted/transcribed source text is labelled
 
 Select a result or navigation entry to read it. **Formatted** and **Exact source**
 switch between rendered and preserved text; **A− / A+** adjust reading size.
+Open **Record details** in the context panel for the canonical ID and entity typing qualifications.
 The context panel provides outgoing links, backlinks, related entities, source-backed
 claims and historical corrections. Expand a claim or citation for its evidence;
 **Open pinned source** reads that exact included revision. An entity's reader lists

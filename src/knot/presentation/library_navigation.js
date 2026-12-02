@@ -1,5 +1,7 @@
 /* Route decisions are pure; this controller owns history and view lifecycle effects. */
 const LibraryNavigation = (() => {
+  const modelRoutes =
+    typeof module !== 'undefined' && module.exports ? require('./library_model.js') : LibraryModel;
   function transition(current, route, manual = null) {
     if (route.view === 'idle' && current.view === 'idle')
       return { kind: 'stay', selection: { ...current } };
@@ -11,6 +13,9 @@ const LibraryNavigation = (() => {
           view: route.view,
           id: route.id ?? manual?.id ?? null,
           revision: route.revision ?? (route.view === 'library' ? manual?.revision : null) ?? null,
+          ...modelRoutes.folderPath(
+            route.id || route.folder || route.view !== 'library' ? route : manual,
+          ),
         },
       };
     return {
@@ -20,6 +25,7 @@ const LibraryNavigation = (() => {
         view: route.view || current.view,
         id: route.id ?? null,
         revision: route.revision || null,
+        ...modelRoutes.folderPath(route),
       },
     };
   }
@@ -120,7 +126,12 @@ const LibraryNavigation = (() => {
           camera: null,
         });
       }
-      if (previous.id !== selection.id) resetScroll(selection.view);
+      if (
+        previous.id !== selection.id ||
+        previous.folder !== selection.folder ||
+        previous.group !== selection.group
+      )
+        resetScroll(selection.view);
       paint();
       save();
       const target = selection.view === 'idle' ? $('idle-toggle') : $('selection-title');
@@ -186,7 +197,12 @@ const LibraryNavigation = (() => {
       exitIdle,
       switchView(view) {
         const manual = selection.view === 'idle' ? idleReturn?.selection : selection;
-        navigate({ view, id: manual?.id, revision: view === 'library' ? manual?.revision : null });
+        navigate({
+          view,
+          id: manual?.id,
+          revision: view === 'library' ? manual?.revision : null,
+          ...(view === 'library' ? modelRoutes.folderPath(manual) : {}),
+        });
       },
       get selection() {
         return { ...selection };

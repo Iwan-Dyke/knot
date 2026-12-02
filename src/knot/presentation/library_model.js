@@ -75,6 +75,32 @@ const LibraryModel = (() => {
         if (model.entities[eid])
           for (const t of n.navigation.themes) memberships.get(eid)?.add(t.id);
       }
+    let folders;
+    function noteFolders() {
+      if (folders) return folders;
+      folders = new Map();
+      const labels = new Map((model.themes || []).map((t) => [t.id, t.label]));
+      function fileNote(note, key, title, groups) {
+        if (!folders.has(key)) folders.set(key, { key, title, count: 0, groups: new Map() });
+        const folder = folders.get(key);
+        folder.count++;
+        for (const group of groups) add(folder.groups, group, note);
+      }
+      for (const note of records) {
+        if (note.role !== 'note') continue;
+        const themes = note.navigation?.themes || [];
+        const subjects = note.entities.filter((id) => byId.get(id)?.role === 'entity');
+        for (const theme of themes)
+          fileNote(note, 'theme:' + theme.id, labels.get(theme.id) || theme.label || theme.id, [
+            note.kind || 'Unspecified',
+          ]);
+        if (subjects.length) fileNote(note, 'subjects', 'Subjects', subjects);
+        if (note.kind) fileNote(note, 'kinds', 'Note kinds', [note.kind]);
+        if (!themes.length && !subjects.length && !note.kind)
+          fileNote(note, 'unfiled', 'Unfiled', ['Unspecified']);
+      }
+      return folders;
+    }
     const search = (query = '', { role = 'all', kind = '', collection = { type: 'all' } } = {}) => {
       const matched = [],
         words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -239,6 +265,7 @@ const LibraryModel = (() => {
       associated,
       claimIndex,
       memberships,
+      noteFolders,
     };
   }
   function route(hash, initialRecord = null) {
@@ -247,14 +274,24 @@ const LibraryModel = (() => {
       view: ['library', 'idle'].includes(params.get('view')) ? params.get('view') : 'graph',
       id: hash ? params.get('id') : initialRecord,
       revision: params.get('revision'),
+      ...folderPath({
+        view: params.get('view'),
+        folder: params.get('folder'),
+        group: params.get('group'),
+      }),
     };
+  }
+  function folderPath(selection) {
+    if (selection?.view !== 'library' || !selection.folder) return {};
+    return { folder: selection.folder, ...(selection.group ? { group: selection.group } : {}) };
   }
   function hash(selection) {
     const params = new URLSearchParams({ view: selection.view });
     if (selection.id) params.set('id', selection.id);
     if (selection.revision) params.set('revision', selection.revision);
+    for (const [key, value] of Object.entries(folderPath(selection))) params.set(key, value);
     return '#' + params;
   }
-  return { create, route, hash };
+  return { create, route, hash, folderPath };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LibraryModel;

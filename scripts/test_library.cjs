@@ -109,6 +109,48 @@ const model = {
   bodies: { body: { text: 'A body-only needle', html: {} } },
 };
 const index = create(model);
+const folders = index.noteFolders();
+assert.deepEqual(
+  [...folders.get('unfiled').groups.get('Unspecified')].map((n) => n.id),
+  ['isolated'],
+);
+for (const folder of ['theme:x', 'theme:y']) {
+  assert.equal(folders.get(folder).groups.get('Unspecified')[0], index.byId.get('n'));
+  const path = { view: 'library', id: 'n', revision: null, folder, group: 'Unspecified' };
+  assert.deepEqual(route(hash(path)), path);
+  assert.deepEqual(Navigation.transition(manualRoute, path).selection, path);
+}
+const filing = create({
+  ...model,
+  notes: {
+    ...notes,
+    n: { ...notes.n, entities: ['a', 'b'], kind: 'Idea' },
+    subjectOnly: { ...notes.isolated, id: 'subjectOnly', entities: ['a'] },
+    kindOnly: { ...notes.isolated, id: 'kindOnly', kind: 'Idea' },
+  },
+});
+const filed = filing.noteFolders();
+assert.equal(filed.get('unfiled').count, 1);
+assert.deepEqual(
+  filed
+    .get('unfiled')
+    .groups.get('Unspecified')
+    .map((n) => n.id),
+  ['isolated'],
+);
+assert.equal(filed.get('kinds').count, 2);
+assert.deepEqual(
+  new Set(filed.get('kinds').groups.get('Idea')),
+  new Set([filing.byId.get('n'), filing.byId.get('kindOnly')]),
+);
+assert.equal(filed.get('theme:x').groups.get('Idea')[0], filing.byId.get('n'));
+const subjects = filed.get('subjects');
+assert.equal(subjects.count, 2);
+assert.deepEqual(
+  [...subjects.groups.keys()],
+  ['a', 'b'],
+  'Subjects with matching labels have separate folders',
+);
 assert.equal(route('', 'a').id, 'a', 'A demo can open on a connected record');
 assert.equal(route('#view=library', 'a').id, null, 'Explicit routes override the demo start');
 assert.equal(route(hash({ view: 'graph', id: 'n' }), 'a').id, 'n');
