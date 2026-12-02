@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 
 from knot.graph.rdf import write_bytes
+from knot.presentation import library_cache
 from knot.presentation.browser import open_view
 from knot.presentation.library_snapshot import build_snapshot, input_signature
 from knot.presentation.styles import load_theme, selected_theme, stylesheet
@@ -67,7 +68,9 @@ def render_snapshot(model, *, visual_theme='matrix'):
     return re.sub('|'.join(map(re.escape, replacements)), lambda m: replacements[m[0]], html)
 
 
-def export_library(root, output, *, visual_theme='matrix', initial_search='', initial_record=None):
+def export_library(
+    root, output, *, visual_theme='matrix', initial_search='', initial_record=None, reuse=False
+):
     root, output = Path(root).resolve(), Path(output).resolve()
     if output.suffix.lower() != '.html' or any(
         output.is_relative_to(root / name)
@@ -82,8 +85,18 @@ def export_library(root, output, *, visual_theme='matrix', initial_search='', in
         )
     ):
         raise ValueError('Export to an HTML file outside authoritative dataset directories')
+    previous = {}
+    markup = library_cache.markup_signature() if reuse else None
+    if markup is not None:
+        receipt = library_cache.receipt_path(root, output)
+        previous_key, previous = library_cache.previous_export(receipt, output, markup)
+        shell = render_snapshot({}, visual_theme=visual_theme)
     before = input_signature(root)
-    model = build_snapshot(root)
+    if markup is not None:
+        key = library_cache.export_key(shell, markup, before, initial_search, initial_record)
+        if previous_key == key and previous['manifest'].get('fingerprint_covers_sources'):
+            return previous
+    model = build_snapshot(root, previous_bodies=previous.get('bodies', {}))
     model['manifest']['fingerprint'] = before
     if initial_search:
         model['initial_search'] = initial_search
@@ -94,7 +107,10 @@ def export_library(root, output, *, visual_theme='matrix', initial_search='', in
     html = render_snapshot(model, visual_theme=visual_theme)
     if input_signature(root) != before:
         raise ValueError('Dataset changed during export; regenerate the snapshot')
-    write_bytes(output, html.encode('utf-8'))
+    content = html.encode('utf-8')
+    write_bytes(output, content)
+    if markup is not None:
+        library_cache.remember(receipt, key, markup, content)
     return model
 
 
@@ -142,6 +158,7 @@ def main(argv=None, *, open_browser=False):
             visual_theme=args.visual_theme or selected_theme(),
             initial_search=args.focus or (args.target if args.target != 'example' else '') or '',
             initial_record=initial_record,
+            reuse=args.target != 'example',
         )
     except (ValueError, OSError) as error:
         parser.error(str(error))

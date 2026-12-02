@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from itertools import batched
 from pathlib import Path
 
 from pyoxigraph import NamedNode
@@ -43,7 +45,22 @@ def input_signature(root):
     return digest(json.dumps(fingerprints).encode())
 
 
-def build_snapshot(root):
+def _fingerprint_covers_sources(store):
+    # Imported RDF may register evidence elsewhere under the dataset root.
+    for predicate in ('snapshotPath', 'textPath', 'transcriptionPath', 'manifestPath'):
+        for quad in store.quads_for_pattern(None, NamedNode(VOCAB + predicate), None, META):
+            path = Path(quad.object.value)
+            if (
+                not path.parts
+                or path.parts[0] not in DATASET_DIRECTORIES
+                or '..' in path.parts
+                or path.name.endswith('.lock')
+            ):
+                return False
+    return True
+
+
+def build_snapshot(root, *, previous_bodies=None):
     root = Path(root).resolve()
     store = load_store(root / 'graph', allow_empty=True)
     bindings = {source.value: target.value for source, target in identity_bindings(store).items()}
@@ -72,11 +89,17 @@ def build_snapshot(root):
     reader = _Evidence(root, store)
     notes, entities, bodies, sources, relations, claims = {}, {}, {}, {}, [], {}
     registry = _registry(root)
+    pending = []
 
     def body_record(text, sha, format=None):
         record = bodies.setdefault(sha, {'text': text, 'html': {}})
         if format and format not in record['html']:
-            record['html'][format] = render_markup(text, format)
+            previous = (previous_bodies or {}).get(sha, {})
+            record['html'][format] = (
+                previous.get('html', {}).get(format) if previous.get('text') == text else None
+            )
+            if record['html'][format] is None:
+                pending.append((record, format))
         return sha
 
     def source_record(revision, evidence_reader=reader):
@@ -290,9 +313,16 @@ def build_snapshot(root):
     for claim in claims.values():
         for theme in claim['themes']:
             themes.setdefault(theme['id'], {'id': theme['id'], 'label': theme['label']})
+    # Bound both live Pandoc processes and queued work if a conversion fails.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for batch in batched(pending, 4):
+            jobs = [pool.submit(render_markup, body['text'], fmt) for body, fmt in batch]
+            for (body, fmt), job in zip(batch, jobs):
+                body['html'][fmt] = job.result()
     return {
         'manifest': {
             'schema_version': 1,
+            'fingerprint_covers_sources': _fingerprint_covers_sources(store),
             'generated_at': datetime.now(timezone.utc).isoformat(),
             'boundary': 'owner-local; all included content is disclosed',
             'history': 'Current and cited bodies; other historical bodies are not included.',

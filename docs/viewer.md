@@ -21,6 +21,16 @@ views. The **Library**, **Graph** and **Idle** buttons switch within that tab. U
 to generate without launching a browser. `knot browse` and `just browse` retain
 export-only defaults, with `--open` available explicitly.
 
+The first export formats up to four notes at a time. Opening the same export
+again checks its contents, the dataset, the viewer and the selected settings.
+When they match, KNOT opens the existing HTML. After a note edit, KNOT rebuilds
+the snapshot and runs Pandoc only for new or changed text and formats. Datasets
+with source paths outside the standard data directories get a fresh verification
+on every open. Updating Pandoc or KNOT's markup renderer triggers fresh conversion.
+A small verification receipt lives in `$XDG_CACHE_HOME/knot/library`
+(by default `~/.cache/knot/library`). Deleting the receipt or the HTML causes a
+full export on the next open.
+
 The default output is `views/library.html`
 under the selected dataset. The interface opens in **Graph**.
 For an ordinary dataset, no network is constructed until you select a record or
