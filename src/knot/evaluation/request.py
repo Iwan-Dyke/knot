@@ -44,7 +44,7 @@ class CoverageRequest:
         return {**asdict(self), 'criteria': list(self.criteria)}
 
     @classmethod
-    def from_dict(cls, value: dict[str, Any]) -> 'CoverageRequest':
+    def from_dict(cls, value: object) -> CoverageRequest:
         if not isinstance(value, dict):
             raise ValueError('Evaluation request must be an object')
         unknown = value.keys() - {field.name for field in fields(cls)}

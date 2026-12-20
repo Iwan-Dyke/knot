@@ -7,6 +7,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from pyoxigraph import NamedNode
 
@@ -19,6 +20,10 @@ from knot.interfaces.access import AccessScope
 from knot.shared.storage import atomic_json, managed_path
 from knot.writing.notes import _revision_hash
 
+type Request = dict[str, str]
+type Receipt = dict[str, Any]
+
+
 CONTRACT = 'decision-explanation/1'
 HASH = re.compile('[0-9a-f]{64}')
 
@@ -27,7 +32,7 @@ class Unavailable(ValueError):
     """The permitted current view cannot supply an eligible explanation."""
 
 
-def _request(request):
+def _request(request: object) -> Request:
     if not isinstance(request, dict) or set(request) != {'decision', 'revision', 'question'}:
         raise ValueError('Supply exactly decision, revision and question')
     if any(not isinstance(v, str) or not 1 <= len(v) <= 2048 for v in request.values()):
@@ -37,14 +42,14 @@ def _request(request):
     return dict(request)
 
 
-def _supported(request):
+def _supported(request: Request) -> bool:
     return (
         request['question']
         == f'Why was decision {json.dumps(request["decision"], ensure_ascii=False)} chosen?'
     )
 
 
-def _wordings(wordings):
+def _wordings(wordings: object) -> list[str]:
     if not isinstance(wordings, list) or len(wordings) > 20:
         raise ValueError('Supply a list of at most 20 complete alternative questions')
     result = []
@@ -62,24 +67,24 @@ def _wordings(wordings):
     return result
 
 
-def _seal(result, field='receipt_sha256'):
+def _seal(result: Receipt, field: str = 'receipt_sha256') -> Receipt:
     return {**result, field: canonical_hash(result)}
 
 
-def _check_hash(result, field):
+def _check_hash(result: Receipt, field: str) -> None:
     if not isinstance(result, dict) or len(json.dumps(result, ensure_ascii=False)) > 2_000_000:
         raise ValueError('Supply a JSON envelope of at most 2,000,000 characters')
     if result.get(field) != canonical_hash({k: v for k, v in result.items() if k != field}):
         raise ValueError('Saved content hash does not match')
 
 
-def _directory(root, request):
+def _directory(root: str | Path, request: Request) -> Path:
     return managed_path(
         root, 'reviews/explanations/' + canonical_hash({'contract': CONTRACT, 'request': request})
     )
 
 
-def _events(root, request):
+def _events(root: str | Path, request: Request) -> list[Receipt]:
     """Replay only this artifact's chain; no global review heads leak into receipts."""
     directory = _directory(root, request)
     by_previous = {}
@@ -123,7 +128,8 @@ def _events(root, request):
         if datetime.fromisoformat(value['time']).utcoffset() is None:
             raise ValueError('Explanation review time requires a timezone')
         by_previous[value['previous']] = value
-    result, previous = [], None
+    result: list[Receipt] = []
+    previous: str | None = None
     while previous in by_previous:
         event = by_previous.pop(previous)
         if event['action'] == 'withdraw' and (
@@ -140,16 +146,16 @@ def _events(root, request):
     return result
 
 
-def _head(events):
+def _head(events: list[Receipt]) -> str | None:
     return events[-1]['event_sha256'] if events else None
 
 
-def history(root, request):
+def history(root: str | Path, request: Request) -> list[Receipt]:
     """Owner inspection remains available when a source is stale or corrupt."""
     return _events(Path(root).resolve(), _request(request))
 
 
-def _material(snapshot, request):
+def _material(snapshot: ScopedSnapshot, request: Request) -> Receipt:
     store = snapshot.view.store
     revision = request['revision']
     metadata = values(store, revision, VOCAB + 'noteMetadata')
@@ -184,7 +190,7 @@ def _material(snapshot, request):
             }
         )
     dependencies = []
-    for rid, (_, source) in sorted(reader.cache.items()):
+    for _, (_, source) in sorted(reader.cache.items()):
         note = source.get('native_note')
         if note and note['currentness'] not in (
             'CurrentCommittedRevision',
@@ -215,7 +221,7 @@ def _material(snapshot, request):
     }
 
 
-def prepare(root, request, *, wordings=None):
+def prepare(root: str | Path, request: Request, *, wordings: list[str] | None = None) -> Receipt:
     """Read-only owner preview; a curated note is not automatically approved prose."""
     root, request = Path(root).resolve(), _request(request)
     if not _supported(request):
@@ -235,7 +241,16 @@ def prepare(root, request, *, wordings=None):
     )
 
 
-def _append(root, request, action, content_sha256, events, reviewer, reason, wordings):
+def _append(
+    root: Path,
+    request: Request,
+    action: str,
+    content_sha256: str,
+    events: list[Receipt],
+    reviewer: str,
+    reason: str,
+    wordings: list[str],
+) -> Receipt:
     if any(not isinstance(v, str) or not v.strip() for v in (reviewer, reason)):
         raise ValueError('Actual reviewer and review reason are required')
     event = _seal(
@@ -260,7 +275,7 @@ def _append(root, request, action, content_sha256, events, reviewer, reason, wor
     return event
 
 
-def approve(root, preview, *, reviewer, reason):
+def approve(root: str | Path, preview: Receipt, *, reviewer: str, reason: str) -> Receipt:
     """Owner write requiring explicit review of this exact preview; never used by read tools."""
     root = Path(root).resolve()
     _check_hash(preview, 'preview_sha256')
@@ -284,7 +299,9 @@ def approve(root, preview, *, reviewer, reason):
         )
 
 
-def withdraw(root, request, *, expected, reviewer, reason):
+def withdraw(
+    root: str | Path, request: Request, *, expected: str, reviewer: str, reason: str
+) -> Receipt:
     """Withdraw without requiring the old body to remain readable or valid."""
     root, request = Path(root).resolve(), _request(request)
     managed_path(root, 'reviews').mkdir(parents=True, exist_ok=True)
@@ -305,11 +322,11 @@ def withdraw(root, request, *, expected, reviewer, reason):
         )
 
 
-def abstention(request, reason, *, status='unknown'):
+def abstention(request: Request, reason: str, *, status: str = 'unknown') -> Receipt:
     return _seal({'contract': CONTRACT, 'request': request, 'status': status, 'reasons': [reason]})
 
 
-def answer(root, request, *, scope=None):
+def answer(root: str | Path, request: Request, *, scope: AccessScope | None = None) -> Receipt:
     root, request = Path(root).resolve(), _request(request)
     if not _supported(request):
         return abstention(request, 'unsupported_question', status='unsupported_question')
@@ -344,7 +361,7 @@ def answer(root, request, *, scope=None):
     return result
 
 
-def revalidate(root, saved, *, scope=None):
+def revalidate(root: str | Path, saved: Receipt, *, scope: AccessScope | None = None) -> Receipt:
     if not isinstance(saved, dict) or len(json.dumps(saved, ensure_ascii=False)) > 2_000_000:
         raise ValueError('Supply an explanation receipt of at most 2,000,000 characters')
     _check_hash(saved, 'receipt_sha256')

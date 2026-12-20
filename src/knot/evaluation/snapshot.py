@@ -8,6 +8,8 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+from pyoxigraph import Store
+
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.retrieval_engine.evidence import _Evidence
 from knot.shared.storage import digest, managed_path
@@ -55,7 +57,7 @@ def implementation() -> dict[str, Any]:
 
 
 class Snapshot:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path) -> None:
         self.root = root
         self.files = input_files(root)
         self.implementation = implementation()
@@ -76,12 +78,14 @@ class Snapshot:
 
 
 class Evidence(_Evidence):
-    def __init__(self, snapshot: Snapshot, store: Any, max_revisions: int):
+    def __init__(self, snapshot: Snapshot, store: Store, max_revisions: int) -> None:
         super().__init__(snapshot.root, store, max_revisions=max_revisions)
         self.snapshot = snapshot
 
-    def read(self, path: str, expected: str) -> bytes:
+    def read(self, path: str, expected: str | None) -> bytes:
         data = super().read(path, expected)
+        # A successful read has already rejected missing and incorrect hashes.
+        assert expected is not None
         previous = self.snapshot.sources.setdefault(path, expected)
         if previous != expected:
             raise ValueError('Inputs changed during evaluation; inconsistent source pins')

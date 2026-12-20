@@ -5,18 +5,23 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 from pyoxigraph import NamedNode
 
 from knot.evaluation import explanations, questions
-from knot.evaluation.access import ScopedSnapshot
+from knot.evaluation.access import ScopedSnapshot, View
 from knot.evaluation.revalidation import revalidation_report
 from knot.evaluation.snapshot import canonical_hash
-from knot.graph.rdf import LABEL, META, VOCAB
+from knot.graph.rdf import LABEL, META, VOCAB, term_value
 from knot.interfaces.access import AccessScope
 from knot.retrieval_engine.context import _labels
 from knot.retrieval_engine.discovery_score import terms
 from knot.writing.notes import _revision_hash
+
+type Answer = dict[str, Any]
+type _Option = tuple[explanations.Request, str | None, list[explanations.Receipt]]
+
 
 CONTRACT = 'checked-answer/1'
 MAX_CANDIDATES = 100
@@ -58,7 +63,16 @@ METADATA_DESCRIPTORS = {
 }
 
 
-def _envelope(question, selection, *, status, route=None, request=None, steps=None, **fields):
+def _envelope(
+    question: str,
+    selection: str | None,
+    *,
+    status: str,
+    route: str | None = None,
+    request: dict[str, Any] | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    **fields: Any,
+) -> Answer:
     result = {
         'answer_contract': CONTRACT,
         'question': question,
@@ -73,7 +87,7 @@ def _envelope(question, selection, *, status, route=None, request=None, steps=No
     return result
 
 
-def budget_abstention(result):
+def budget_abstention(result: Answer) -> Answer:
     return _envelope(
         result['question'],
         result['explanation_revision'],
@@ -84,21 +98,23 @@ def budget_abstention(result):
     )
 
 
-def _track_sources(snapshot, result):
+def _track_sources(snapshot: ScopedSnapshot, result: explanations.Receipt) -> None:
     for path, expected in result['manifest']['verified_files'].items():
         if snapshot.sources.setdefault(path, expected) != expected:
             raise ValueError('Inconsistent source pins during selection')
 
 
-def _decision_labels(view):
+def _decision_labels(view: View) -> dict[str, set[str]]:
     labels = _labels(view.store, view.records)
     # Native declarations and alternate labels must come from the scoped projection.
     for quad in view.store.quads_for_pattern(None, NamedNode(LABEL), None, None):
-        labels.setdefault(quad.subject.value, set()).add(quad.object.value)
+        labels.setdefault(term_value(quad.subject), set()).add(term_value(quad.object))
     return labels
 
 
-def _alternatives(snapshot, question, candidates):
+def _alternatives(
+    snapshot: ScopedSnapshot, question: str, candidates: list[_Option]
+) -> dict[str, Any]:
     """Lexical navigation never supplies an interpretation or answer to the question."""
     query = terms(question) - QUESTION_WORDS
     labels = _decision_labels(snapshot.view)
@@ -128,7 +144,9 @@ def _alternatives(snapshot, question, candidates):
                     )
                 )
     ranked.sort(key=lambda row: row[:5])
-    checked, options, truncated = {}, [], False
+    checked: dict[tuple[str, str], explanations.Receipt] = {}
+    options = []
+    truncated = False
     for index, (_, _, wording, decision, revision, request, title) in enumerate(ranked):
         key = (decision, revision)
         if key not in checked:
@@ -164,7 +182,13 @@ def _alternatives(snapshot, question, candidates):
     return fields
 
 
-def answer(root, question, *, explanation_revision=None, scope=None):
+def answer(
+    root: str | Path,
+    question: str,
+    *,
+    explanation_revision: str | None = None,
+    scope: AccessScope | None = None,
+) -> Answer:
     """No ranked fallback, generated query, automatic review or unselected ambiguity."""
     if not isinstance(question, str) or not 1 <= len(question) <= 2000:
         raise ValueError('Supply a question of 1–2000 characters')
@@ -207,22 +231,30 @@ def answer(root, question, *, explanation_revision=None, scope=None):
     return _explanation(Path(root), question, None, explanation_revision, scope)
 
 
-def _explanation(root, question, decision, selection, scope):
+def _explanation(
+    root: Path,
+    question: str,
+    decision: str | None,
+    selection: str | None,
+    scope: AccessScope | None,
+) -> Answer:
     snapshot = ScopedSnapshot(root, scope if scope is not None else AccessScope.all())
     view = snapshot.view
     wording = decision is None
     route = None if wording else 'decision_explanation'
-    steps = [{'check': 'question_contract', 'result': 'reviewed_wording' if wording else route}]
-    histories = []
+    steps: list[dict[str, Any]] = [
+        {'check': 'question_contract', 'result': 'reviewed_wording' if wording else route}
+    ]
+    histories: list[tuple[explanations.Request, list[explanations.Receipt]]] = []
 
-    def finish(status, **fields):
+    def finish(status: str, **fields: Any) -> Answer:
         snapshot.verify()
         for request, observed in histories:
             if explanations.history(root, request) != observed:
                 raise ValueError('Explanation reviews changed during selection; retry')
         return _envelope(question, selection, status=status, route=route, steps=steps, **fields)
 
-    if not wording:
+    if decision is not None:
         selected = questions._matches(decision, _decision_labels(view))
         steps.append(
             {
@@ -237,15 +269,15 @@ def _explanation(root, question, decision, selection, scope):
         decision = selected[0]
     candidates = []
     for quad in view.store.quads_for_pattern(None, NamedNode(VOCAB + 'noteMetadata'), None, META):
-        native = json.loads(quad.object.value)
-        revision = quad.subject.value
+        native = json.loads(term_value(quad.object))
+        revision = term_value(quad.subject)
         if (
             native.get('derivation')
             and (wording or decision in native['entities'])
             and native['currentness'] in ('CurrentCommittedRevision', 'LatestGrantedRevision')
             and (selection is None or selection == revision)
         ):
-            for target in native['entities'] if wording else [decision]:
+            for target in native['entities'] if decision is None else [decision]:
                 request = {
                     'decision': target,
                     'revision': revision,
@@ -337,7 +369,7 @@ def _explanation(root, question, decision, selection, scope):
     )
 
 
-def _outcomes(result):
+def _outcomes(result: Answer) -> list[tuple[str, str]] | str:
     if result.get('route') == 'framework_coverage':
         return [
             (row['criterion'], row['outcome'])
@@ -346,7 +378,7 @@ def _outcomes(result):
     return result['status']
 
 
-def revalidate(root, saved, *, scope=None):
+def revalidate(root: str | Path, saved: Answer, *, scope: AccessScope | None = None) -> Answer:
     explanations._check_hash(saved, 'answer_sha256')
     if saved.get('answer_contract') != CONTRACT:
         raise ValueError('Unsupported checked-answer receipt')

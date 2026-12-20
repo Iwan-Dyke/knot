@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -101,7 +102,7 @@ def _question_receipt(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def answer_question(
-    root: Path, question: str, *, scope: AccessScope | None = None
+    root: str | Path, question: str, *, scope: AccessScope | None = None
 ) -> dict[str, Any]:
     """Resolve one supported question or return choices without executing a broader request."""
     result = {'question_contract': CONTRACT, 'question': question, 'request': None}
@@ -125,7 +126,7 @@ def answer_question(
     subjects = _matches(parsed['subject'], labels)
     criteria = _matches(parsed['criterion'], labels)
 
-    def choices(values: dict[str, list]) -> dict[str, Any]:
+    def choices(values: Mapping[str, Sequence[str | dict[str, str]]]) -> dict[str, Any]:
         snapshot.verify()
         return _question_receipt(
             {

@@ -13,7 +13,7 @@ from knot.curating.evidence_accounts import _validate_group
 from knot.evaluation.snapshot import Snapshot, canonical_hash, implementation
 from knot.graph.knowledge import ORG, _records, _signature
 from knot.graph.query import load_store
-from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, values
+from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.interfaces.access import AccessScope
 from knot.reviewing.state import read_events
 from knot.shared.storage import managed_path
@@ -65,7 +65,7 @@ def _qualifications(
             or any(
                 not isinstance(pin, dict)
                 or not isinstance(pin.get('revision'), str)
-                or grants.get(pin.get('revision')) != pin.get('sha256')
+                or grants.get(pin['revision']) != pin.get('sha256')
                 or pin.get('revision') not in grants
                 for pin in pins
             )
@@ -105,7 +105,7 @@ def load_view(root: Path, scope: AccessScope) -> View:
         for quad in raw.quads_for_pattern(
             None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
         ):
-            aid = quad.subject.value
+            aid = term_value(quad.subject)
             evidence = values(raw, aid, DERIVED)
             if not evidence or any(
                 one(raw, eid.value, VOCAB + 'revision').value not in grants for eid in evidence
@@ -138,7 +138,14 @@ def load_view(root: Path, scope: AccessScope) -> View:
     # Do not return predecessor links into the dataset-wide review chain, or
     # correction links to assertions whose evidence may not be granted.
     events = [
-        {key: event[key] for key in ('id', 'target', 'action', 'reviewer', 'time', 'reason')}
+        {
+            'id': event['id'],
+            'target': event['target'],
+            'action': event['action'],
+            'reviewer': event['reviewer'],
+            'time': event['time'],
+            'reason': event['reason'],
+        }
         for event in read_events(root)
         if event['target'] in admitted
     ]
@@ -146,7 +153,7 @@ def load_view(root: Path, scope: AccessScope) -> View:
     conversion = managed_path(root, 'migration/conversion.json')
     outputs = json.loads(conversion.read_bytes()).get('outputs', {}) if conversion.exists() else {}
     extraction_hashes = {
-        quad.object.value: outputs.get(quad.object.value)
+        term_value(quad.object): outputs.get(term_value(quad.object))
         for quad in projected.quads_for_pattern(None, NamedNode(VOCAB + 'textPath'), None, META)
     }
     signature = canonical_hash(
@@ -169,7 +176,7 @@ def load_view(root: Path, scope: AccessScope) -> View:
 
 
 class ScopedSnapshot(Snapshot):
-    def __init__(self, root: Path, scope: AccessScope):
+    def __init__(self, root: Path, scope: AccessScope) -> None:
         # Never invoke the owner snapshot's filesystem census in a scoped call.
         self.root, self.scope = root, scope
         self.implementation = implementation()

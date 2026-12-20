@@ -2,29 +2,40 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
-from pyoxigraph import Literal, NamedNode
+from pyoxigraph import Literal, NamedNode, Quad, Store
 
 from knot.curating.evidence_accounts import annotate_accounts
 from knot.evaluation.request import CoverageRequest
 from knot.evaluation.snapshot import Evidence, Snapshot, canonical_hash
 from knot.graph.query import identity_bindings, load_store
-from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, values
+from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.reviewing.state import fingerprint, read_events
 from knot.writing.notes import REVISION
 from knot.writing.sources import add_note_sources
 
+if TYPE_CHECKING:
+    from knot.interfaces.access import AccessScope
+
+
+class _Candidate(TypedDict):
+    id: str
+    triple: Quad
+    definition: bool
+
+
 DEFINITION = 'http://www.w3.org/2004/02/skos/core#definition'
 
 
-def _candidate_assertions(store: Any, request: CoverageRequest) -> list[dict[str, Any]]:
-    candidates = []
+def _candidate_assertions(store: Store, request: CoverageRequest) -> list[_Candidate]:
+    candidates: list[_Candidate] = []
     for registered in store.quads_for_pattern(
         None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
     ):
-        aid = registered.subject.value
+        aid = term_value(registered.subject)
         status = one(store, aid, VOCAB + 'reviewStatus').value
         lifecycle = one(store, aid, VOCAB + 'lifecycle').value
         if status != VOCAB + 'Accepted' or lifecycle != VOCAB + 'Active':
@@ -35,7 +46,7 @@ def _candidate_assertions(store: Any, request: CoverageRequest) -> list[dict[str
         triple = triples[0]
         definition = (
             triple.predicate.value == DEFINITION
-            and triple.subject.value in request.criteria
+            and term_value(triple.subject) in request.criteria
             and isinstance(triple.object, Literal)
             and NamedNode(VOCAB + 'FrameworkDefinition') in values(store, aid, VOCAB + 'recordKind')
             and values(store, aid, VOCAB + 'framework') == [NamedNode(request.framework)]
@@ -44,7 +55,7 @@ def _candidate_assertions(store: Any, request: CoverageRequest) -> list[dict[str
             triple.subject == NamedNode(request.subject)
             and triple.predicate == NamedNode(VOCAB + 'supports')
             and isinstance(triple.object, NamedNode)
-            and triple.object.value in request.criteria
+            and term_value(triple.object) in request.criteria
         )
         if definition or support:
             candidates.append({'id': aid, 'triple': triple, 'definition': definition})
@@ -52,10 +63,10 @@ def _candidate_assertions(store: Any, request: CoverageRequest) -> list[dict[str
 
 
 def _premise(
-    store: Any,
-    candidate: dict[str, Any],
+    store: Store,
+    candidate: _Candidate,
     reader: Evidence,
-    reviews: list[dict[str, Any]],
+    reviews: Sequence[Mapping[str, Any]],
     meaning: str,
 ) -> dict[str, Any]:
     aid, triple = candidate['id'], candidate['triple']
@@ -74,9 +85,9 @@ def _premise(
         quote, citation = reader.citation(eid)
         sources.append({'id': eid, 'quote': quote, **citation})
     return {
-        'subject': triple.subject.value,
+        'subject': term_value(triple.subject),
         'predicate': triple.predicate.value,
-        'object': triple.object.value,
+        'object': term_value(triple.object),
         'object_literal': isinstance(triple.object, Literal),
         'meaning': meaning,
         'origin': origin,
@@ -91,7 +102,9 @@ def _premise(
     }
 
 
-def evaluate(root: Path, request: CoverageRequest, *, scope: Any = None) -> dict[str, Any]:
+def evaluate(
+    root: str | Path, request: CoverageRequest, *, scope: AccessScope | None = None
+) -> dict[str, Any]:
     """Fresh evaluation within an explicit grant, or owner-local access when omitted."""
     from knot.evaluation.access import ScopedSnapshot, _records_for_evaluation
     from knot.interfaces.access import AccessScope
@@ -101,14 +114,16 @@ def evaluate(root: Path, request: CoverageRequest, *, scope: Any = None) -> dict
     if not isinstance(request, CoverageRequest):
         raise TypeError('Supply a CoverageRequest')
     root = Path(root).resolve()
-    snapshot = Snapshot(root) if scope is None else ScopedSnapshot(root, scope)
-    scoped = scope is not None
-    if scoped:
-        store = snapshot.view.store
-        scope = snapshot.view.scope
-    else:
+    snapshot: Snapshot
+    if scope is None:
+        snapshot = Snapshot(root)
+        view = None
         store = load_store(root / 'graph', history=True, include_notes=False, allow_empty=True)
-    restricted = scoped and not scope.whole_dataset
+    else:
+        snapshot = ScopedSnapshot(root, scope)
+        view = snapshot.view
+        store, scope = view.store, view.scope
+    restricted = scope is not None and not scope.whole_dataset
     reasons = []
     if request.as_of is not None:
         reasons.append('unsupported_temporal_scope')
@@ -125,24 +140,26 @@ def evaluate(root: Path, request: CoverageRequest, *, scope: Any = None) -> dict
     fingerprints = {
         candidate['id']: fingerprint(store, candidate['id']) for candidate in candidates
     }
-    events = snapshot.view.events if scoped else read_events(root)
+    events = view.events if view is not None else read_events(root)
     records = (
         {
             record['id']: record
-            for record in (snapshot.view.records if scoped else _records_for_evaluation(store))
+            for record in (view.records if view is not None else _records_for_evaluation(store))
         }
         if candidates
         else {}
     )
     reader = Evidence(snapshot, store, request.max_sources)
     assertions, exclusions = {}, {}
-    definitions = {criterion: [] for criterion in request.criteria}
-    support = {criterion: [] for criterion in request.criteria}
-    unknown = {criterion: [] for criterion in request.criteria}
+    definitions: dict[str, list[str]] = {criterion: [] for criterion in request.criteria}
+    support: dict[str, list[str]] = {criterion: [] for criterion in request.criteria}
+    unknown: dict[str, list[str]] = {criterion: [] for criterion in request.criteria}
     try:
         for candidate in candidates:
             aid, triple = candidate['id'], candidate['triple']
-            criterion = triple.subject.value if candidate['definition'] else triple.object.value
+            criterion = (
+                term_value(triple.subject) if candidate['definition'] else term_value(triple.object)
+            )
             revisions = {
                 one(store, eid.value, VOCAB + 'revision').value
                 for eid in values(store, aid, DERIVED)
@@ -162,7 +179,7 @@ def evaluate(root: Path, request: CoverageRequest, *, scope: Any = None) -> dict
                 exclusions[aid] = {'reason': 'kind_not_assessment', 'kind': kind}
                 continue
             for revision in sorted(revisions):
-                if not scoped and revision.startswith(REVISION):
+                if view is None and revision.startswith(REVISION):
                     add_note_sources(root, store, store, {}, note_revision=revision)
             meaning = 'Definition' if candidate['definition'] else 'Assessment'
             premise = _premise(store, candidate, reader, reviews, meaning)
@@ -224,7 +241,7 @@ def evaluate(root: Path, request: CoverageRequest, *, scope: Any = None) -> dict
         'access': 'granted-source-view'
         if restricted
         else 'whole-dataset'
-        if scoped
+        if view is not None
         else 'owner-local-whole-dataset',
     }
     result = {
