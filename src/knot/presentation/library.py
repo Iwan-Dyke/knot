@@ -1,17 +1,21 @@
 """Export a verified, read-only Knowledge Library and focused Graph snapshot."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import re
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from html import escape
 from pathlib import Path
+from typing import Any, cast
 
 from knot.graph.rdf import write_bytes
 from knot.presentation import library_cache
 from knot.presentation.browser import open_view
-from knot.presentation.library_snapshot import build_snapshot, input_signature
+from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
 from knot.presentation.styles import load_theme, selected_theme, stylesheet
 from knot.presentation.viewer_assets import (
     VIS_SCRIPT,
@@ -25,7 +29,7 @@ from knot.shared.storage import managed_path
 ASSETS = Path(__file__).parent
 
 
-def render_snapshot(model, *, visual_theme='matrix'):
+def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'matrix') -> str:
     """Render a built read projection; owner export verifies before publication."""
     theme = load_theme(visual_theme)
     payload = json.dumps(
@@ -80,8 +84,14 @@ def render_snapshot(model, *, visual_theme='matrix'):
 
 
 def export_library(
-    root, output, *, visual_theme='matrix', initial_search='', initial_record=None, reuse=False
-):
+    root: str | Path,
+    output: str | Path,
+    *,
+    visual_theme: str | Path = 'matrix',
+    initial_search: str = '',
+    initial_record: str | None = None,
+    reuse: bool = False,
+) -> Snapshot:
     root, output = Path(root).resolve(), Path(output).resolve()
     if output.suffix.lower() != '.html' or any(
         output.is_relative_to(root / name)
@@ -96,7 +106,7 @@ def export_library(
         )
     ):
         raise ValueError('Export to an HTML file outside authoritative dataset directories')
-    previous = {}
+    previous: dict[str, Any] = {}
     markup = library_cache.markup_signature() if reuse else None
     if markup is not None:
         receipt = library_cache.receipt_path(root, output)
@@ -106,7 +116,7 @@ def export_library(
     if markup is not None:
         key = library_cache.export_key(shell, markup, before, initial_search, initial_record)
         if previous_key == key and previous['manifest'].get('fingerprint_covers_sources'):
-            return previous
+            return cast(Snapshot, previous)
     model = build_snapshot(root, previous_bodies=previous.get('bodies', {}))
     model['manifest']['fingerprint'] = before
     if initial_search:
@@ -125,7 +135,7 @@ def export_library(
     return model
 
 
-def main(argv=None, *, open_browser=False):
+def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog='Use knot view --legacy for the previous full-network viewer and its filters.',

@@ -1,5 +1,7 @@
 """Owner-local receipts for reusing verified offline exports."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -7,6 +9,7 @@ import shutil
 import sys
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 from knot.shared.storage import atomic_json, digest
 
@@ -24,7 +27,7 @@ def markup_signature() -> str | None:
     converter = None
     if pandoc:
         try:
-            with open(pandoc, 'rb') as stream:
+            with Path(pandoc).open('rb') as stream:
                 converter = hashlib.file_digest(stream, 'sha256').hexdigest()
         except OSError:
             # Execute-only converter installations can still render a fresh snapshot.
@@ -49,7 +52,7 @@ def export_key(shell: str, markup: str, signature: str, search: str, record: str
     )
 
 
-def previous_export(receipt: Path, output: Path, markup: str) -> tuple[str | None, dict]:
+def previous_export(receipt: Path, output: Path, markup: str) -> tuple[str | None, dict[str, Any]]:
     try:
         info = json.loads(receipt.read_bytes())
         if not isinstance(info, dict) or info.get('markup') != markup:

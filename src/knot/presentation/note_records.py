@@ -1,24 +1,36 @@
 """Verified current-note records shared by offline presentation surfaces."""
 
+from __future__ import annotations
+
 import json
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any, TypedDict
 
-from pyoxigraph import NamedNode
+from pyoxigraph import NamedNode, Store
 
-from knot.graph.rdf import META, VOCAB, values
+from knot.graph.rdf import META, VOCAB, term_value, values
 from knot.retrieval_engine.evidence import _Evidence
 
 
-def curated_notes(root, store, entity_ids, *, include_all=False):
+class NoteRecords(TypedDict):
+    notes: dict[str, dict[str, Any]]
+    entities: dict[str, list[str]]
+
+
+def curated_notes(
+    root: str | Path, store: Store, entity_ids: Iterable[str], *, include_all: bool = False
+) -> NoteRecords:
     """Export verified current notes once, indexed by declared canonical associations."""
     entity_ids = set(entity_ids)
-    notes, associations = {}, defaultdict(list)
+    notes: dict[str, dict[str, Any]] = {}
+    associations: defaultdict[str, list[str]] = defaultdict(list)
     reader = _Evidence(root, store)
     candidates = []
     for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'noteMetadata'), None, META):
-        revision = quad.subject.value
-        header = json.loads(quad.object.value)
+        revision = term_value(quad.subject)
+        header = json.loads(term_value(quad.object))
         if (not include_all and not header.get('derivation')) or not any(
             value.value == 'true' for value in values(store, revision, VOCAB + 'nativeTextEligible')
         ):

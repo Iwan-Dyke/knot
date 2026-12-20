@@ -1,5 +1,7 @@
 """Open a generated local artifact, including through a WSL host browser."""
 
+from __future__ import annotations
+
 import base64
 import platform
 import shutil
@@ -23,7 +25,7 @@ def open_url(url: str) -> None:
         raise RuntimeError('Could not open a browser; use the printed location manually')
 
 
-def open_view(path):
+def open_view(path: str | Path) -> None:
     path = Path(path).resolve()
     if 'microsoft' in platform.release().lower() and shutil.which('powershell.exe'):
         target = subprocess.check_output(['wslpath', '-w', str(path)], text=True).strip()

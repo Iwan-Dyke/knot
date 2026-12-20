@@ -1,21 +1,35 @@
 """Deterministic browser-load fixtures, not authoritative knowledge datasets."""
 
+from __future__ import annotations
+
 import random
 import sys
 from html import escape
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from knot.presentation.library import render_snapshot
 
+if TYPE_CHECKING:
+    from knot.graph.knowledge import Record
+    from knot.presentation.library_snapshot import Snapshot
 
-def model_for(profile):
+
+def model_for(profile: str) -> Snapshot:
     count, entity_count, claim_count, link_count = {
         'M': (1000, 3000, 10000, 3000),
         'L': (5000, 10000, 50000, 15000),
     }[profile]
     randomizer = random.Random(20261108)
-    themes = [{'id': t, 'label': t.title()} for t in ('learning', 'projects', 'concepts')]
-    bodies, notes, entities, claims, sources, relations = {}, {}, {}, {}, {}, []
+    themes: list[Record] = [
+        {'id': t, 'label': t.title()} for t in ('learning', 'projects', 'concepts')
+    ]
+    bodies: dict[str, Record] = {}
+    notes: dict[str, Record] = {}
+    entities: dict[str, Record] = {}
+    claims: dict[str, Record] = {}
+    sources: dict[str, Record] = {}
+    relations: list[Record] = []
     for i in range(count):
         id, revision, sha = f'urn:example:note:{i}', f'urn:example:revision:{i}', f'body-{i}'
         prose = f'Synthetic note {i}. Search token needle{i}. '
@@ -26,7 +40,7 @@ def model_for(profile):
             'text': body,
             'html': {'markdown': '<h1>Example</h1><p>' + escape(body) + '</p>'},
         }
-        note = {
+        note: Record = {
             'id': id,
             'revision': revision,
             'title': f'Example note {i}',

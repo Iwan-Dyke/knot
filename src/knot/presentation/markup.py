@@ -1,11 +1,14 @@
 """Render untrusted note text through an external converter and a small HTML allowlist."""
 
+from __future__ import annotations
+
 import re
 import shutil
 import subprocess
 import tempfile
 from html import escape
 from html.parser import HTMLParser
+from typing import cast
 from urllib.parse import urlsplit
 
 TAGS = set(
@@ -18,23 +21,23 @@ VOID = {'hr', 'br'}
 class _SafeHTML(HTMLParser):
     """Re-serialize only inert markup; never pass converter attributes through."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.output = []
-        self.stack = []
+        self.output: list[str] = []
+        self.stack: list[str] = []
 
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = cast(dict[str, str], dict(attrs))
         if tag == 'img':
-            self.output.append(escape('[Image omitted: ' + attrs.get('alt', '') + ']'))
+            self.output.append(escape('[Image omitted: ' + attributes.get('alt', '') + ']'))
         if tag not in TAGS:
             return
         safe = ''
-        identifier = attrs.get('id', '')
+        identifier = attributes.get('id', '')
         if re.fullmatch(r'[\w.:-]+', identifier):
             safe += ' id="text-' + escape(identifier, quote=True) + '"'
         if tag == 'a':
-            href = attrs.get('href', '')
+            href = attributes.get('href', '')
             if href and not any(ord(c) <= 32 for c in href):
                 try:
                     parsed = urlsplit(href)
@@ -54,7 +57,7 @@ class _SafeHTML(HTMLParser):
         if tag not in VOID:
             self.stack.append(tag)
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in self.stack:
             while self.stack:
                 current = self.stack.pop()
@@ -62,16 +65,16 @@ class _SafeHTML(HTMLParser):
                 if current == tag:
                     break
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         self.output.append(escape(data))
 
-    def finish(self):
+    def finish(self) -> str:
         while self.stack:
             self.output.append('</' + self.stack.pop() + '>')
         return ''.join(self.output)
 
 
-def render_markup(body, format):
+def render_markup(body: str, format: str) -> str:
     executable = shutil.which('pandoc')
     if not executable:
         raise ValueError('Install Pandoc separately to generate Library snapshots (knot browse).')

@@ -1,22 +1,26 @@
 """Export claim relationships and their evidence to an offline PyVis view."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import re
 import subprocess
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from html import escape
 from pathlib import Path
+from typing import cast
 
 from jinja2 import DictLoader, Environment
-from pyoxigraph import NamedNode
+from pyoxigraph import Literal, NamedNode
 from pyvis.network import Network
 
 from knot.curating.entity_labels import apply_entity_labels
-from knot.graph.knowledge import entries
+from knot.graph.knowledge import Record, entries
 from knot.graph.query import load_store
 from knot.presentation.browser import open_view
-from knot.presentation.note_records import curated_notes
+from knot.presentation.note_records import NoteRecords, curated_notes
 from knot.presentation.styles import (
     apply_theme,
     edge_style,
@@ -26,15 +30,22 @@ from knot.presentation.styles import (
     stylesheet,
 )
 from knot.presentation.viewer_assets import load_viewer_assets, software_notices
-from knot.retrieval_engine.context import _labels
+from knot.retrieval_engine.context import Labels, _labels
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import managed_path
 from knot.shared.vocabulary import KINDS, local_name
 
 
 def add_note_navigation(
-    network, payload, labels, *, focus='', themes=(), kind=None, show_themes=True
-):
+    network: Network,
+    payload: NoteRecords,
+    labels: Labels,
+    *,
+    focus: str = '',
+    themes: Collection[str] = (),
+    kind: str | None = None,
+    show_themes: bool = True,
+) -> set[str]:
     """Draw saved note relationships without manufacturing reviewed claims."""
     notes = payload['notes']
     # Capture claim endpoints before navigation adds note and subject nodes.
@@ -128,7 +139,7 @@ def add_note_navigation(
     return included
 
 
-def add_claim(network, claim):
+def add_claim(network: Network, claim: Record) -> None:
     for key, label in (('source', 'subject'), ('target', 'object')):
         if key == 'target' and claim.get('literal'):
             continue
@@ -189,9 +200,9 @@ def add_claim(network, claim):
         network.add_edge(claim['source'], claim['target'], **metadata)
 
 
-def add_themes(network, records):
+def add_themes(network: Network, records: list[Record]) -> None:
     """Add navigation links separately from evidence-bearing claim edges."""
-    links = defaultdict(dict)
+    links: defaultdict[tuple[str, str], dict[str, str]] = defaultdict(dict)
     for record in records:
         for theme in record['themes']:
             tid = 'urn:knot:theme:' + theme['id']
@@ -230,7 +241,13 @@ def add_themes(network, records):
         )
 
 
-def write_view(network, path, *, notes=None, visual_theme='matrix'):
+def write_view(
+    network: Network,
+    path: str | Path,
+    *,
+    notes: NoteRecords | None = None,
+    visual_theme: str | Path = 'matrix',
+) -> None:
     # Render only the audited template/includes, even for a caller-created Network.
     network.templateEnv = Environment(loader=DictLoader(load_viewer_assets(legacy=True)))
     network.path = 'template.html'
@@ -319,7 +336,7 @@ def write_view(network, path, *, notes=None, visual_theme='matrix'):
     path.write_text(html, encoding='utf-8')
 
 
-def main(argv=None, *, open_browser=False):
+def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--graph', type=Path)
@@ -420,7 +437,10 @@ def main(argv=None, *, open_browser=False):
             origin=record['origin'],
         )
         if record['object']['literal']:
-            term = next(store.quads_for_pattern(None, None, None, NamedNode(record['id']))).object
+            term = cast(
+                Literal,
+                next(store.quads_for_pattern(None, None, None, NamedNode(record['id']))).object,
+            )
             claim.update(
                 literal=True,
                 literal_value=term.value,

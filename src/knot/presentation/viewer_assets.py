@@ -1,5 +1,7 @@
 """Audited offline assets and redistribution notices shared by both viewers."""
 
+from __future__ import annotations
+
 from hashlib import sha256
 from importlib import metadata
 from pathlib import Path
@@ -17,7 +19,7 @@ AUDITED = {
 }
 
 
-def load_viewer_assets(*, legacy=False):
+def load_viewer_assets(*, legacy: bool = False) -> dict[str, str]:
     try:
         import pyvis
     except ImportError as error:
@@ -37,7 +39,7 @@ def load_viewer_assets(*, legacy=False):
     return loaded
 
 
-def software_notices(*, legacy=False):
+def software_notices(*, legacy: bool = False) -> str:
     names = ['knot-license.txt', 'vis-network-license.txt', 'vis-network-dependencies-license.txt']
     if legacy:
         names.append('pyvis-license.txt')

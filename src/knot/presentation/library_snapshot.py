@@ -1,19 +1,24 @@
 """Export a verified, read-only Knowledge Library and focused Graph snapshot."""
 
+from __future__ import annotations
+
 import hashlib
 import json
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from itertools import batched
 from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
-from pyoxigraph import NamedNode
+from pyoxigraph import Literal, NamedNode, Store
 
 from knot.curating.entity_labels import apply_entity_labels
 from knot.curating.evidence_accounts import annotate_accounts
-from knot.graph.knowledge import entries
+from knot.graph.knowledge import Record, entries
 from knot.graph.query import identity_bindings, load_store
-from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, values
+from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.presentation.markup import render_markup
 from knot.presentation.note_records import curated_notes
 from knot.retrieval_engine.context import _labels
@@ -26,10 +31,10 @@ from knot.writing.sources import add_note_sources
 from knot.writing.themes import read_catalogue
 
 
-def input_signature(root):
+def input_signature(root: str | Path) -> str:
     """Cover authoritative inputs, including file-set changes; never hash generated views."""
     root = Path(root).resolve()
-    paths = []
+    paths: list[Path] = []
     for directory in DATASET_DIRECTORIES:
         paths.extend(
             managed_path(root, p.relative_to(root))
@@ -45,11 +50,11 @@ def input_signature(root):
     return digest(json.dumps(fingerprints).encode())
 
 
-def _fingerprint_covers_sources(store):
+def _fingerprint_covers_sources(store: Store) -> bool:
     # Imported RDF may register evidence elsewhere under the dataset root.
     for predicate in ('snapshotPath', 'textPath', 'transcriptionPath', 'manifestPath'):
         for quad in store.quads_for_pattern(None, NamedNode(VOCAB + predicate), None, META):
-            path = Path(quad.object.value)
+            path = Path(term_value(quad.object))
             if (
                 not path.parts
                 or path.parts[0] not in DATASET_DIRECTORIES
@@ -60,7 +65,136 @@ def _fingerprint_covers_sources(store):
     return True
 
 
-def build_snapshot(root, *, previous_bodies=None):
+class Snapshot(TypedDict):
+    """Public fields shared by the offline export and the local editor."""
+
+    manifest: Record
+    notes: dict[str, Record]
+    entities: dict[str, Record]
+    bodies: dict[str, Record]
+    sources: dict[str, Record]
+    claims: dict[str, Record]
+    relations: list[Record]
+    themes: list[Record]
+    reviews: list[Record]
+    historical_claims: dict[str, Record]
+    initial_search: NotRequired[str]
+    initial_record: NotRequired[str]
+
+
+@dataclass
+class _SourceIndex:
+    """Deduplicate verified text and defer conversion until evidence is collected."""
+
+    previous_bodies: dict[str, Record] | None
+    bodies: dict[str, Record] = field(default_factory=dict)
+    sources: dict[str, Record] = field(default_factory=dict)
+    pending: list[tuple[Record, str]] = field(default_factory=list)
+
+    def body_record(self, text: str, sha: str, format: str | None = None) -> str:
+        record = self.bodies.setdefault(sha, {'text': text, 'html': {}})
+        if format and format not in record['html']:
+            previous = (self.previous_bodies or {}).get(sha, {})
+            record['html'][format] = (
+                previous.get('html', {}).get(format) if previous.get('text') == text else None
+            )
+            if record['html'][format] is None:
+                self.pending.append((record, format))
+        return sha
+
+    def source_record(self, revision: str, evidence_reader: _Evidence) -> Record:
+        if revision in self.sources:
+            return self.sources[revision]
+        text, verified = evidence_reader.revision(revision)
+        native = verified.get('native_note') or {}
+        record = {key: value for key, value in verified.items() if key != 'native_note'}
+        record.update(
+            title=native.get('title') or Path(verified['snapshot']).name,
+            author=native.get('author'),
+            note=native.get('id'),
+            format=native.get('format'),
+            body=self.body_record(text, verified['text_sha256'], native.get('format')),
+            derivation=native.get('derivation'),
+        )
+        self.sources[revision] = record
+        for pin in (native.get('derivation') or {}).get('sources', []):
+            self.source_record(pin['revision'], evidence_reader)
+        return record
+
+    def evidence(self, aid: str, evidence_reader: _Evidence) -> list[Record]:
+        pins = []
+        for item in values(evidence_reader.store, aid, DERIVED):
+            quote, source = evidence_reader.citation(item.value)
+            self.source_record(source['revision'], evidence_reader)
+            pins.append(
+                {
+                    'id': item.value,
+                    'revision': source['revision'],
+                    'quote': quote,
+                    'sha256': source['sha256'],
+                    'text_sha256': source['text_sha256'],
+                    'locator': source['locator'],
+                }
+            )
+        return pins
+
+    def render(self) -> None:
+        # Bound both live Pandoc processes and queued work if a conversion fails.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for batch in batched(self.pending, 4):
+                jobs = [pool.submit(render_markup, body['text'], fmt) for body, fmt in batch]
+                for (body, fmt), job in zip(batch, jobs):
+                    body['html'][fmt] = job.result()
+
+
+def _review_history(
+    root: Path, bindings: dict[str, str], index: _SourceIndex
+) -> tuple[list[Record], dict[str, Record]]:
+    events: list[Record] = [
+        {k: v for k, v in event.items() if k != 'store'} for event in read_events(root)
+    ]
+    historical: dict[str, Record] = {}
+    if events:
+        history_store = load_store(root / 'graph', history=True, allow_empty=True)
+        add_note_sources(root, history_store, history_store, {})
+        history_reader = _Evidence(root, history_store)
+        for aid in {e['target'] for e in events} | {
+            e['replacement_id'] for e in events if 'replacement_id' in e
+        }:
+            triple = next(history_store.quads_for_pattern(None, None, None, NamedNode(aid)))
+            historical[aid] = {
+                'id': aid,
+                'subject': term_value(triple.subject),
+                'predicate': triple.predicate.value,
+                'object': term_value(triple.object),
+                # Historical evidence retains original endpoints. These additional
+                # display keys let current canonical entities navigate that history.
+                'display_subject': bindings.get(
+                    term_value(triple.subject), term_value(triple.subject)
+                ),
+                'display_object': bindings.get(term_value(triple.object), term_value(triple.object))
+                if isinstance(triple.object, NamedNode)
+                else None,
+                **{
+                    key: one(history_store, aid, VOCAB + pred).value
+                    for key, pred in [
+                        ('subject_label', 'subjectLabel'),
+                        ('object_label', 'objectLabel'),
+                        ('status', 'reviewStatus'),
+                        ('lifecycle', 'lifecycle'),
+                        ('origin', 'origin'),
+                        ('rationale', 'rationale'),
+                    ]
+                },
+                'evidence': index.evidence(aid, history_reader),
+            }
+
+    return events, historical
+
+
+def build_snapshot(
+    root: str | Path, *, previous_bodies: dict[str, Record] | None = None
+) -> Snapshot:
     root = Path(root).resolve()
     store = load_store(root / 'graph', allow_empty=True)
     bindings = {source.value: target.value for source, target in identity_bindings(store).items()}
@@ -87,41 +221,19 @@ def build_snapshot(root, *, previous_bodies=None):
     records = annotate_accounts(root, store, records)
     payload = curated_notes(root, store, [], include_all=True)
     reader = _Evidence(root, store)
-    notes, entities, bodies, sources, relations, claims = {}, {}, {}, {}, [], {}
+    notes: dict[str, Record] = {}
+    entities: dict[str, Record] = {}
+    claims: dict[str, Record] = {}
+    relations: list[Record] = []
+    index = _SourceIndex(previous_bodies)
     registry = _registry(root)
-    pending = []
 
-    def body_record(text, sha, format=None):
-        record = bodies.setdefault(sha, {'text': text, 'html': {}})
-        if format and format not in record['html']:
-            previous = (previous_bodies or {}).get(sha, {})
-            record['html'][format] = (
-                previous.get('html', {}).get(format) if previous.get('text') == text else None
-            )
-            if record['html'][format] is None:
-                pending.append((record, format))
-        return sha
-
-    def source_record(revision, evidence_reader=reader):
-        if revision in sources:
-            return sources[revision]
-        text, verified = evidence_reader.revision(revision)
-        native = verified.get('native_note') or {}
-        record = {key: value for key, value in verified.items() if key != 'native_note'}
-        record.update(
-            title=native.get('title') or Path(verified['snapshot']).name,
-            author=native.get('author'),
-            note=native.get('id'),
-            format=native.get('format'),
-            body=body_record(text, verified['text_sha256'], native.get('format')),
-            derivation=native.get('derivation'),
-        )
-        sources[revision] = record
-        for pin in (native.get('derivation') or {}).get('sources', []):
-            source_record(pin['revision'], evidence_reader)
-        return record
-
-    def entity(id, label=None, types=(), qualification=None):
+    def entity(
+        id: str,
+        label: str | None = None,
+        types: Iterable[str] = (),
+        qualification: Record | None = None,
+    ) -> Record:
         id = bindings.get(id, id)
         record = entities.setdefault(
             id,
@@ -142,7 +254,7 @@ def build_snapshot(root, *, previous_bodies=None):
     for id, current in payload['notes'].items():
         header = json.loads(one(store, current['revision'], VOCAB + 'noteMetadata').value)
         history = _history(root, id, registry)
-        source = source_record(current['revision'])
+        source = index.source_record(current['revision'], reader)
         notes[id] = {k: v for k, v in current.items() if k != 'body'}
         notes[id].update(
             body=source['body'],
@@ -153,18 +265,15 @@ def build_snapshot(root, *, previous_bodies=None):
             reason=header['reason'],
             history=[
                 {
-                    k: r[k]
-                    for k in (
-                        'revision',
-                        'parent',
-                        'body_sha256',
-                        'modified_at',
-                        'author',
-                        'agent',
-                        'reason',
-                        'title',
-                        'format',
-                    )
+                    'revision': r['revision'],
+                    'parent': r['parent'],
+                    'body_sha256': r['body_sha256'],
+                    'modified_at': r['modified_at'],
+                    'author': r['author'],
+                    'agent': r['agent'],
+                    'reason': r['reason'],
+                    'title': r['title'],
+                    'format': r['format'],
                 }
                 for r in history
             ],
@@ -205,31 +314,15 @@ def build_snapshot(root, *, previous_bodies=None):
             )
             item['declaration'] = {**declaration, 'note': id, 'revision': current['revision']}
 
-    def evidence(aid, evidence_reader):
-        pins = []
-        for item in values(evidence_reader.store, aid, DERIVED):
-            quote, source = evidence_reader.citation(item.value)
-            source_record(source['revision'], evidence_reader)
-            pins.append(
-                {
-                    'id': item.value,
-                    'revision': source['revision'],
-                    'quote': quote,
-                    'sha256': source['sha256'],
-                    'text_sha256': source['text_sha256'],
-                    'locator': source['locator'],
-                }
-            )
-        return pins
-
     for record in records:
         aid = record['id']
-        record['evidence'] = evidence(aid, reader)
+        record['evidence'] = index.evidence(aid, reader)
         record['lifecycle'] = 'Active'
         term = next(store.quads_for_pattern(None, None, None, NamedNode(aid))).object
         if record['object']['literal']:
+            literal = cast(Literal, term)
             record['object'].update(
-                datatype=term.datatype.value, language=term.language, value=term.value
+                datatype=literal.datatype.value, language=literal.language, value=literal.value
             )
         for endpoint in ('subject', 'object'):
             item = record[endpoint]
@@ -258,51 +351,18 @@ def build_snapshot(root, *, previous_bodies=None):
     # Include declared RDF entities even without active edges; never turn literals or
     # provenance resources into identities merely to populate the navigation tree.
     for quad in store.quads_for_pattern(None, NamedNode(RDF_TYPE), None, META):
-        type = local_name(quad.object.value)
-        if type in TYPES and type != 'Document' and quad.subject.value not in notes:
-            names = values(store, quad.subject.value, LABEL)
+        type = local_name(term_value(quad.object))
+        if type in TYPES and type != 'Document' and term_value(quad.subject) not in notes:
+            names = values(store, term_value(quad.subject), LABEL)
             if names:
                 entity(
-                    quad.subject.value,
+                    term_value(quad.subject),
                     names[0].value,
                     [type],
                     {'origin': 'RecordedType', 'status': 'Unreviewed'},
                 )
 
-    events = [{k: v for k, v in event.items() if k != 'store'} for event in read_events(root)]
-    historical = {}
-    if events:
-        history_store = load_store(root / 'graph', history=True, allow_empty=True)
-        add_note_sources(root, history_store, history_store, {})
-        history_reader = _Evidence(root, history_store)
-        for aid in {e['target'] for e in events} | {
-            e['replacement_id'] for e in events if 'replacement_id' in e
-        }:
-            triple = next(history_store.quads_for_pattern(None, None, None, NamedNode(aid)))
-            historical[aid] = {
-                'id': aid,
-                'subject': triple.subject.value,
-                'predicate': triple.predicate.value,
-                'object': triple.object.value,
-                # Historical evidence retains original endpoints. These additional
-                # display keys let current canonical entities navigate that history.
-                'display_subject': bindings.get(triple.subject.value, triple.subject.value),
-                'display_object': bindings.get(triple.object.value, triple.object.value)
-                if isinstance(triple.object, NamedNode)
-                else None,
-                **{
-                    key: one(history_store, aid, VOCAB + pred).value
-                    for key, pred in [
-                        ('subject_label', 'subjectLabel'),
-                        ('object_label', 'objectLabel'),
-                        ('status', 'reviewStatus'),
-                        ('lifecycle', 'lifecycle'),
-                        ('origin', 'origin'),
-                        ('rationale', 'rationale'),
-                    ]
-                },
-                'evidence': evidence(aid, history_reader),
-            }
+    events, historical = _review_history(root, bindings, index)
 
     for item in entities.values():
         item['types'] = [t for t in item['types'] if t != 'Entity'] or ['Entity']
@@ -313,12 +373,7 @@ def build_snapshot(root, *, previous_bodies=None):
     for claim in claims.values():
         for theme in claim['themes']:
             themes.setdefault(theme['id'], {'id': theme['id'], 'label': theme['label']})
-    # Bound both live Pandoc processes and queued work if a conversion fails.
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for batch in batched(pending, 4):
-            jobs = [pool.submit(render_markup, body['text'], fmt) for body, fmt in batch]
-            for (body, fmt), job in zip(batch, jobs):
-                body['html'][fmt] = job.result()
+    index.render()
     return {
         'manifest': {
             'schema_version': 1,
@@ -330,8 +385,8 @@ def build_snapshot(root, *, previous_bodies=None):
         },
         'notes': notes,
         'entities': entities,
-        'bodies': bodies,
-        'sources': sources,
+        'bodies': index.bodies,
+        'sources': index.sources,
         'claims': claims,
         'relations': relations,
         'themes': list(themes.values()),
