@@ -147,16 +147,16 @@ def write_note_fixture(path: Path) -> None:
         },
     )
     create_note(root, 'An idea without links.', title='Unlinked thought', author='Owner')
-    sys.argv = [
-        'visualise',
-        '--graph',
-        str(root / 'graph'),
-        '--output',
-        str(path),
-        '--visual-theme',
-        'matrix',
-    ]
-    main()
+    main(
+        [
+            '--graph',
+            str(root / 'graph'),
+            '--output',
+            str(path),
+            '--visual-theme',
+            'matrix',
+        ]
+    )
 
 
 def write_fixture(path: Path, *, visual_theme: str = 'matrix') -> None:
