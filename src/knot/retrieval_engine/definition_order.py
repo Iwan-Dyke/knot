@@ -1,15 +1,20 @@
 """Experimental title-specificity ordering of already verified definitions."""
 
+from __future__ import annotations
+
 from collections import defaultdict
+from typing import Any
 
 from knot.retrieval_engine.ranking import tokens
+from knot.retrieval_engine.selection import Package
 
 
-def reorder(packages, question):
+def reorder(packages: list[Package], question: str) -> tuple[list[Package], dict[str, Any]]:
     if len(packages) > 128:
         raise ValueError('Definition ordering is bounded to 128 existing packages')
     query = tokens(question)
-    groups, matched = defaultdict(list), {}
+    groups: defaultdict[tuple[str, ...], list[int]] = defaultdict(list)
+    matched = {}
     for index, package in enumerate(packages):
         envelope = package['envelope']
         if len(envelope['sources']) != 1 or any(
@@ -31,7 +36,7 @@ def reorder(packages, question):
         matched[index] = tokens(note['title']) & query
         groups[origins].append(index)
     order = list(range(len(packages)))
-    edges = []
+    edges: list[list[int]] = []
     for positions in groups.values():
         predecessors = {i: {j for j in positions if matched[i] < matched[j]} for i in positions}
         edges.extend([j, i] for i in positions for j in sorted(predecessors[i]))

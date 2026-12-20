@@ -1,5 +1,7 @@
 """Immutable graph traversal policy and supported routing predicates."""
 
+from __future__ import annotations
+
 from dataclasses import asdict, dataclass
 
 DOMAIN = (
@@ -51,10 +53,10 @@ class Policy:
     seed_hub_degree: int = 4
     accepted_only: bool = False
     include_frameworks: bool = False
-    outgoing: tuple = DOMAIN
-    incoming: tuple = ('relatedTo', 'decisionAbout')
+    outgoing: tuple[str, ...] = DOMAIN
+    incoming: tuple[str, ...] = ('relatedTo', 'decisionAbout')
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for key, value in asdict(self).items():
             if key.startswith('max_') or key in ('hub_degree', 'seed_hub_degree'):
                 if type(value) is not int or value < 1:

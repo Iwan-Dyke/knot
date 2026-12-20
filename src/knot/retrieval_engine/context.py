@@ -1,16 +1,39 @@
 """Prepare eligible graph and source views for retrieval and discovery."""
 
+from __future__ import annotations
+
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
+
+from pyoxigraph import Store
 
 from knot.curating.entity_labels import apply_entity_labels
-from knot.graph.knowledge import entries
+from knot.graph.knowledge import Record, entries
 from knot.graph.query import load_store
 from knot.graph.rdf import LABEL, values
 
+if TYPE_CHECKING:
+    from knot.interfaces.access import AccessScope
 
-def _labels(store, records):
-    labels = defaultdict(set)
+
+type Labels = dict[str, set[str]]
+type Prepared = tuple[Store, Store, list[Record], Labels]
+
+
+class Match(TypedDict):
+    id: str
+    labels: list[str]
+    match: str
+
+
+class Lookup(TypedDict):
+    candidates: list[Match]
+    truncated: bool
+
+
+def _labels(store: Store, records: list[Record]) -> Labels:
+    labels: defaultdict[str, set[str]] = defaultdict(set)
     for record in records:
         for end in ('subject', 'object'):
             entity = record[end]
@@ -21,7 +44,9 @@ def _labels(store, records):
     return labels
 
 
-def lookup(root, text, *, limit=10, scope=None):
+def lookup(
+    root: str | Path, text: str, *, limit: int = 10, scope: AccessScope | None = None
+) -> Lookup:
     """Return candidates, never automatically select an ambiguous label."""
     if not text.strip() or type(limit) is not int or limit < 1:
         raise ValueError('Supply nonempty seed text and a positive candidate limit')
@@ -35,7 +60,7 @@ def lookup(root, text, *, limit=10, scope=None):
     else:
         _, _, _, labels = _prepare(root, scope=scope)
     folded = text.casefold().strip()
-    candidates = []
+    candidates: list[Match] = []
     for eid, names in sorted(labels.items()):
         match = (
             'iri' if text == eid else 'exact' if folded in {n.casefold() for n in names} else None
@@ -49,7 +74,9 @@ def lookup(root, text, *, limit=10, scope=None):
     return {'candidates': candidates[:limit], 'truncated': len(candidates) > limit}
 
 
-def _prepare(root, *, scope=None, note_revision=None):
+def _prepare(
+    root: str | Path, *, scope: AccessScope | None = None, note_revision: str | None = None
+) -> Prepared:
     """Read one graph snapshot; evaluation can separate loading from traversal."""
     root = Path(root)
     from knot.writing.sources import add_note_sources, curated_scope

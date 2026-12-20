@@ -1,9 +1,21 @@
 """Synthetic source-first retrieval corpus, shared with the evaluation harness."""
 
-from knot.inventory import digest
-from knot.knowledge import build_organisation
-from knot.query import load_store
-from knot.rdf import DERIVED, LABEL, RDF_TYPE, VOCAB, Dataset
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TypedDict
+
+from knot.graph.knowledge import build_organisation
+from knot.graph.query import load_store
+from knot.graph.rdf import DERIVED, LABEL, RDF_TYPE, VOCAB, Dataset
+from knot.shared.storage import digest
+
+
+class Question(TypedDict):
+    query: str
+    seed: str
+    relevant: list[str]
+
 
 SEED = 'urn:project:orion'
 WORK = 'urn:work:recovery'
@@ -14,30 +26,30 @@ CLAIM = 'urn:assertion:dependency'
 MISSING = 'urn:assertion:unlinked'
 
 # Labels were chosen from these source accounts before running any retrieval mode.
-QUESTIONS = [
+QUESTIONS: list[Question] = [
     {'query': 'Orion survey feed', 'seed': SEED, 'relevant': [CLAIM]},
     {'query': 'Orion retries', 'seed': SEED, 'relevant': [MISSING]},
     {'query': 'Orion budget constraints', 'seed': SEED, 'relevant': []},
 ]
 
 
-def make_fixture(root):
+def make_fixture(root: Path) -> Dataset:
     (root / 'graph').mkdir(parents=True)
     (root / 'sources').mkdir()
     dataset = Dataset()
 
     def claim(
-        aid,
-        subject,
-        predicate,
-        obj,
-        quote,
+        aid: str,
+        subject: str,
+        predicate: str,
+        obj: str,
+        quote: str,
         *,
-        file=None,
-        text=None,
-        literal=False,
-        status='Accepted',
-    ):
+        file: str | None = None,
+        text: str | None = None,
+        literal: bool = False,
+        status: str = 'Accepted',
+    ) -> tuple[str, str]:
         file = file or aid.rsplit(':', 1)[-1] + '.md'
         text = text or quote + '\n'
         (root / 'sources' / file).write_text(text)

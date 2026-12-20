@@ -1,19 +1,30 @@
 """Ephemeral subject discovery and bounded collection through the existing retriever."""
 
-import copy
-from dataclasses import replace
-from pathlib import Path
+from __future__ import annotations
 
+import copy
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from knot.graph.knowledge import Record
 from knot.graph.query import identity_bindings
 from knot.graph.rdf import DERIVED, VOCAB, one, values
-from knot.retrieval_engine.context import _prepare
+from knot.retrieval_engine.context import Labels, _prepare
 from knot.retrieval_engine.discovery_score import DiscoveryQuestion
-from knot.retrieval_engine.evidence import _Evidence
+from knot.retrieval_engine.evidence import Citation, _Evidence
+from knot.retrieval_engine.packages import Candidate
 from knot.retrieval_engine.policy import Policy
-from knot.retrieval_engine.response import _envelope, _measure
+from knot.retrieval_engine.ranking import Score
+from knot.retrieval_engine.response import Envelope, _envelope, _measure
 from knot.retrieval_engine.search import Limits, _failure, _omit, _retrieve_ranked, _text_candidates
-from knot.retrieval_engine.selection import QUALIFICATION, _select
+from knot.retrieval_engine.selection import QUALIFICATION, Package, _select
 from knot.shared.storage import digest
+
+if TYPE_CHECKING:
+    from knot.interfaces.access import AccessScope
+
 
 OBJECTIVES = {
     'relationships': 'Inspect recorded claims and existing relationships, preserving review states.',
@@ -22,22 +33,322 @@ OBJECTIVES = {
 }
 
 
-def prune_discovery(result):
+def prune_discovery(result: Envelope) -> None:
     used = {ref for candidate in result['candidates'] for ref in candidate['support']}
     result['sources'] = {ref: source for ref, source in result['sources'].items() if ref in used}
 
 
+type _Association = tuple[Record, Record]
+
+
+def _rank_assertions(
+    records: list[Record], labels: Labels, scorer: DiscoveryQuestion
+) -> list[tuple[Score, Record]]:
+    def score(record: Record) -> Score:
+        names = []
+        for end in ('subject', 'object'):
+            entity = record[end]
+            names.append(' '.join(sorted(labels.get(entity['id'], [entity['label']]))))
+        return scorer.score(
+            ' '.join(e['quote'] for e in record['evidence']),
+            labels=' '.join(names),
+            predicate=record['predicate'],
+        )
+
+    return sorted(
+        [(score(record), record) for record in records],
+        key=lambda item: (-item[0]['score'], item[1]['id']),
+    )
+
+
+def _routes(records: list[Record]) -> dict[str, list[_Association]]:
+    """Only subjects and explicit relatedTo endpoints can route to other work."""
+    routes: dict[str, list[_Association]] = {}
+    for record in records:
+        subject, obj = record['subject'], record['object']
+        if not subject.get('literal'):
+            routes.setdefault(subject['id'], [])
+        if record['predicate'] != VOCAB + 'relatedTo':
+            continue
+        if not obj.get('literal'):
+            routes.setdefault(obj['id'], [])
+        if not subject.get('literal') and not obj.get('literal'):
+            routes[subject['id']].append((record, obj))
+            routes[obj['id']].append((record, subject))
+    return routes
+
+
+@dataclass
+class _Discovery:
+    """References and candidates for one question within its source grants."""
+
+    reader: _Evidence
+    labels: Labels
+    canonical_targets: set[str]
+    stats: Envelope
+    cards: dict[str, Record] = field(default_factory=dict)
+    sources: dict[str, Citation] = field(default_factory=dict)
+    reference_ids: dict[tuple[str, int, str], str] = field(default_factory=dict)
+
+    def _reference(self, quote: str, citation: Citation) -> str:
+        full, _ = self.reader.revision(citation['revision'])
+        offset = citation.get('locator', {}).get('characterOffset')
+        if offset is None:
+            if full.count(quote) != 1:
+                raise ValueError('AmbiguousLocator')
+            offset = full.index(quote)
+        offset = int(offset)
+        if full[offset : offset + len(quote)] != quote:
+            raise ValueError('ChangedLocator')
+        quote_hash = digest(quote.encode())
+        identity = (citation['revision'], offset, quote_hash)
+        key = self.reference_ids.setdefault(identity, f's{len(self.reference_ids) + 1}')
+        self.sources[key] = {
+            k: citation[k] for k in ('revision', 'text_path', 'text_sha256', 'verification')
+        }
+        self.sources[key].update(
+            locator={
+                'character_offset': offset,
+                'length': len(quote),
+                'start_line': full[:offset].count('\n') + 1,
+            },
+            quote_sha256=quote_hash,
+            claim_review=None,
+        )
+        if 'native_note' in citation:
+            self.sources[key].update(
+                native_note=citation['native_note']['id'],
+                manifest_sha256=citation['manifest_sha256'],
+                currentness=citation['native_note']['currentness'],
+            )
+        return key
+
+    def _references(self, aid: str, limit: int) -> list[str] | None:
+        """Verify every citation of an assertion or omit it at the revision limit."""
+        refs = []
+        store = self.reader.store
+        for eid in sorted(values(store, aid, DERIVED), key=lambda node: node.value):
+            revision = one(store, eid.value, VOCAB + 'revision').value
+            if revision not in self.reader.attempted and len(self.reader.attempted) >= limit:
+                _omit(self.stats, 'discovery_revisions')
+                return None
+            quote, citation = self.reader.citation(eid.value)
+            refs.append(self._reference(quote, citation))
+        return refs
+
+    def _add(
+        self,
+        ident: str,
+        kind: str,
+        names: Iterable[str],
+        score: Score,
+        ref: str | list[str],
+        reason: dict[str, Any],
+        status: str | list[str] | None = None,
+    ) -> None:
+        if score['score'] <= 0:
+            return
+        if ident not in self.cards or score['score'] > self.cards[ident]['relevance']:
+            self.cards[ident] = {
+                'id': ident,
+                'kind': kind,
+                'identity_resolution': 'AcceptedBinding'
+                if ident in self.canonical_targets
+                else 'RecordedIRI',
+                'labels': sorted(names),
+                'support': [ref] if isinstance(ref, str) else list(dict.fromkeys(ref)),
+                'review_statuses': sorted(
+                    set(status if isinstance(status, list) else [status] if status else [])
+                ),
+                'claim_review': None,
+                'relevance': score['score'],
+                'reasons': [reason],
+                'matched_terms': score['matched'],
+            }
+
+    def include_text(self, text: list[Candidate]) -> None:
+        for candidate in text:
+            source, quote = candidate['citation'], candidate['quote']
+            ref = self._reference(quote, source)
+            native = source.get('native_note')
+            ident = (
+                native['id']
+                if native
+                else (
+                    source['revision']
+                    + '#knot-unit='
+                    + str(source['locator']['characterOffset'])
+                    + ':'
+                    + str(len(quote))
+                    + ':'
+                    + digest(quote.encode())
+                )
+            )
+            heading = source['locator']['heading_path'][-1:] or [Path(source['snapshot']).name]
+            names = [native['title']] if native and native['title'] else heading
+            self._add(
+                ident,
+                'note' if native else 'source',
+                names or [ident],
+                candidate['ranking'],
+                ref,
+                {'method': 'OriginalSource', 'assertion': None, 'origin': None},
+            )
+            if native:
+                for entity in native['navigation_entities']:
+                    self._add(
+                        entity,
+                        'entity',
+                        self.labels.get(entity, [entity]),
+                        candidate['ranking'],
+                        ref,
+                        {'method': 'AuthorDeclaredNavigation', 'note': native['id']},
+                    )
+
+    def include_assertions(
+        self, records: list[Record], scorer: DiscoveryQuestion, policy: Policy, limits: Limits
+    ) -> None:
+        routes = _routes(records)
+        ranked = _rank_assertions(records, self.labels, scorer)
+        routing_scores = {record['id']: score['score'] for score, record in ranked}
+        for score, record in ranked[: limits.max_candidates]:
+            if score['score'] <= 0:
+                continue
+            try:
+                refs = self._references(record['id'], limits.max_source_revisions)
+                if refs is None:
+                    continue
+                for end in ('subject', 'object'):
+                    entity = record[end]
+                    if (
+                        entity.get('literal')
+                        or entity['id'] not in routes
+                        or set(entity.get('types', [])) & {'Person', 'Theme', 'RoleGrade'}
+                    ):
+                        continue
+                    for ref in refs:
+                        self._add(
+                            entity['id'],
+                            'entity',
+                            self.labels.get(entity['id'], [entity['label']]),
+                            score,
+                            ref,
+                            {
+                                'method': 'RecordedAssertion',
+                                'assertion': record['id'],
+                                'status': record['status'],
+                                'origin': record['origin'],
+                            },
+                            record['status'],
+                        )
+                    # Only a verified association can route to another subject.
+                    edges = sorted(
+                        routes[entity['id']],
+                        key=lambda e: (-routing_scores[e[0]['id']], e[0]['id']),
+                    )
+                    if len(edges) > policy.max_degree:
+                        _omit(self.stats, 'discovery_degree', len(edges) - policy.max_degree)
+                    self._include_neighbors(
+                        entity['id'],
+                        record,
+                        refs,
+                        score,
+                        edges[: policy.max_degree],
+                        limits.max_source_revisions,
+                    )
+            except (ValueError, UnicodeError) as error:
+                _failure(self.stats, error)
+        if len(ranked) > limits.max_candidates:
+            _omit(self.stats, 'discovery_assertions', len(ranked) - limits.max_candidates)
+
+    def _include_neighbors(
+        self,
+        via: str,
+        record: Record,
+        refs: list[str],
+        score: Score,
+        edges: list[_Association],
+        revision_limit: int,
+    ) -> None:
+        for link, neighbor in edges:
+            if set(neighbor.get('types', [])) & {'Person', 'Theme', 'RoleGrade'}:
+                continue
+            # The link must verify, but the original evidence supports the match.
+            if self._references(link['id'], revision_limit) is None:
+                continue
+            self._add(
+                neighbor['id'],
+                'entity',
+                self.labels.get(neighbor['id'], [neighbor['label']]),
+                score,
+                refs,
+                {
+                    'method': 'ExistingAssociation',
+                    'via': via,
+                    'assertions': [record['id'], link['id']],
+                    'origins': [record['origin'], link['origin']],
+                },
+                [record['status'], link['status']],
+            )
+
+    def ordered(self) -> list[Record]:
+        ordered = sorted(
+            self.cards.values(),
+            key=lambda c: (-c['relevance'], c['id'] not in self.canonical_targets, c['id']),
+        )
+        # First show distinct source contexts; additional subjects in the same source
+        # can follow. Similar labels remain distinct identities.
+        first: list[Record] = []
+        later: list[Record] = []
+        seen: set[str] = set()
+        for card in ordered:
+            card['labels'] = [
+                name if len(name) <= 200 else name[:197] + '…' for name in card['labels'][:3]
+            ]
+            revisions = {self.sources[ref]['revision'] for ref in card['support']}
+            (later if revisions <= seen else first).append(card)
+            seen.update(revisions)
+        return first + later
+
+
+def _fit_candidates(
+    result: Envelope, discovery: _Discovery, limit: int, max_chars: int
+) -> Envelope:
+    if _measure(result) > max_chars:
+        raise ValueError('Budget too small for discovery envelope')
+    for card in discovery.ordered():
+        if len(result['candidates']) >= limit:
+            _omit(result, 'discovery_candidates')
+            result['truncated'] = True
+            continue
+        trial = copy.deepcopy(result)
+        trial['candidates'].append(card)
+        trial['sources'].update({ref: discovery.sources[ref] for ref in card['support']})
+        if _measure(trial) <= max_chars - 64:
+            result = trial
+        else:
+            _omit(result, 'characters')
+            result['truncated'] = True
+    while _measure(result) > max_chars and result['candidates']:
+        result['candidates'].pop()
+        result['truncated'] = True
+        prune_discovery(result)
+    if _measure(result) > max_chars:
+        raise ValueError('Budget too small for discovery omissions')
+    return result
+
+
 def discover(
-    root,
-    question,
+    root: str | Path,
+    question: str,
     *,
-    max_chars=4000,
-    limit=8,
-    limits=None,
-    scope=None,
-    accepted_only=False,
-    include_frameworks=False,
-):
+    max_chars: int = 4000,
+    limit: int = 8,
+    limits: Limits | None = None,
+    scope: AccessScope | None = None,
+    accepted_only: bool = False,
+    include_frameworks: bool = False,
+) -> Envelope:
     if (
         not isinstance(question, str)
         or not question.strip()
@@ -51,7 +362,7 @@ def discover(
     policy = Policy(
         max_chars=max_chars, accepted_only=accepted_only, include_frameworks=include_frameworks
     )
-    store, original, records, labels = _prepare(root, scope=scope)
+    store, _, records, labels = _prepare(root, scope=scope)
     canonical_targets = {node.value for node in identity_bindings(store).values()}
     records = [
         r
@@ -70,228 +381,10 @@ def discover(
     text = _text_candidates(
         store, records, [], scorer, reader, policy, limits, limits.max_candidates, stats
     )
-    cards, sources, reference_ids = {}, {}, {}
-
-    def reference(quote, citation):
-        full, _ = reader.revision(citation['revision'])
-        offset = citation.get('locator', {}).get('characterOffset')
-        if offset is None:
-            if full.count(quote) != 1:
-                raise ValueError('AmbiguousLocator')
-            offset = full.index(quote)
-        offset = int(offset)
-        if full[offset : offset + len(quote)] != quote:
-            raise ValueError('ChangedLocator')
-        identity = (citation['revision'], offset, digest(quote.encode()))
-        key = reference_ids.setdefault(identity, 's' + str(len(reference_ids) + 1))
-        sources[key] = {
-            k: citation[k] for k in ('revision', 'text_path', 'text_sha256', 'verification')
-        }
-        sources[key].update(
-            locator={
-                'character_offset': offset,
-                'length': len(quote),
-                'start_line': full[:offset].count('\n') + 1,
-            },
-            quote_sha256=digest(quote.encode()),
-            claim_review=None,
-        )
-        if 'native_note' in citation:
-            sources[key].update(
-                native_note=citation['native_note']['id'],
-                manifest_sha256=citation['manifest_sha256'],
-                currentness=citation['native_note']['currentness'],
-            )
-        return key
-
-    def add(ident, kind, names, score, ref, reason, status=None):
-        if score['score'] <= 0:
-            return
-        if ident not in cards or score['score'] > cards[ident]['relevance']:
-            cards[ident] = {
-                'id': ident,
-                'kind': kind,
-                'identity_resolution': 'AcceptedBinding'
-                if ident in canonical_targets
-                else 'RecordedIRI',
-                'labels': sorted(names),
-                'support': [ref] if isinstance(ref, str) else list(dict.fromkeys(ref)),
-                'review_statuses': sorted(
-                    set(status if isinstance(status, list) else [status] if status else [])
-                ),
-                'claim_review': None,
-                'relevance': score['score'],
-                'reasons': [reason],
-                'matched_terms': score['matched'],
-            }
-
-    for candidate in text:
-        source, quote = candidate['citation'], candidate['quote']
-        ref = reference(quote, source)
-        native = source.get('native_note')
-        ident = (
-            native['id']
-            if native
-            else (
-                source['revision']
-                + '#knot-unit='
-                + str(source['locator']['characterOffset'])
-                + ':'
-                + str(len(quote))
-                + ':'
-                + digest(quote.encode())
-            )
-        )
-        heading = source['locator']['heading_path'][-1:] or [Path(source['snapshot']).name]
-        names = [native['title']] if native and native['title'] else heading
-        add(
-            ident,
-            'note' if native else 'source',
-            names or [ident],
-            candidate['ranking'],
-            ref,
-            {'method': 'OriginalSource', 'assertion': None, 'origin': None},
-        )
-        if native:
-            for entity in native['navigation_entities']:
-                add(
-                    entity,
-                    'entity',
-                    labels.get(entity, [entity]),
-                    candidate['ranking'],
-                    ref,
-                    {'method': 'AuthorDeclaredNavigation', 'note': native['id']},
-                )
-
-    # Prefer subjects with useful routing, rather than returning every leaf outcome
-    # as an apparent new project. This never creates an edge to an unlinked source.
-    routable = {r['subject']['id'] for r in records if not r['subject'].get('literal')}
-    routable.update(
-        r['object']['id']
-        for r in records
-        if r['predicate'] == VOCAB + 'relatedTo' and not r['object'].get('literal')
-    )
-    associations = {}
-    for record in records:
-        if record['predicate'] != VOCAB + 'relatedTo':
-            continue
-        for a, b in (('subject', 'object'), ('object', 'subject')):
-            if not record[a].get('literal') and not record[b].get('literal'):
-                associations.setdefault(record[a]['id'], []).append((record, record[b]))
-    ranked = sorted(
-        [
-            (
-                scorer.score(
-                    ' '.join(e['quote'] for e in r['evidence']),
-                    labels=' '.join(sorted(labels.get(r['subject']['id'], [r['subject']['label']])))
-                    + ' '
-                    + ' '.join(sorted(labels.get(r['object']['id'], [r['object']['label']]))),
-                    predicate=r['predicate'],
-                ),
-                r,
-            )
-            for r in records
-        ],
-        key=lambda item: (-item[0]['score'], item[1]['id']),
-    )
-    routing_scores = {record['id']: score['score'] for score, record in ranked}
-    for score, record in ranked[: limits.max_candidates]:
-        if score['score'] <= 0:
-            continue
-        refs = []
-        try:
-            for eid in sorted(values(store, record['id'], DERIVED), key=lambda node: node.value):
-                revision = one(store, eid.value, VOCAB + 'revision').value
-                if (
-                    revision not in reader.attempted
-                    and len(reader.attempted) >= limits.max_source_revisions
-                ):
-                    _omit(stats, 'discovery_revisions')
-                    break
-                quote, citation = reader.citation(eid.value)
-                refs.append(reference(quote, citation))
-            else:
-                for end in ('subject', 'object'):
-                    entity = record[end]
-                    if (
-                        entity.get('literal')
-                        or entity['id'] not in routable
-                        or set(entity.get('types', [])) & {'Person', 'Theme', 'RoleGrade'}
-                    ):
-                        continue
-                    for ref in refs:
-                        add(
-                            entity['id'],
-                            'entity',
-                            labels.get(entity['id'], [entity['label']]),
-                            score,
-                            ref,
-                            {
-                                'method': 'RecordedAssertion',
-                                'assertion': record['id'],
-                                'status': record['status'],
-                                'origin': record['origin'],
-                            },
-                            record['status'],
-                        )
-                    # One verified association hop can expose a subject whose
-                    # name never occurs in the question. Generic author/theme
-                    # hubs cannot connect otherwise unrelated experiences.
-                    edges = sorted(
-                        associations.get(entity['id'], []),
-                        key=lambda e: (-routing_scores[e[0]['id']], e[0]['id']),
-                    )
-                    if len(edges) > policy.max_degree:
-                        _omit(stats, 'discovery_degree', len(edges) - policy.max_degree)
-                    for link, neighbor in edges[: policy.max_degree]:
-                        if set(neighbor.get('types', [])) & {'Person', 'Theme', 'RoleGrade'}:
-                            continue
-                        linked = []
-                        for eid in sorted(
-                            values(store, link['id'], DERIVED), key=lambda node: node.value
-                        ):
-                            revision = one(store, eid.value, VOCAB + 'revision').value
-                            if (
-                                revision not in reader.attempted
-                                and len(reader.attempted) >= limits.max_source_revisions
-                            ):
-                                _omit(stats, 'discovery_revisions')
-                                break
-                            quote, citation = reader.citation(eid.value)
-                            linked.append(reference(quote, citation))
-                        else:
-                            add(
-                                neighbor['id'],
-                                'entity',
-                                labels.get(neighbor['id'], [neighbor['label']]),
-                                score,
-                                refs,
-                                {
-                                    'method': 'ExistingAssociation',
-                                    'via': entity['id'],
-                                    'assertions': [record['id'], link['id']],
-                                    'origins': [record['origin'], link['origin']],
-                                },
-                                [record['status'], link['status']],
-                            )
-        except (ValueError, UnicodeError) as error:
-            _failure(stats, error)
-    if len(ranked) > limits.max_candidates:
-        _omit(stats, 'discovery_assertions', len(ranked) - limits.max_candidates)
-    ordered = sorted(
-        cards.values(), key=lambda c: (-c['relevance'], c['id'] not in canonical_targets, c['id'])
-    )
-    # First show distinct source contexts; additional subjects in the same source
-    # can follow. Similar labels remain distinct identities.
-    first, later, seen = [], [], set()
-    for card in ordered:
-        card['labels'] = [
-            name if len(name) <= 200 else name[:197] + '…' for name in card['labels'][:3]
-        ]
-        revisions = {sources[ref]['revision'] for ref in card['support']}
-        (later if revisions <= seen else first).append(card)
-        seen.update(revisions)
-    result = {
+    discovery = _Discovery(reader, labels, canonical_targets, stats)
+    discovery.include_text(text)
+    discovery.include_assertions(records, scorer, policy, limits)
+    result: Envelope = {
         'method': 'scoped-subject-discovery-v1',
         'question': question,
         'objectives': [{'id': k, 'purpose': v} for k, v in OBJECTIVES.items()],
@@ -314,33 +407,20 @@ def discover(
         'uncertainty': 'Candidates indicate possible relevance, not truth, identity equivalence or a new relationship. Source context has no claim acceptance; coverage is bounded.',
         'usage': {'characters': 0, 'utf8_bytes': 0},
     }
-    if _measure(result) > max_chars:
-        raise ValueError('Budget too small for discovery envelope')
-    for card in first + later:
-        if len(result['candidates']) >= limit:
-            _omit(result, 'discovery_candidates')
-            result['truncated'] = True
-            continue
-        trial = copy.deepcopy(result)
-        trial['candidates'].append(card)
-        trial['sources'].update({ref: sources[ref] for ref in card['support']})
-        if _measure(trial) <= max_chars - 64:
-            result = trial
-        else:
-            _omit(result, 'characters')
-            result['truncated'] = True
-    while _measure(result) > max_chars and result['candidates']:
-        result['candidates'].pop()
-        result['truncated'] = True
-        prune_discovery(result)
-    if _measure(result) > max_chars:
-        raise ValueError('Budget too small for discovery omissions')
-    return result
+    return _fit_candidates(result, discovery, limit, max_chars)
 
 
 def gather(
-    root, subjects, question, policy=None, *, limits=None, scope=None, objectives=None, exclude=()
-):
+    root: str | Path,
+    subjects: list[str] | tuple[str, ...],
+    question: str | None,
+    policy: Policy | None = None,
+    *,
+    limits: Limits | None = None,
+    scope: AccessScope | None = None,
+    objectives: Iterable[str] | None = None,
+    exclude: list[str] | tuple[str, ...] = (),
+) -> Envelope:
     if (
         not isinstance(subjects, (list, tuple))
         or len(subjects) > 4
@@ -392,11 +472,13 @@ def gather(
         },
     )
     per_policy = replace(policy, max_expanded=max(1, policy.max_expanded // count))
-    result, packages, weights = None, {}, {}
-    for subject in selected or [None]:
+    result: Envelope | None = None
+    packages: dict[str, Package] = {}
+    weights: dict[str, float] = {}
+    for seed in selected or (None,):
         base, collected, terms = _retrieve_ranked(
             root,
-            subject,
+            seed,
             question,
             per_policy,
             'hybrid',
@@ -439,6 +521,8 @@ def gather(
             match['handle'] = handle
             if handle not in packages or package['relevance'] > packages[handle]['relevance']:
                 packages[handle] = package
+    # An empty subject list still collects the question-only result.
+    assert result is not None
     result.update(
         seed=None,
         subjects=subjects,

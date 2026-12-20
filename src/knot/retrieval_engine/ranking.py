@@ -1,10 +1,31 @@
 """Pure lexical scoring shared by search and discovery."""
 
+from __future__ import annotations
+
 import math
 import re
 from collections import Counter
+from collections.abc import Iterable
+from typing import NotRequired, TypedDict
 
 from knot.shared.vocabulary import local_name
+
+
+class Score(TypedDict):
+    """Lexical score and optional adjustments recorded in the evidence response."""
+
+    score: float
+    matched: list[str]
+    label_terms: list[str]
+    length_factor: float
+    predicate_bonus: float
+    intents: list[str]
+    concepts: list[str]
+    subject_match: NotRequired[bool]
+    direct_relation_match: NotRequired[bool]
+    seed_locality: NotRequired[str]
+    self_assessment_penalty: NotRequired[bool]
+
 
 STOP = set(
     'a an and are as at be been by can did do does for from had has have how i in is it me my of on or other others our rather s should than that the their these this to was were what when which who why with would strongest evidence recorded'.split()
@@ -104,11 +125,11 @@ CONCEPTS = {
 }
 
 
-def tokens(text):
+def tokens(text: str) -> set[str]:
     return {NORMAL.get(word, word) for word in re.findall(r'\w+', text.casefold())} - STOP
 
 
-def _explicit_subjects(question):
+def _explicit_subjects(question: str) -> list[str]:
     # Only explicit syntax constrains search; capitalised prose alone is not an identity.
     project = re.compile(r'\b[Pp]roject\s+(?:"([^"\n]+)"|“([^”\n]+)”|([A-Z][\w-]*))')
     names = {
@@ -125,26 +146,28 @@ def _explicit_subjects(question):
 
 
 class _Question:
-    def __init__(self, question, aliases, *, constrain_subject=False):
+    def __init__(
+        self, question: str, aliases: Iterable[str], *, constrain_subject: bool = False
+    ) -> None:
         self.terms = tokens(question) - tokens(' '.join(aliases))
         self.intents = sorted(name for name, (words, _) in INTENTS.items() if self.terms & words)
-        self.weights = {}
+        self.weights: dict[str, float] = {}
         self.subjects = _explicit_subjects(question) if constrain_subject else []
 
-    def matches_subject(self, text):
+    def matches_subject(self, text: str) -> bool:
         return any(
             re.search(r'(?<![\w-])' + re.escape(name) + r'(?![\w-])', text, re.I)
             for name in self.subjects
         )
 
-    def fit(self, texts):
+    def fit(self, texts: Iterable[str]) -> None:
         documents = [tokens(text) for text in texts]
         frequency = Counter(term for document in documents for term in document)
         self.weights = {
             term: 1 + math.log((len(documents) + 1) / (frequency[term] + 1)) for term in self.terms
         }
 
-    def score(self, text, *, labels='', predicate=''):
+    def score(self, text: str, *, labels: str = '', predicate: str = '') -> Score:
         matched = sorted(self.terms & tokens(text))
         label_terms = sorted(self.terms & tokens(labels))
         bonus = max(
@@ -164,12 +187,7 @@ class _Question:
         )
         lexical = 4 * sum(self.weights.get(term, 1) for term in matched)
         heading = 0.5 * sum(self.weights.get(term, 1) for term in label_terms)
-        return {
-            **(
-                {'subject_match': self.matches_subject(text + ' ' + labels)}
-                if self.subjects
-                else {}
-            ),
+        result: Score = {
             'score': round((lexical + heading) / length_factor + bonus + 4 * len(concepts), 6),
             'matched': matched,
             'label_terms': label_terms,
@@ -178,3 +196,6 @@ class _Question:
             'intents': self.intents,
             'concepts': concepts,
         }
+        if self.subjects:
+            return {'subject_match': self.matches_subject(text + ' ' + labels), **result}
+        return result

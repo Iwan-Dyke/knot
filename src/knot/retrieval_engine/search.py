@@ -1,30 +1,55 @@
 """Question-aware selection of existing graph paths and verified source sections."""
 
-import copy
+from __future__ import annotations
+
 import heapq
 import re
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal, overload
 
 from pyoxigraph import NamedNode, Store
 
-from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, values
-from knot.retrieval_engine.context import _prepare
-from knot.retrieval_engine.evidence import _Evidence
-from knot.retrieval_engine.graph import _include_assertion, _iri
+from knot.graph.knowledge import Record
+from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, term_value, values
+from knot.retrieval_engine.context import Prepared, _prepare
+from knot.retrieval_engine.evidence import Citation, _Evidence
+from knot.retrieval_engine.graph import _iri
+from knot.retrieval_engine.packages import Candidate
+from knot.retrieval_engine.packages import _packages as _packages
 from knot.retrieval_engine.policy import FRAMEWORK, GENERIC, Policy
 from knot.retrieval_engine.ranking import CONCEPTS as CONCEPTS
 from knot.retrieval_engine.ranking import INTENTS as INTENTS
 from knot.retrieval_engine.ranking import NORMAL as NORMAL
 from knot.retrieval_engine.ranking import STOP as STOP
+from knot.retrieval_engine.ranking import Score
 from knot.retrieval_engine.ranking import _Question as _Question
 from knot.retrieval_engine.ranking import tokens as tokens
-from knot.retrieval_engine.response import _envelope, _measure
-from knot.retrieval_engine.selection import QUALIFICATION, _select
+from knot.retrieval_engine.response import Envelope, _envelope, _measure
+from knot.retrieval_engine.response import _citation_failure as _failure
+from knot.retrieval_engine.response import _omit as _omit
+from knot.retrieval_engine.sections import (
+    Section,
+    SeedSpans,
+    _text_revisions,
+    _text_sections,
+    _TextSearch,
+    _verified_text,
+)
+from knot.retrieval_engine.sections import _sections as _sections
+from knot.retrieval_engine.selection import QUALIFICATION, Package, _select
+from knot.retrieval_engine.source_selection import SourceUnit
 from knot.shared.storage import digest
-from knot.shared.text import segment_text
 from knot.shared.vocabulary import local_name
+
+if TYPE_CHECKING:
+    from knot.interfaces.access import AccessScope
+
+
+type _Collection = tuple[Envelope, list[Package], dict[str, float]]
+type _Edge = tuple[str, Record, str, Record]
 
 
 @dataclass(frozen=True)
@@ -35,30 +60,13 @@ class Limits:
     max_revision_previews: int = 256
     max_preview_bytes: int = 8192
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for key, value in asdict(self).items():
             if type(value) is not int or value < 1:
                 raise ValueError(f'{key} must be a positive integer')
 
 
-def _failure(result, error):
-    if str(error) == 'SourceRevisionBudget':
-        _omit(result, 'source_revisions')
-        return
-    category = str(error) if re.fullmatch('[A-Za-z]+', str(error)) else 'InvalidMetadata'
-    omissions = result['omissions']
-    omissions['invalid_citations'] += 1
-    omissions['citation_errors'][category] = omissions['citation_errors'].get(category, 0) + 1
-    omissions['further_unknown'] = True
-
-
-def _omit(result, name, count=1):
-    limits = result['omissions']['limits']
-    limits[name] = limits.get(name, 0) + count
-    result['omissions']['further_unknown'] = True
-
-
-def _candidate_order(candidate):
+def _candidate_order(candidate: Candidate) -> tuple[bool, bool, float, int, str]:
     path = candidate.get('path', [])
     return (
         not candidate['ranking'].get('subject_match', True),
@@ -69,7 +77,7 @@ def _candidate_order(candidate):
     )
 
 
-def _keep(candidates, candidate, cap, result):
+def _keep(candidates: list[Candidate], candidate: Candidate, cap: int, result: Envelope) -> None:
     candidates.append(candidate)
     candidates.sort(key=_candidate_order)
     if len(candidates) > cap:
@@ -77,14 +85,23 @@ def _keep(candidates, candidate, cap, result):
         _omit(result, 'candidates')
 
 
-def _requested_support(record, terms):
+def _requested_support(record: Record, terms: set[str]) -> bool:
     return bool(
         terms & {'support', 'supports', 'demonstrate', 'demonstrates'}
         and record['predicate'] in {VOCAB + 'supports', VOCAB + 'demonstrates'}
     )
 
 
-def _direct_candidates(records, scores, scorer, evidence, store, policy, cap, result):
+def _direct_candidates(
+    records: list[Record],
+    scores: dict[str, Score],
+    scorer: _Question,
+    evidence: _Evidence,
+    store: Store,
+    policy: Policy,
+    cap: int,
+    result: Envelope,
+) -> list[Candidate]:
     """Search existing one-hop claims without guessing an entity or traversing a hub."""
     predicates = {_iri(p) for p in policy.outgoing} - {VOCAB + 'relatedTo'}
     ranked = sorted(
@@ -104,7 +121,7 @@ def _direct_candidates(records, scores, scorer, evidence, store, policy, cap, re
     )
     if len(ranked) > cap:
         _omit(result, 'candidates', len(ranked) - cap)
-    candidates = []
+    candidates: list[Candidate] = []
     for record in ranked[:cap]:
         aid = record['id']
         try:
@@ -126,13 +143,23 @@ def _direct_candidates(records, scores, scorer, evidence, store, policy, cap, re
     return candidates
 
 
-def _graph_candidates(seed, adjacency, scores, types, evidence, store, policy, cap, result):
-    def hub(entity):
+def _graph_candidates(
+    seed: str,
+    adjacency: dict[str, list[_Edge]],
+    scores: dict[str, Score],
+    types: dict[str, set[str]],
+    evidence: _Evidence,
+    store: Store,
+    policy: Policy,
+    cap: int,
+    result: Envelope,
+) -> list[Candidate]:
+    def hub(entity: str) -> bool:
         return bool(types[entity] & GENERIC)
 
     # Bounded dynamic lookahead over the already eligible index. Generic nodes
     # never propagate routing scores; actual expansion still verifies every hop.
-    lookahead = [{entity: 0 for entity in adjacency}]
+    lookahead: list[dict[str, float]] = [{entity: 0 for entity in adjacency}]
     for _ in range(min(policy.max_depth, policy.max_expanded)):
         previous = lookahead[-1]
         lookahead.append(
@@ -151,13 +178,15 @@ def _graph_candidates(seed, adjacency, scores, types, evidence, store, policy, c
             }
         )
 
-    def priority(edge, remaining):
+    def priority(edge: _Edge, remaining: int) -> tuple[float, float, str, str]:
         aid, record, direction, endpoint = edge
         ahead = lookahead[min(remaining, len(lookahead) - 1)].get(endpoint['id'], 0)
         score = ahead if record['predicate'] == VOCAB + 'relatedTo' else scores[aid]['score']
         return (-score, -scores[aid]['score'], aid, direction)
 
-    queue, scheduled, candidates = [(0, 0, seed, [])], {seed}, []
+    queue: list[tuple[int, float, str, list[dict[str, str]]]] = [(0, 0, seed, [])]
+    scheduled = {seed}
+    candidates: list[Candidate] = []
     while queue:
         if result['usage']['expanded'] >= policy.max_expanded:
             _omit(result, 'expanded', len(queue))
@@ -223,248 +252,15 @@ def _graph_candidates(seed, adjacency, scores, types, evidence, store, policy, c
     return candidates
 
 
-def _sections(text, snapshot):
-    format_name = Path(snapshot).suffix.lower().lstrip('.')
-    offset, headings = 0, []
-    for section in segment_text(text, format_name):
-        first = section['text'].splitlines()[0] if section['text'] else ''
-        heading = re.match(r'^(\*+|#{1,6})\s+', first)
-        if heading:
-            level = len(heading[1])
-            headings = [(n, title) for n, title in headings if n < level]
-            headings.append((level, section['title']))
-        # These source notes explicitly separate observations from repeated
-        # interview interpretation. Keep the entire observation body, including
-        # all its caveats and attribution, rather than clipping at a size limit.
-        boundary = re.search(r'^- (?:Why this matters:|Interview lens\b)', section['text'], re.M)
-        cuts = [0]
-        tail_qualification = boundary and re.search(
-            r'\b(?:caveat|correlation|does not prove|not independent|not yet|still outstanding|unverified|not re-verified)\b',
-            section['text'][boundary.start() :],
-            re.I,
-        )
-        if (
-            boundary
-            and not tail_qualification
-            and boundary.start() > 0
-            and len(section['text']) > 1800
-        ):
-            cuts.append(boundary.start())
-        cuts.append(len(section['text']))
-        for index, (start, end) in enumerate(zip(cuts, cuts[1:])):
-            yield (
-                section['text'][start:end],
-                {
-                    'characterOffset': str(offset + start),
-                    'startLine': str(section['start_line'] + section['text'][:start].count('\n')),
-                    'endLine': str(
-                        section['start_line']
-                        + section['text'][:end].count('\n')
-                        - (1 if section['text'][:end].endswith('\n') else 0)
-                    ),
-                    'heading_path': [title for _, title in headings],
-                    'section_complete': len(cuts) == 2,
-                    'document_complete': len(cuts) == 2 and len(section['text']) == len(text),
-                    'evidence_role': 'interpretation' if index else 'source_record',
-                },
-            )
-        offset += len(section['text'])
-
-
-@dataclass(frozen=True)
-class _TextSearch:
-    store: Store
-    records: list
-    aliases: set
-    scorer: _Question
-    evidence: _Evidence
-    policy: Policy
-    limits: Limits
-    cap: int
-    result: dict
-    seed: str | None
-
-
-def _text_revisions(search):
-    store, records, aliases = search.store, search.records, search.aliases
-    scorer, evidence, policy = search.scorer, search.evidence, search.policy
-    limits, result, seed = search.limits, search.result, search.seed
-    revisions = {
-        q.subject.value
-        for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'snapshotPath'), None, META)
-    }
-    framework, personal = set(), set()
-    # Historical native citations can exist in factual RDF. Their provenance
-    # remains available to graph paths, but they are not default note text heads.
-    revisions = {
-        r
-        for r in revisions
-        if not r.startswith('urn:knot:note-revision:')
-        or any(v.value == 'true' for v in values(store, r, VOCAB + 'nativeTextEligible'))
-    }
-    for quad in store.quads_for_pattern(
-        None, NamedNode(VOCAB + 'recordKind'), NamedNode(VOCAB + 'FrameworkDefinition'), META
-    ):
-        for eid in values(store, quad.subject.value, DERIVED):
-            framework.update(r.value for r in values(store, eid.value, VOCAB + 'revision'))
-    for record in records:
-        target = framework if record['framework'] else personal
-        for eid in values(store, record['id'], DERIVED):
-            target.update(r.value for r in values(store, eid.value, VOCAB + 'revision'))
-    if not policy.include_frameworks:
-        revisions -= framework - personal
-    revisions = sorted(revisions)
-    from knot.retrieval_engine.source_selection import source_unit
-
-    requested_unit = source_unit(seed)
-    selected_revision = requested_unit[0] if requested_unit else seed
-    direct_source = selected_revision in revisions
-    if direct_source:
-        revisions = [selected_revision]
-    direct_note = seed is not None and any(
-        NamedNode(seed) in values(store, revision, VOCAB + 'nativeNote') for revision in revisions
-    )
-    if direct_note:
-        revisions = [
-            revision
-            for revision in revisions
-            if NamedNode(seed) in values(store, revision, VOCAB + 'nativeNote')
-        ]
-    if len(revisions) > limits.max_source_revisions:
-        _omit(result, 'source_revisions', len(revisions) - limits.max_source_revisions)
-    from knot.retrieval_engine.source_selection import select_revisions
-
-    revisions = select_revisions(
-        revisions, store, records, scorer, evidence, limits, result, aliases
-    )
-    return revisions, requested_unit, direct_source
-
-
-def _verified_text(search, revisions, alias_terms, direct_source):
-    store, records, evidence = search.store, search.records, search.evidence
-    limits, result, seed = search.limits, search.result, search.seed
-    seed_evidence = [
-        eid.value
-        for record in records
-        if not record['framework'] and seed in (record['subject']['id'], record['object']['id'])
-        for eid in values(store, record['id'], DERIVED)
-    ]
-    verified, matched_documents = [], set()
-    for revision in revisions[: limits.max_source_revisions]:
-        result['usage']['source_revisions'] += 1
-        try:
-            text, citation = evidence.revision(revision)
-        except (ValueError, UnicodeError) as error:
-            _failure(result, error)
-            continue
-        document_terms = tokens(text)
-        matched = (
-            'LabelTermsInRevision'
-            if any(terms <= document_terms for terms in alias_terms)
-            else None
-        )
-        native = citation.get('native_note')
-        if native:
-            if seed == native['id']:
-                matched = 'DirectNote'
-            elif seed in native['navigation_entities']:
-                matched = 'NoteEntityAssociation'
-        if seed is None:
-            matched = 'QuestionOnly'
-        elif direct_source:
-            matched = 'SelectedSourceRevision'
-        if matched:
-            matched_documents.update(citation['documents'])
-        verified.append((text, citation, matched))
-    verified_ids = {citation['revision'] for _, citation, _ in verified}
-    seed_spans = defaultdict(list)
-    valid_anchors = set()
-    for eid in seed_evidence:
-        if not verified_ids.intersection(r.value for r in values(store, eid, VOCAB + 'revision')):
-            continue
-        try:
-            quote, citation = evidence.citation(eid)
-        except (ValueError, UnicodeError) as error:
-            _failure(result, error)
-            continue
-        valid_anchors.add(citation['revision'])
-        text, _ = evidence.revision(citation['revision'])
-        offset = citation['locator'].get('characterOffset')
-        if offset is None and text.count(quote) == 1:
-            offset = text.index(quote)
-        if offset is not None:
-            seed_spans[citation['revision']].append((int(offset), int(offset) + len(quote)))
-    verified = [
-        (
-            text,
-            citation,
-            matched
-            or ('EntityAssertionInRevision' if citation['revision'] in valid_anchors else None),
-        )
-        for text, citation, matched in verified
-    ]
-    matched_documents.update(
-        document
-        for _, citation, matched in verified
-        if matched
-        for document in citation['documents']
-    )
-    return verified, matched_documents, seed_spans
-
-
-def _text_sections(search, verified, matched_documents, requested_unit):
-    scorer, limits, result = search.scorer, search.limits, search.result
-    sections = []
-    section_limit = False
-    for text, citation, matched in verified:
-        if not matched and not matched_documents.intersection(citation['documents']):
-            continue
-        native = citation.get('native_note')
-        snapshot = (
-            ('note.md' if native['format'] == 'markdown' else 'note.org')
-            if native
-            # The original scan's extension does not describe its verified transcription.
-            else citation['text_path']
-            if citation['verification'] == 'StoredTranscription'
-            else citation['snapshot']
-        )
-        units = _sections(text, snapshot)
-        if not scorer.terms and matched in ('DirectNote', 'NoteEntityAssociation'):
-            units = [
-                (
-                    text,
-                    {
-                        'characterOffset': '0',
-                        'startLine': '1',
-                        'endLine': str(len(text.splitlines())),
-                        'heading_path': [],
-                        'section_complete': True,
-                        'document_complete': True,
-                        'evidence_role': 'source_record',
-                    },
-                )
-            ]
-        for quote, locator in units:
-            if (
-                requested_unit
-                and (int(locator['characterOffset']), len(quote), digest(quote.encode()))
-                != requested_unit[1:]
-            ):
-                continue
-            if result['usage']['source_sections'] >= limits.max_source_sections:
-                _omit(result, 'source_sections')
-                section_limit = True
-                break
-            result['usage']['source_sections'] += 1
-            sections.append((quote, locator, citation, matched))
-        if section_limit:
-            break
-    return sections
-
-
-def _score_text_sections(search, sections, alias_terms, seed_spans, requested_unit):
+def _score_text_sections(
+    search: _TextSearch,
+    sections: list[Section],
+    alias_terms: list[set[str]],
+    seed_spans: SeedSpans,
+    requested_unit: SourceUnit | None,
+) -> list[Candidate]:
     scorer, cap, result = search.scorer, search.cap, search.result
-    candidates = []
+    candidates: list[Candidate] = []
     for quote, locator, citation, matched in sections:
         body = re.sub(r'^\s*(?:[#:*]|:PROPERTIES:|:END:).*$', '', quote, flags=re.M).strip()
         if not body:
@@ -533,8 +329,18 @@ def _score_text_sections(search, sections, alias_terms, seed_spans, requested_un
 
 
 def _text_candidates(
-    store, records, aliases, scorer, evidence, policy, limits, cap, result, *, seed=None
-):
+    store: Store,
+    records: list[Record],
+    aliases: Collection[str],
+    scorer: _Question,
+    evidence: _Evidence,
+    policy: Policy,
+    limits: Limits,
+    cap: int,
+    result: Envelope,
+    *,
+    seed: str | None = None,
+) -> list[Candidate]:
     if policy.accepted_only:
         result['omissions']['source_only_excluded'] = True
         return []
@@ -557,17 +363,17 @@ def _text_candidates(
 
 
 def retrieve_ranked(
-    root,
-    seed,
-    question,
-    policy,
+    root: str | Path,
+    seed: str | None,
+    question: str,
+    policy: Policy,
     *,
-    mode='graph',
-    limits=None,
-    scope=None,
-    note_revision=None,
-    definition_order=False,
-):
+    mode: str = 'graph',
+    limits: Limits | None = None,
+    scope: AccessScope | None = None,
+    note_revision: str | None = None,
+    definition_order: bool = False,
+) -> Envelope:
     if (
         not isinstance(question, str)
         or not question.strip()
@@ -584,7 +390,7 @@ def retrieve_ranked(
         mode == 'graph'
         and seed is not None
         and any(
-            q.object.value == seed
+            term_value(q.object) == seed
             for q in prepared[0].quads_for_pattern(
                 None, NamedNode(VOCAB + 'nativeNote'), None, META
             )
@@ -596,14 +402,20 @@ def retrieve_ranked(
     )
 
 
-def _fuse(graph, text, store, evidence, scorer):
+def _fuse(
+    graph: list[Candidate],
+    text: list[Candidate],
+    store: Store,
+    evidence: _Evidence,
+    scorer: _Question,
+) -> list[Candidate]:
     """Fuse ranks using existing relevance and exact same-revision support."""
     supports = []
     for candidate in graph:
         aid = candidate['path'][-1]['assertion']
         supports.append([evidence.citation(e.value) for e in values(store, aid, DERIVED)])
 
-    def contains(candidate, support):
+    def contains(candidate: Candidate, support: tuple[str, Citation]) -> bool:
         quote, source = support
         citation = candidate['citation']
         if citation['revision'] != source['revision']:
@@ -617,7 +429,7 @@ def _fuse(graph, text, store, evidence, scorer):
         start = int(citation['locator']['characterOffset'])
         return start <= int(offset) and int(offset) + len(quote) <= start + len(candidate['quote'])
 
-    def relevance(candidate):
+    def relevance(candidate: Candidate) -> float:
         ranking = candidate['ranking']
         # General replacement regressed small-budget reading/engineering cases.
         # Keep the established fusion outside the new, explicit question intent.
@@ -660,182 +472,51 @@ def _fuse(graph, text, store, evidence, scorer):
     )
 
 
-def _packages(base, candidates, records, store, original, labels, types, evidence):
-    """Prepare each complete path once; selection never re-reads graph evidence."""
-    by_id = {record['id']: record for record in records}
-    definitions = {
-        (record['subject']['id'], revision.value, quote.value)
-        for record in records
-        if record['framework']
-        and record['status'] == 'Accepted'
-        and record['predicate'] == 'http://www.w3.org/2004/02/skos/core#definition'
-        for eid in values(store, record['id'], DERIVED)
-        for revision in values(store, eid.value, VOCAB + 'revision')
-        for quote in values(store, eid.value, VOCAB + 'quote')
-    }
-    account_spans = defaultdict(dict)
-    for record in records:
-        for span in record.get('_evidence_account_spans', []):
-            source = tuple(span[key] for key in ('revision', 'sha256', 'text_sha256'))
-            account_spans[source][(span['start'], span['end'], span['context']['id'])] = span
-    envelopes = []
-    for candidate in candidates:
-        trial = copy.deepcopy(base)
-        if candidate['channel'] == 'graph':
-            try:
-                for step in candidate['path']:
-                    _include_assertion(
-                        trial, by_id[step['assertion']], store, original, labels, types, evidence
-                    )
-            except (ValueError, UnicodeError) as error:
-                _failure(base, error)
-                envelopes.append(None)
-                continue
-            trial['paths'].append(candidate['path'])
-            trial['matches'].append(
-                {'channel': 'graph', 'path': 0, 'ranking': candidate['ranking']}
-            )
-        else:
-            eid = candidate['id']
-            trial['passages']['p1'] = candidate['quote']
-            trial['sources'][eid] = {**candidate['citation'], 'passage': 'p1'}
-            trial['source_context'][eid] = {
-                'claim_review': None,
-                'entity_link': 'AuthorDeclaredNavigation'
-                if candidate['seed_context'] == 'NoteEntityAssociation'
-                else 'LexicalOnly',
-                'seed_context': candidate['seed_context'],
-            }
-            citation = candidate['citation']
-            source = tuple(citation[key] for key in ('revision', 'sha256', 'text_sha256'))
-            start = int(citation['locator']['characterOffset'])
-            end = start + len(candidate['quote'])
-            accounts = {
-                span['context']['id']: span['context']
-                for span in account_spans[source].values()
-                if (start <= span['start'] and span['end'] <= end)
-                or (span['start'] <= start and end <= span['end'])
-            }
-            if accounts:
-                trial['source_context'][eid]['evidence_accounts'] = copy.deepcopy(
-                    list(accounts.values())
-                )
-            trial['matches'].append(
-                {'channel': 'text', 'source': eid, 'ranking': candidate['ranking']}
-            )
-        if 'fusion_score' in candidate:
-            trial['matches'][0]['fusion_score'] = candidate['fusion_score']
-        # Older assertions sometimes lack numeric locators. Only a unique verified
-        # occurrence may supply one for storage sharing; ambiguity remains intact.
-        for source in trial['sources'].values():
-            if 'characterOffset' not in source['locator']:
-                quote = trial['passages'][source['passage']]
-                text, _ = evidence.revision(source['revision'])
-                if text.count(quote) == 1:
-                    source['locator'] = {
-                        **source['locator'],
-                        'characterOffset': str(text.index(quote)),
-                    }
-        envelopes.append(trial)
-    maximum = (
-        max((c.get('fusion_score', c['ranking']['score']) for c in candidates), default=1) or 1
-    )
-    packages = []
-    for index, (candidate, envelope) in enumerate(zip(candidates, envelopes)):
-        if envelope is None:
-            continue
-        if candidate['channel'] == 'graph':
-            terminal = envelope['assertions'][candidate['path'][-1]['assertion']]
-            contexts = {}
-            for other, context in zip(candidates, envelopes):
-                if other['channel'] != 'text' or context is None:
-                    continue
-                source = other['citation']
-                start = int(source['locator']['characterOffset'])
-                quote = other['quote']
-                supported = [
-                    eid
-                    for eid in terminal['sources']
-                    if (
-                        envelope['sources'][eid]['revision'] == source['revision']
-                        and envelope['sources'][eid]['locator'].get('characterOffset') is not None
-                        and start <= int(envelope['sources'][eid]['locator']['characterOffset'])
-                        and int(envelope['sources'][eid]['locator']['characterOffset'])
-                        + len(envelope['passages'][envelope['sources'][eid]['passage']])
-                        <= start + len(quote)
-                        # A matching reviewed criterion pin defines the target; a cue
-                        # elsewhere in its whole framework is not project context.
-                        # Keep the pin and any smaller qualifying source unit intact.
-                        and not (
-                            terminal['predicate'] in {VOCAB + 'supports', VOCAB + 'demonstrates'}
-                            and source['locator'].get('document_complete')
-                            and (
-                                terminal['object'],
-                                source['revision'],
-                                envelope['passages'][envelope['sources'][eid]['passage']],
-                            )
-                            in definitions
-                        )
-                    )
-                ]
-                covered = [
-                    (
-                        int(s['locator']['characterOffset']),
-                        int(s['locator']['characterOffset'])
-                        + len(envelope['passages'][s['passage']]),
-                    )
-                    for s in envelope['sources'].values()
-                    if s['revision'] == source['revision']
-                    and s['locator'].get('characterOffset') is not None
-                ]
-                if (
-                    supported
-                    and QUALIFICATION.search(quote)
-                    and not any(a <= start and start + len(quote) <= b for a, b in covered)
-                ):
-                    for eid in supported:
-                        previous = contexts.get(eid)
-                        if previous is None or (len(quote), other['id']) < (
-                            len(previous[0]['quote']),
-                            previous[0]['id'],
-                        ):
-                            contexts[eid] = (other, context)
-            chosen = {other['id']: (other, context) for other, context in contexts.values()}
-            for other, context in chosen.values():
-                eid = other['id']
-                pid = 'p' + str(len(envelope['passages']) + 1)
-                envelope['passages'][pid] = other['quote']
-                envelope['sources'][eid] = {**context['sources'][eid], 'passage': pid}
-                envelope['source_context'].update(context['source_context'])
-                envelope['matches'][0].setdefault('context_sources', {}).update(
-                    copy.deepcopy(context['source_context'])
-                )
-                envelope['matches'][0]['context_reason'] = 'SameSourceUnitQualificationCue'
-        packages.append(
-            {
-                'envelope': envelope,
-                'relevance': candidate.get('fusion_score', candidate['ranking']['score']) / maximum,
-                'terms': candidate['ranking']['matched'],
-                'key': str(index),
-                'handle': candidate.get('id') or candidate['path'][-1]['assertion'],
-            }
-        )
-    return packages
+@overload
+def _retrieve_ranked(
+    root: str | Path,
+    seed: str | None,
+    question: str,
+    policy: Policy,
+    mode: str,
+    limits: Limits,
+    prepared: Prepared,
+    *,
+    collect: Literal[False] = False,
+    reader: _Evidence | None = None,
+    definition_order: bool = False,
+) -> Envelope: ...
+
+
+@overload
+def _retrieve_ranked(
+    root: str | Path,
+    seed: str | None,
+    question: str,
+    policy: Policy,
+    mode: str,
+    limits: Limits,
+    prepared: Prepared,
+    *,
+    collect: Literal[True],
+    reader: _Evidence | None = None,
+    definition_order: bool = False,
+) -> _Collection: ...
 
 
 def _retrieve_ranked(
-    root,
-    seed,
-    question,
-    policy,
-    mode,
-    limits,
-    prepared,
+    root: str | Path,
+    seed: str | None,
+    question: str,
+    policy: Policy,
+    mode: str,
+    limits: Limits,
+    prepared: Prepared,
     *,
-    collect=False,
-    reader=None,
-    definition_order=False,
-):
+    collect: bool = False,
+    reader: _Evidence | None = None,
+    definition_order: bool = False,
+) -> Envelope | _Collection:
     if type(definition_order) is not bool or (
         definition_order and (seed is not None or not question or mode == 'graph')
     ):
@@ -849,24 +530,25 @@ def _retrieve_ranked(
         if (
             ':' in seed
             and not seed.startswith('urn:knot:note-revision:')
+            and source_seed is not None
             and values(store, source_seed, VOCAB + 'snapshotPath')
         ):
             mode = 'text'
         else:
             raise ValueError('Select an active canonical IRI using lookup first')
     scorer = _Question(
-        question, labels.get(seed, []), constrain_subject=seed is None and not definition_order
+        question,
+        labels.get(seed, []) if seed is not None else [],
+        constrain_subject=seed is None and not definition_order,
     )
-    evidence, types, adjacency = (
-        reader or _Evidence(root, store, max_revisions=limits.max_source_revisions),
-        defaultdict(set),
-        defaultdict(list),
-    )
+    evidence = reader or _Evidence(root, store, max_revisions=limits.max_source_revisions)
+    types: defaultdict[str, set[str]] = defaultdict(set)
+    adjacency: defaultdict[str, list[_Edge]] = defaultdict(list)
     outgoing = list(policy.outgoing) + (list(FRAMEWORK) if policy.include_frameworks else [])
     incoming = list(policy.incoming)
     scores = {}
 
-    def record_labels(record):
+    def record_labels(record: Record) -> str:
         names = [record[end]['label'] for end in ('subject', 'object')]
         if scorer.subjects:
             names.extend(
@@ -959,7 +641,7 @@ def _retrieve_ranked(
         _text_candidates(
             store,
             records,
-            labels.get(seed, []),
+            labels.get(seed, []) if seed is not None else [],
             scorer,
             evidence,
             policy,

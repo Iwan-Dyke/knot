@@ -1,14 +1,17 @@
 """Optional, lossless sharing of provenance after bounded evidence selection."""
 
-import copy
+from __future__ import annotations
 
-from knot.retrieval_engine.response import _measure, serialise
+import copy
+from typing import Any
+
+from knot.retrieval_engine.response import Envelope, _measure, serialise
 
 FORMAT = 'shared-provenance-v1'
 CITATION_FIELDS = {'locator', 'passage', 'passage_span'}
 
 
-def evidence_view(result):
+def evidence_view(result: Envelope) -> Envelope:
     """Omit selection diagnostics, retaining the complete evidence and applied policy."""
     value = copy.deepcopy(result)
     for key in ('ranking', 'selection'):
@@ -26,7 +29,7 @@ def evidence_view(result):
     return value
 
 
-def compact(result):
+def compact(result: Envelope) -> Envelope:
     """Share metadata and exact derivation pins; retain full format when smaller.
 
     This only transforms already authorised evidence. It performs no reads and
@@ -36,9 +39,12 @@ def compact(result):
         return copy.deepcopy(result)
     encoded = copy.deepcopy(result)
     encoded.update(format=FORMAT, source_metadata={}, derivation_sources={})
-    metadata_ids, pin_ids = {}, {}
+    metadata_ids: dict[str, str] = {}
+    pin_ids: dict[str, str] = {}
 
-    def intern(value, table, ids, prefix):
+    def intern(
+        value: dict[str, Any], table: dict[str, dict[str, Any]], ids: dict[str, str], prefix: str
+    ) -> str:
         key = serialise(value)
         if key not in ids:
             ids[key] = prefix + str(len(ids) + 1)
@@ -62,7 +68,7 @@ def compact(result):
     return encoded if len(serialise(encoded)) < len(serialise(result)) else copy.deepcopy(result)
 
 
-def expand(result):
+def expand(result: Envelope) -> Envelope:
     """Restore the full response and its exact wire counters without filesystem access."""
     if 'format' not in result:
         return copy.deepcopy(result)

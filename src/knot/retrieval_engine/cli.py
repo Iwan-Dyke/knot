@@ -1,5 +1,7 @@
 """Read-only, bounded retrieval of existing source-backed assertion paths."""
 
+from __future__ import annotations
+
 import argparse
 from dataclasses import asdict
 from pathlib import Path
@@ -11,7 +13,7 @@ from knot.retrieval_engine.service import retrieve
 from knot.shared.datasets import cli_data_root
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('lookup', 'get', 'discover', 'gather'))
     parser.add_argument('seed', nargs='?')
@@ -48,8 +50,10 @@ def main():
         if args.command == 'lookup':
             if args.seed is None:
                 raise ValueError('Lookup requires text or an IRI')
-            result = lookup(args.data_root, args.seed, limit=args.limit)
-        elif args.command in ('discover', 'gather'):
+            print(serialise(lookup(args.data_root, args.seed, limit=args.limit)), end='')
+            return
+        limits: Limits | None
+        if args.command in ('discover', 'gather'):
             from knot.retrieval_engine.discovery import discover, gather
 
             limits = Limits(**{key: getattr(args, key) for key in asdict(Limits())})

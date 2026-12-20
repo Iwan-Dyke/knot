@@ -1,27 +1,40 @@
 """Verified source reading, citations and per-request source budgets."""
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
+from typing import Any
 
-from pyoxigraph import NamedNode
+from pyoxigraph import NamedNode, Store
 
-from knot.graph.rdf import META, RDF_TYPE, VOCAB, one, values
+from knot.graph.rdf import META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.shared.storage import digest, managed_path
+
+# Provenance fields depend on the original, transcribed, extracted or native source.
+type Citation = dict[str, Any]
 
 
 class _Evidence:
-    def __init__(self, root, store, *, max_revisions=None, verify_derivation=True):
+    def __init__(
+        self,
+        root: str | Path,
+        store: Store,
+        *,
+        max_revisions: int | None = None,
+        verify_derivation: bool = True,
+    ) -> None:
         self.root, self.store = Path(root).resolve(), store
         ledger = managed_path(self.root, 'migration/conversion.json')
         self.hashes = json.loads(ledger.read_text()).get('outputs', {}) if ledger.exists() else {}
-        self.cache = {}
-        self.attempted = set()
-        self.failures = {}
+        self.cache: dict[str, tuple[str, Citation]] = {}
+        self.attempted: set[str] = set()
+        self.failures: dict[str, ValueError] = {}
         self.max_revisions = max_revisions
         self.verify_derivation = verify_derivation
-        self.derivations_checked = set()
+        self.derivations_checked: set[str] = set()
 
-    def read(self, path, expected):
+    def read(self, path: str, expected: str | None) -> bytes:
         try:
             resolved = managed_path(self.root, path)
         except ValueError as error:
@@ -36,7 +49,7 @@ class _Evidence:
             raise ValueError('ChangedFile')
         return data
 
-    def preview(self, revision, max_bytes):
+    def preview(self, revision: str, max_bytes: int) -> tuple[str, int]:
         """Read bounded routing hints; only revision() can provide verified evidence."""
         snapshot = one(self.store, revision, VOCAB + 'snapshotPath').value
         paths = values(self.store, revision, VOCAB + 'transcriptionPath') or values(
@@ -65,7 +78,9 @@ class _Evidence:
             raise ValueError('MissingFile') from error
         return '\n'.join(p.decode('utf-8', errors='ignore') for p in pieces), sum(map(len, pieces))
 
-    def revision(self, revision, *, verify_derivation=None):
+    def revision(
+        self, revision: str, *, verify_derivation: bool | None = None
+    ) -> tuple[str, Citation]:
         if revision in self.failures:
             raise self.failures[revision]
         if revision not in self.attempted:
@@ -88,7 +103,27 @@ class _Evidence:
             self.failures[revision] = error
             raise
 
-    def _revision(self, revision):
+    def _references(self, revision: str) -> tuple[list[str], list[dict[str, str]]]:
+        """Collect archive occurrences and document links for a non-native revision."""
+        store = self.store
+        documents, occurrences = [], []
+        references = store.quads_for_pattern(
+            None, NamedNode(VOCAB + 'revision'), NamedNode(revision), META
+        )
+        for quad in references:
+            subject = term_value(quad.subject)
+            if NamedNode(VOCAB + 'Document') in values(store, subject, RDF_TYPE):
+                documents.append(subject)
+            occurrence = {}
+            for key in ('archive', 'archive_sha256', 'member', 'member_index'):
+                found = values(store, subject, VOCAB + key)
+                if found:
+                    occurrence[key] = found[0].value
+            if occurrence:
+                occurrences.append({'id': subject, **occurrence})
+        return documents, occurrences
+
+    def _revision(self, revision: str) -> tuple[str, Citation]:
         store = self.store
         snapshot = one(store, revision, VOCAB + 'snapshotPath').value
         sha = one(store, revision, VOCAB + 'sha256').value
@@ -102,6 +137,7 @@ class _Evidence:
             raw = self.read(snapshot, sha)
             transcription = values(store, revision, VOCAB + 'transcriptionPath')
             extracted = values(store, revision, VOCAB + 'textPath')
+            expected: str | None
             if native:
                 self.read(
                     one(store, revision, VOCAB + 'manifestPath').value,
@@ -123,31 +159,15 @@ class _Evidence:
             else:
                 raise ValueError('UnavailableText')
             text = raw.decode('utf-8' if native else 'utf-8-sig')
-            native_header = json.loads(native[0].value) if native else None
-            derivation = native_header.get('derivation') if native_header else None
-            documents, occurrences = [], []
-            references = (
-                ()
-                if native
-                else store.quads_for_pattern(
-                    None, NamedNode(VOCAB + 'revision'), NamedNode(revision), META
-                )
-            )
-            for quad in references:
-                subject = quad.subject.value
-                if NamedNode(VOCAB + 'Document') in values(store, subject, RDF_TYPE):
-                    documents.append(subject)
-                occurrence = {}
-                for key in ('archive', 'archive_sha256', 'member', 'member_index'):
-                    found = values(store, subject, VOCAB + key)
-                    if found:
-                        occurrence[key] = found[0].value
-                if occurrence:
-                    occurrences.append({'id': subject, **occurrence})
             if native:
-                # A native grant authorizes its manifest, not other documents or
-                # occurrences that happen to reference its body in factual RDF.
+                # A native grant covers its manifest, even when other documents
+                # or archive occurrences happen to reference the same body.
+                native_header = json.loads(native[0].value)
+                derivation = native_header.get('derivation') if native_header else None
                 documents = [native_header['id']]
+                occurrences: list[dict[str, str]] = []
+            else:
+                documents, occurrences = self._references(revision)
             self.cache[revision] = (
                 text,
                 {
@@ -185,7 +205,7 @@ class _Evidence:
                     )
         return self.cache[revision]
 
-    def citation(self, eid):
+    def citation(self, eid: str) -> tuple[str, Citation]:
         store = self.store
         revision = one(store, eid, VOCAB + 'revision').value
         text, source = self.revision(revision)

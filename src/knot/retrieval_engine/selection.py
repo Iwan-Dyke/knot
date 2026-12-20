@@ -1,12 +1,37 @@
 """Bounded selection of already verified, complete evidence packages."""
 
+from __future__ import annotations
+
 import copy
 import hashlib
 import heapq
 import math
 import re
+from typing import TypedDict
 
-from knot.retrieval_engine.response import _coalesce, _measure, _quotation, _resize, serialise
+from knot.retrieval_engine.policy import Policy
+from knot.retrieval_engine.response import (
+    Envelope,
+    _coalesce,
+    _measure,
+    _quotation,
+    _resize,
+    serialise,
+)
+
+
+class Package(TypedDict):
+    """An indivisible candidate with its qualifications and ranking metadata."""
+
+    envelope: Envelope
+    relevance: float
+    terms: list[str]
+    key: str
+    handle: str
+
+
+type _Features = dict[tuple[str | int, ...], float]
+
 
 QUALIFICATION = re.compile(
     r'\b(?:caveat|however|not yet|not independently|does not|uncertain|unverified|'
@@ -15,7 +40,7 @@ QUALIFICATION = re.compile(
 )
 
 
-def merge(base, packages):
+def merge(base: Envelope, packages: list[Package]) -> Envelope:
     # Records are read-only during selection. Copy the containers and the source
     # records that coalescing rewrites; detach the public result once at the end.
     result = dict(base)
@@ -56,9 +81,11 @@ def merge(base, packages):
     return result
 
 
-def _features(package, weights):
+def _features(package: Package, weights: dict[str, float]) -> _Features:
     envelope, relevance = package['envelope'], package['relevance']
-    shingles, heap, qualifications = set(), [], set()
+    shingles: set[int] = set()
+    heap: list[int] = []
+    qualifications: set[str] = set()
     for text in envelope['passages'].values():
         words = re.findall(r'\w+', text.casefold())
         if not words:
@@ -79,10 +106,12 @@ def _features(package, weights):
             qualifications.add(text[max(0, match.start() - 40) : match.end() + 80].casefold())
             if len(qualifications) >= 64:
                 break
-    shingles = sorted(shingles)
+    ordered_shingles = sorted(shingles)
     # Bottom-k fingerprints are stable under small edits, with bounded retained
     # memory. They score duplication only; quotations are never sampled or clipped.
-    features = {('text', value): relevance / max(1, len(shingles)) for value in shingles}
+    features: _Features = {
+        ('text', value): relevance / max(1, len(shingles)) for value in ordered_shingles
+    }
     total = math.fsum(weights[term] for term in sorted(weights)) or 1
     features.update(
         {
@@ -112,7 +141,7 @@ def _features(package, weights):
     return dict(sorted(features.items()))
 
 
-def _failure(result, policy, *, characters=None):
+def _failure(result: Envelope, policy: Policy, *, characters: int | None = None) -> str | None:
     if len(result['assertions']) > policy.max_assertions:
         return 'assertions'
     if len(result['passages']) > policy.max_passages:
@@ -122,7 +151,7 @@ def _failure(result, policy, *, characters=None):
     return None
 
 
-def _cost(current, candidate, policy, rule):
+def _cost(current: Envelope, candidate: Envelope, policy: Policy, rule: str) -> float:
     costs = (
         (candidate['usage']['characters'] - current['usage']['characters']) / policy.max_chars,
         (len(candidate['passages']) - len(current['passages'])) / policy.max_passages,
@@ -132,7 +161,14 @@ def _cost(current, candidate, policy, rule):
     return max(1 / policy.max_chars, sum(costs) if rule == 'sum_density' else max(costs))
 
 
-def _select(base, packages, policy, weights, *, strategy='density'):
+def _select(
+    base: Envelope,
+    packages: list[Package],
+    policy: Policy,
+    weights: dict[str, float],
+    *,
+    strategy: str = 'density',
+) -> Envelope:
     if strategy not in ('rank', 'value', 'sum_density', 'density', 'best', 'relevance_first'):
         raise ValueError('Unknown evidence selection strategy')
     base = copy.deepcopy(base)
@@ -160,14 +196,14 @@ def _select(base, packages, policy, weights, *, strategy='density'):
     features = [_features(package, weights) for package in packages]
     trials = 0
 
-    def coverage(indices):
-        covered = {}
+    def coverage(indices: list[int]) -> _Features:
+        covered: _Features = {}
         for index in indices:
             for feature, weight in features[index].items():
                 covered[feature] = max(covered.get(feature, 0), weight)
         return covered
 
-    def gain(index, covered):
+    def gain(index: int, covered: _Features) -> float:
         return round(
             math.fsum(
                 max(0, weight - covered.get(feature, 0))
@@ -176,7 +212,7 @@ def _select(base, packages, policy, weights, *, strategy='density'):
             12,
         )
 
-    def trial(result, index):
+    def trial(result: Envelope, index: int) -> Envelope | None:
         nonlocal trials
         if trials >= trial_limit:
             return None
@@ -186,8 +222,10 @@ def _select(base, packages, policy, weights, *, strategy='density'):
 
     singletons = [trial(base, i) for i in range(len(packages))]
 
-    def greedy(rule):
-        indices, result, covered = [], merge(base, []), {}
+    def greedy(rule: str) -> tuple[list[int], Envelope]:
+        indices: list[int] = []
+        result = merge(base, [])
+        covered: _Features = {}
         # Shared containing context can make an initially unfit package feasible.
         pending = list(range(len(packages)))
         for _ in range(steps):
@@ -238,7 +276,7 @@ def _select(base, packages, policy, weights, *, strategy='density'):
         ),
     )
 
-    def finish(indices):
+    def finish(indices: list[int]) -> tuple[Envelope, dict[int, Envelope]]:
         nonlocal trials
         result = merge(base, [packages[i] for i in indices])
         result['omissions']['limits'] = dict(initial_limits)

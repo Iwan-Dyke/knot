@@ -1,14 +1,30 @@
 """Bounded source routing using eligible metadata and unverified text samples."""
 
+from __future__ import annotations
+
 import json
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
+from pyoxigraph import Store
+
+from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, VOCAB, one, values
+from knot.retrieval_engine.evidence import _Evidence
+from knot.retrieval_engine.ranking import _Question
+from knot.retrieval_engine.response import Envelope
+
+if TYPE_CHECKING:
+    from knot.retrieval_engine.search import Limits
 
 
-def source_unit(seed):
+type SourceUnit = tuple[str, int, int, str]
+
+
+def source_unit(seed: str | None) -> SourceUnit | None:
     if not isinstance(seed, str) or '#knot-unit=' not in seed:
         return None
     revision, selector = seed.rsplit('#knot-unit=', 1)
@@ -18,14 +34,23 @@ def source_unit(seed):
     return revision, int(match[1]), int(match[2]), match[3]
 
 
-def select_revisions(revisions, store, records, scorer, evidence, limits, result, aliases):
+def select_revisions(
+    revisions: list[str],
+    store: Store,
+    records: list[Record],
+    scorer: _Question,
+    evidence: _Evidence,
+    limits: Limits,
+    result: Envelope,
+    aliases: Iterable[str],
+) -> list[str]:
     if len(revisions) <= limits.max_source_revisions:
         return revisions
     # Hints never leave this routing stage as quotations. Full source and locator
     # verification is still required before any result can cite a selected source.
     from knot.retrieval_engine.ranking import tokens
 
-    metadata = defaultdict(list)
+    metadata: defaultdict[str, list[str]] = defaultdict(list)
     for record in records:
         for eid in values(store, record['id'], DERIVED):
             revision = one(store, eid.value, VOCAB + 'revision').value
@@ -38,7 +63,7 @@ def select_revisions(revisions, store, records, scorer, evidence, limits, result
             )
     alias_terms = [tokens(a) for a in aliases if tokens(a)]
 
-    def rank(text):
+    def rank(text: str) -> tuple[bool, float]:
         local = any(terms <= tokens(text) for terms in alias_terms) or scorer.matches_subject(text)
         return local, scorer.score(text)['score']
 
@@ -50,7 +75,7 @@ def select_revisions(revisions, store, records, scorer, evidence, limits, result
         hint = ' '.join([title, name, *metadata[revision]])
         ranked.append((rank(hint), revision))
     ranked.sort(key=lambda item: (-item[0][0], -item[0][1], item[1]))
-    sampling = {
+    sampling: dict[str, Any] = {
         'method': 'eligible-metadata-and-bounded-samples-v1',
         'unverified_routing_hints': True,
         'max_revision_previews': limits.max_revision_previews,

@@ -1,12 +1,15 @@
 """Corpus-normalised lexical routing; evidence ranking remains in search.py."""
 
+from __future__ import annotations
+
 import math
 from collections import Counter
+from collections.abc import Iterable
 
-from knot.retrieval_engine.ranking import _Question, tokens
+from knot.retrieval_engine.ranking import Score, _Question, tokens
 
 
-def terms(text):
+def terms(text: str) -> set[str]:
     # Only lexical forms are normalised. Similar terms never merge identities.
     return {
         word[:-3] + 'y'
@@ -21,13 +24,13 @@ def terms(text):
 class DiscoveryQuestion(_Question):
     include_source_titles = True
 
-    def __init__(self, question):
+    def __init__(self, question: str) -> None:
         super().__init__(question, [])
         self.terms = terms(question)
-        self.idf = {}
-        self.unseen_weight = 1
+        self.idf: dict[str, float] = {}
+        self.unseen_weight: float = 1
 
-    def fit(self, texts):
+    def fit(self, texts: Iterable[str]) -> None:
         documents = [terms(text) for text in texts]
         frequency = Counter(term for document in documents for term in document)
         self.idf = {
@@ -39,7 +42,7 @@ class DiscoveryQuestion(_Question):
             term: self.idf.get(term, 1 + math.log(len(documents) + 1)) for term in self.terms
         }
 
-    def score(self, text, *, labels='', predicate=''):
+    def score(self, text: str, *, labels: str = '', predicate: str = '') -> Score:
         document = terms(text + ' ' + labels)
         matched = sorted(self.terms & document)
         numerator = math.fsum(self.weights[t] ** 2 for t in matched)

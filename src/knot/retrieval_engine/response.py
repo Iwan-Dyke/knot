@@ -1,15 +1,26 @@
 """Evidence response encoding, exact wire budgets and package pruning."""
 
+from __future__ import annotations
+
 import json
+import re
 from dataclasses import asdict
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
 
 
-def serialise(result):
+# The optional graph, search and discovery sections share the same wire format.
+type Envelope = dict[str, Any]
+
+
+def serialise(result: object) -> str:
     """The complete wire representation, including its terminating newline."""
     return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
 
 
-def _quotation(result, source):
+def _quotation(result: Envelope, source: dict[str, Any]) -> str:
     passage = result['passages'][source['passage']]
     span = source.get('passage_span')
     if span is None:
@@ -24,7 +35,7 @@ def _quotation(result, source):
     return passage[span[0] : span[1]]
 
 
-def _coalesce(result):
+def _coalesce(result: Envelope) -> None:
     """Share containing passages only when revision and exact source offsets agree."""
     quotations = {eid: _quotation(result, source) for eid, source in result['sources'].items()}
     full = {}
@@ -33,7 +44,7 @@ def _coalesce(result):
         offset = source['locator'].get('characterOffset')
         if offset is not None:
             full[eid] = (source['revision'], int(offset), int(offset) + len(quote))
-    passages = {}
+    passages: dict[str, str] = {}
     for eid, source in result['sources'].items():
         quote = quotations[eid]
         containing = [
@@ -63,7 +74,7 @@ def _coalesce(result):
     result['passages'] = passages
 
 
-def _resize(result, size):
+def _resize(result: Envelope, size: tuple[int, int]) -> int:
     """Update self-describing counters from a wire size containing their old values."""
     usage = result['usage']
     original = size
@@ -80,12 +91,14 @@ def _resize(result, size):
     raise ValueError('Could not measure response envelope')
 
 
-def _measure(result):
+def _measure(result: Envelope) -> int:
     text = serialise(result)
     return _resize(result, (len(text), len(text.encode('utf-8'))))
 
 
-def _envelope(seed, policy, outgoing, incoming):
+def _envelope(
+    seed: str | None, policy: DataclassInstance, outgoing: list[str], incoming: list[str]
+) -> Envelope:
     return {
         'seed': seed,
         'policy': {
@@ -118,7 +131,7 @@ def _envelope(seed, policy, outgoing, incoming):
     }
 
 
-def _prune(result):
+def _prune(result: Envelope) -> None:
     if 'matches' in result:
         context = {
             m['source']: result['source_context'][m['source']]
@@ -151,3 +164,20 @@ def _prune(result):
     result['entities'] = {i: r for i, r in result['entities'].items() if i in entities}
     result['usage']['assertions'] = len(result['assertions'])
     result['usage']['passages'] = len(result['passages'])
+
+
+def _citation_failure(result: Envelope, error: ValueError) -> None:
+    if str(error) == 'SourceRevisionBudget':
+        _omit(result, 'source_revisions')
+        return
+    category = str(error) if re.fullmatch('[A-Za-z]+', str(error)) else 'InvalidMetadata'
+    omissions = result['omissions']
+    omissions['invalid_citations'] += 1
+    omissions['citation_errors'][category] = omissions['citation_errors'].get(category, 0) + 1
+    omissions['further_unknown'] = True
+
+
+def _omit(result: Envelope, name: str, count: int = 1) -> None:
+    limits = result['omissions']['limits']
+    limits[name] = limits.get(name, 0) + count
+    result['omissions']['further_unknown'] = True

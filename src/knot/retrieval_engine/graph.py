@@ -1,23 +1,36 @@
 """Bounded graph traversal and evidence-package assembly."""
 
+from __future__ import annotations
+
 import copy
 import re
 from collections import defaultdict, deque
+from pathlib import Path
 
-from pyoxigraph import Literal, NamedNode
+from pyoxigraph import Literal, NamedNode, Store
 
-from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, values
+from knot.graph.knowledge import Record
+from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
+from knot.retrieval_engine.context import Labels
 from knot.retrieval_engine.evidence import _Evidence
-from knot.retrieval_engine.policy import FRAMEWORK, GENERIC
-from knot.retrieval_engine.response import _envelope, _measure, _prune
+from knot.retrieval_engine.policy import FRAMEWORK, GENERIC, Policy
+from knot.retrieval_engine.response import Envelope, _envelope, _measure, _prune
 from knot.shared.vocabulary import local_name
 
 
-def _iri(predicate):
+def _iri(predicate: str) -> str:
     return predicate if ':' in predicate else VOCAB + predicate
 
 
-def _include_assertion(trial, record, store, original, labels, types, evidence):
+def _include_assertion(
+    trial: Envelope,
+    record: Record,
+    store: Store,
+    original: Store,
+    labels: Labels,
+    types: dict[str, set[str]],
+    evidence: _Evidence,
+) -> None:
     aid = record['id']
     if aid in trial['assertions']:
         return
@@ -30,8 +43,8 @@ def _include_assertion(trial, record, store, original, labels, types, evidence):
         'predicate': record['predicate'],
         'object': record['object']['id'],
         'object_literal': record['object']['literal'],
-        'source_subject': triple.subject.value,
-        'source_object': triple.object.value,
+        'source_subject': term_value(triple.subject),
+        'source_object': term_value(triple.object),
         'status': record['status'],
         'origin': record['origin'],
         'lifecycle': 'Active',
@@ -64,11 +77,11 @@ def _include_assertion(trial, record, store, original, labels, types, evidence):
         if isinstance(source, Literal):
             continue
         for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'sourceEntity'), source, META):
-            mid = quad.subject.value
+            mid = term_value(quad.subject)
             if one(store, mid, VOCAB + 'reviewStatus').value != VOCAB + 'Accepted':
                 continue
-            receipt = {
-                'source': source.value,
+            receipt: dict[str, str | None] = {
+                'source': term_value(source),
                 'target': one(store, mid, VOCAB + 'entity').value,
                 'status': 'Accepted',
             }
@@ -92,12 +105,21 @@ def _include_assertion(trial, record, store, original, labels, types, evidence):
     trial['assertions'][aid] = item
 
 
-def _retrieve(root, seed, policy, store, original, records, labels):
-    if seed not in labels:
+def _retrieve(
+    root: str | Path,
+    seed: str | None,
+    policy: Policy,
+    store: Store,
+    original: Store,
+    records: list[Record],
+    labels: Labels,
+) -> Envelope:
+    if seed is None or seed not in labels:
         raise ValueError('Select an active canonical IRI using lookup first')
     # Count derived inputs within the graph traversal's existing work envelope.
     evidence = _Evidence(root, store, max_revisions=policy.max_expanded * policy.max_degree)
-    adjacency, types = defaultdict(list), defaultdict(set)
+    adjacency: defaultdict[str, list[tuple[int, str, str, Record, Record]]] = defaultdict(list)
+    types: defaultdict[str, set[str]] = defaultdict(set)
     outgoing = list(policy.outgoing) + (list(FRAMEWORK) if policy.include_frameworks else [])
     incoming = list(policy.incoming)
     predicate_order = {_iri(p): i for i, p in enumerate(dict.fromkeys(outgoing + incoming))}
@@ -128,13 +150,14 @@ def _retrieve(root, seed, policy, store, original, records, labels):
     result = _envelope(seed, policy, outgoing, incoming)
     if _measure(result) > policy.max_chars:
         raise ValueError('Budget too small for a valid response envelope')
-    queue, scheduled = deque([(seed, [])]), {seed}
+    queue: deque[tuple[str, list[dict[str, str]]]] = deque([(seed, [])])
+    scheduled = {seed}
 
-    def omit(reason, count=1):
+    def omit(reason: str, count: int = 1) -> None:
         result['omissions']['limits'][reason] = result['omissions']['limits'].get(reason, 0) + count
         result['omissions']['further_unknown'] = True
 
-    def add(record, path):
+    def add(record: Record, path: list[dict[str, str]]) -> str | None:
         trial = copy.deepcopy(result)
         _include_assertion(trial, record, store, original, labels, types, evidence)
         if path not in trial['paths']:
