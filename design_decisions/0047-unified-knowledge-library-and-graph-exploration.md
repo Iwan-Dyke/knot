@@ -7,6 +7,7 @@
 - Supersedes: None. Adds a focused Graph entry screen and rich Library reading alongside ADRs 0026/0035; retains their identity, evidence and filtering contracts and the existing viewer.
 - Superseded in part by [0061](0061-continuous-graph-exploration.md) for the primary graph layout and overview navigation.
 - Superseded in part by [0062](0062-whole-graph-zoom.md) for the initial Graph view.
+- Superseded in part by [0063](0063-live-network-physics.md) for Live network rendering and physics.
 
 ## Context
 

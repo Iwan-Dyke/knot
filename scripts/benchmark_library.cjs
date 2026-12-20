@@ -50,6 +50,7 @@ async function main() {
       const runs = {
         startup: [],
         overview: [],
+        liveOpen: [],
         metadata: [],
         body: [],
         reader: [],
@@ -79,6 +80,23 @@ async function main() {
           }),
         );
         assert.equal(await page.evaluate(() => knotLibrary.graph.network), null);
+        page.once('dialog', (dialog) => dialog.accept());
+        runs.liveOpen.push(
+          await page.evaluate(async () => {
+            const start = performance.now();
+            document.getElementById('full-graph').click();
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            );
+            const elapsed = performance.now() - start;
+            if (
+              !knotLibrary.graph.full ||
+              knotLibrary.graph.visible.nodes.length !== knotLibrary.index.nodes.length
+            )
+              throw Error('Live network omitted records');
+            return elapsed;
+          }),
+        );
         assert.deepEqual(errors, []);
         await context.close();
         assert.deepEqual(report.blocked_requests, [], 'Benchmark attempted network requests');
@@ -90,9 +108,11 @@ async function main() {
       const stage = await page.waitForSelector('.map-stage');
       await stage.waitForSelector('.map-density');
       const renderer = await stage.getAttribute('data-renderer');
+      page.once('dialog', (dialog) => dialog.accept());
       const warm = await page.evaluate(async () => {
         const values = {
           zoomFrames: [],
+          liveZoomFrames: [],
           metadata: [],
           body: [],
           reader: [],
@@ -104,27 +124,30 @@ async function main() {
           new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         // Sample display-frame intervals across six wheel sweeps at the hub.
         // Each interval uses two successive animation callback timestamps.
-        const stage = document.querySelector('.map-stage');
-        const rect = stage.getBoundingClientRect();
-        const clientX = rect.left + rect.width / 2,
-          clientY = rect.top + rect.height / 2;
-        await painted();
-        const nextFrame = () => new Promise(requestAnimationFrame);
-        let last = await nextFrame();
-        for (const sign of [-1, 1, -1, 1, -1, 1]) {
-          for (let i = 0; i < 15; i++) {
-            stage.dispatchEvent(
-              new WheelEvent('wheel', { clientX, clientY, deltaY: sign * 90, cancelable: true }),
-            );
-            const now = await nextFrame();
-            values.zoomFrames.push(now - last);
-            last = now;
-            if (stage.querySelectorAll('.map-landmark').length > 40)
-              throw Error('Map label budget exceeded');
+        async function sweep(intervals) {
+          const stage = document.querySelector('.map-stage');
+          const rect = stage.getBoundingClientRect();
+          const clientX = rect.left + rect.width / 2,
+            clientY = rect.top + rect.height / 2;
+          await painted();
+          const nextFrame = () => new Promise(requestAnimationFrame);
+          let last = await nextFrame();
+          for (const sign of [-1, 1, -1, 1, -1, 1]) {
+            for (let i = 0; i < 15; i++) {
+              stage.dispatchEvent(
+                new WheelEvent('wheel', { clientX, clientY, deltaY: sign * 90, cancelable: true }),
+              );
+              const now = await nextFrame();
+              intervals.push(now - last);
+              last = now;
+              if (stage.querySelectorAll('.map-landmark').length > 40)
+                throw Error('Map label budget exceeded');
+            }
           }
+          const camera = knotLibrary.graph.getState().mapOpen.camera;
+          if (Math.abs(camera.radius - 1) > 1e-5) throw Error('Zoom did not return to overview');
         }
-        const camera = knotLibrary.graph.getState().mapOpen.camera;
-        if (Math.abs(camera.radius - 1) > 1e-5) throw Error('Zoom did not return to overview');
+        await sweep(values.zoomFrames);
         await painted();
         for (let i = 0; i < 50; i++) {
           let start = performance.now();
@@ -153,6 +176,14 @@ async function main() {
           values.switchView.push(performance.now() - start);
           if (performance.memory) values.heapBytes.push(performance.memory.usedJSHeapSize);
         }
+        knotLibrary.navigate({ view: 'graph', map: 'all' });
+        await painted();
+        document.getElementById('full-graph').click();
+        const pose = () => knotLibrary.graph.getState().mapOpen.live.positions;
+        const initial = pose();
+        await sweep(values.liveZoomFrames);
+        if (!pose().some((v, i) => v !== initial[i]))
+          throw Error('Live layout did not move during zoom');
         return values;
       });
       Object.assign(runs, warm);

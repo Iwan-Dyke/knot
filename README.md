@@ -91,7 +91,9 @@ Follow a point or search for a note or entity. **Overview** fits the map again.
 Select an arrow to inspect the relationship, quotation and review state.
 **Back** returns to your previous position. **Read in Library** opens the same
 record with its notes, backlinks, sources and revision history.
-**Layout & motion** contains optional branch and live network layouts.
+Choose **Layout & motion → Live network** to drag records and see their
+neighbours respond. Zoom reveals detail as the network moves. **Pause**
+freezes the arrangement. **Branch layout** explores a smaller neighbourhood.
 Uncheck **Associated notes** to hide note-only navigation; notes used in claim
 relationships remain governed by the relationship filters. All notes remain in Library.
 Themes provide overlapping navigation paths without duplicating notes. Recently

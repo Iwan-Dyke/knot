@@ -6,6 +6,7 @@ const LibraryMapScene = (() => {
     tools,
     {
       base,
+      live,
       tree,
       filtered,
       region,
@@ -46,12 +47,13 @@ const LibraryMapScene = (() => {
     let viewport;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     const minimum = Math.min(0.12, 0.6 / Math.sqrt(tree.positions.size));
-    const home = { x: 0, y: 0, radius: 1 };
+    const home = () => live?.home() || { x: 0, y: 0, radius: 1 };
+    const maximum = live ? 4 : 1.6;
     // New selections share the fitted map. Following a mark on the map
     // carries the exact camera, including a zoom or pan already in progress.
     const goal =
       saved?.camera ||
-      (region.key === 'all' ? home : { x: region.x, y: region.y, radius: region.radius });
+      (region.key === 'all' ? home() : { x: region.x, y: region.y, radius: region.radius });
     let target = { ...goal },
       camera = { ...(reducedMotion.matches ? goal : start || goal) },
       frame = null,
@@ -67,6 +69,7 @@ const LibraryMapScene = (() => {
       height;
     const pointers = new Map();
     let dragDistance = 0,
+      grab,
       touchLink = null;
     const zoomIn = button('+', () => zoom(1.15));
     const zoomOut = button('−', () => zoom(1 / 1.15));
@@ -77,6 +80,7 @@ const LibraryMapScene = (() => {
     const grouped = element('span', undefined, 'map-grouped');
     stage.nextElementSibling.append(grouped);
     base.attach(stage, palette, schedule);
+    live?.attach(stage, schedule);
     // Input updates a destination. One animation callback samples all input
     // received since the last display frame, including translation and pinch.
     function schedule() {
@@ -84,6 +88,18 @@ const LibraryMapScene = (() => {
     }
     function tick(now) {
       frame = null;
+      // Keep the aimed record under the wheel as its neighbours settle.
+      // Pan, pinch, drag and Home all release this point of reference.
+      const anchor = live && target.radius < 1 && !pointers.size && points.get(aim?.id);
+      const x = anchor?.x,
+        y = anchor?.y;
+      const settled = live?.tick(now);
+      if (anchor) {
+        camera.x += anchor.x - x;
+        camera.y += anchor.y - y;
+        target.x += anchor.x - x;
+        target.y += anchor.y - y;
+      }
       const dt = lastFrame ? Math.min(64, now - lastFrame) : 16;
       lastFrame = now;
       const distance = Math.hypot(target.x - camera.x, target.y - camera.y) / target.radius;
@@ -107,6 +123,7 @@ const LibraryMapScene = (() => {
       } else camera = { ...target };
       direct = false;
       const fading = paint(dt);
+      if (settled) moved();
       if (easing || fading) schedule();
       else lastFrame = 0;
     }
@@ -132,8 +149,8 @@ const LibraryMapScene = (() => {
       }
       x ??= width / 2;
       y ??= height / 2;
-      aim = { x, y, id: anchor?.id };
-      const radius = Math.max(minimum, Math.min(1.6, target.radius / factor));
+      aim = { x, y, id: live && pointers.size >= 2 ? undefined : anchor?.id };
+      const radius = Math.max(minimum, Math.min(maximum, target.radius / factor));
       target.x += ((x - width / 2) * (target.radius - radius)) / (viewport.sx * camera.radius);
       target.y += ((y - height / 2) * (target.radius - radius)) / (viewport.sy * camera.radius);
       target.radius = radius;
@@ -231,15 +248,16 @@ const LibraryMapScene = (() => {
       }
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, width, height);
-      viewport = LibraryMapLayout.view(width, height, camera, tree, points);
+      viewport = LibraryMapLayout.view(width, height, camera, tree, points, !!live);
       const placement = LibraryMapLayout.place(
         viewport,
         {
           selected,
           neighbours,
+          connections: live && filtered.adjacent,
           measure,
           aim,
-          hovered: hovered?.record,
+          hovered: grab?.point.id || hovered?.record,
         },
         layout,
       );
@@ -316,7 +334,7 @@ const LibraryMapScene = (() => {
         : 'No labels in view · Use Overview';
       if (grouped.textContent !== detail) grouped.textContent = detail;
       zoomIn.disabled = camera.radius <= minimum;
-      zoomOut.disabled = camera.radius >= 1.6;
+      zoomOut.disabled = camera.radius >= maximum;
       onFrame(
         shown.map((p) => tree.byId.get(p.id)),
         drawnEdges.map((l) => l.edge),
@@ -353,6 +371,7 @@ const LibraryMapScene = (() => {
           p.y,
           e.target.dataset.record,
         );
+        if (live && hovered?.record && aim?.id) highlight({ record: aim.id });
       },
       { passive: false },
     );
@@ -376,14 +395,23 @@ const LibraryMapScene = (() => {
     });
     stage.addEventListener('pointerdown', (e) => {
       const link = e.target.closest('a,button');
-      if (e.button !== 0 || (link && e.pointerType !== 'touch')) return;
+      const movable = live && link?.dataset.record && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+      if (e.button !== 0 || (link && e.pointerType !== 'touch' && !movable)) return;
+      const p = local(e);
       if (!pointers.size) {
         target = { ...camera };
         direct = true;
         dragDistance = 0;
         touchLink = link;
-      } else dragDistance = 4;
-      pointers.set(e.pointerId, local(e));
+        if (live) {
+          const point = link ? points.get(link.dataset.record) : viewport.nearest(p.x, p.y, 11);
+          if (point) grab = { point, x: point.x, y: point.y, start: p };
+        }
+      } else {
+        release();
+        dragDistance = 4;
+      }
+      pointers.set(e.pointerId, p);
       stage.setPointerCapture(e.pointerId);
     });
     function highlight(item) {
@@ -421,17 +449,38 @@ const LibraryMapScene = (() => {
           pan(dx / 2, dy / 2);
           zoom(after / before, (p.x + other.x) / 2, (p.y + other.y) / 2);
         }
-      } else if (dragDistance > 3) pan(dx, dy);
+      } else if (dragDistance > 3) {
+        if (grab) {
+          aim = null;
+          live.drag(
+            grab.point,
+            grab.x + (p.x - grab.start.x) / viewport.sx,
+            grab.y + (p.y - grab.start.y) / viewport.sy,
+          );
+        } else pan(dx, dy);
+      }
     });
+    function release() {
+      if (!grab) return;
+      live.release();
+      grab = null;
+      if (dragDistance > 3) move();
+    }
     stage.addEventListener('pointerup', (e) => {
       if (!pointers.delete(e.pointerId)) return;
-      if (!pointers.size && dragDistance < 4) {
-        if (touchLink) touchLink.click();
+      if (!pointers.size && dragDistance <= 3) {
+        if (grab) navigate({ view: 'graph', id: grab.point.id });
+        else if (touchLink) touchLink.click();
         else choose(local(e));
         direct = false;
       }
+      release();
     });
-    stage.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId));
+    function cancel(e) {
+      if (pointers.delete(e.pointerId)) release();
+    }
+    stage.addEventListener('pointercancel', cancel);
+    stage.addEventListener('lostpointercapture', cancel);
     paint(0);
     const observer = new ResizeObserver(schedule);
     observer.observe(stage);
@@ -444,7 +493,7 @@ const LibraryMapScene = (() => {
         return x >= 11 && x <= width - 11 && y >= 11 && y <= height - 11;
       },
       fit() {
-        target = { ...home };
+        target = home();
         layout = aim = null;
         move();
       },
@@ -453,6 +502,7 @@ const LibraryMapScene = (() => {
         schedule();
       },
       stop() {
+        live?.release();
         clearTimeout(pendingMove);
         cancelAnimationFrame(frame);
         observer.disconnect();

@@ -1,4 +1,4 @@
-/* World positions are fixed. Only the names compete for screen space. */
+/* World positions come from the layout. Only names compete for screen space. */
 const LibraryMapLayout = (() => {
   const intersects = (a, b, pad = 0) =>
     a.left < b.right + pad &&
@@ -14,7 +14,7 @@ const LibraryMapLayout = (() => {
 
   // Shared by the GPU, the accessible labels, pointer picking and the
   // software renderer. Overview leaves enough room around the outer marks.
-  function view(width, height, camera, tree, points) {
+  function view(width, height, camera, tree, points, live = false) {
     const scale = 0.86 / camera.radius;
     const sx = (width * scale) / 2,
       sy = (height * scale) / 2;
@@ -49,14 +49,16 @@ const LibraryMapLayout = (() => {
       let best,
         distance = radius * radius;
       visit(
-        grids.at(-1),
+        live ? null : grids.at(-1),
         camera.x + (x - width / 2) / sx,
         camera.y + (y - height / 2) / sy,
         radius / sx,
         radius / sy,
         (p) => {
-          const pos = project(p);
-          const d = (pos.x - x) ** 2 + (pos.y - y) ** 2;
+          const dx = width / 2 + (p.x - camera.x) * sx - x;
+          if (Math.abs(dx) > radius) return;
+          const dy = height / 2 + (p.y - camera.y) * sy - y;
+          const d = dx * dx + dy * dy;
           if (d < distance) {
             best = p;
             distance = d;
@@ -66,6 +68,19 @@ const LibraryMapLayout = (() => {
       return best;
     }
     function candidates(each) {
+      if (live && points.size > 160) {
+        // Moving points invalidate the static grids. Sample the first usable
+        // record in each screen cell, in stable rank order, without sorting.
+        const occupied = new Uint8Array(16 * 12);
+        for (const p of points.values()) {
+          const x = width / 2 + (p.x - camera.x) * sx;
+          const y = height / 2 + (p.y - camera.y) * sy;
+          if (x < 0 || x >= width || y < 0 || y >= height) continue;
+          const key = Math.floor((16 * x) / width) + 16 * Math.floor((12 * y) / height);
+          if (!occupied[key] && each(p)) occupied[key] = 1;
+        }
+        return;
+      }
       const level = grids.find((g) => g.side >= 8 / camera.radius) || grids.at(-1);
       visit(
         points.size > 160 ? level : null,
@@ -91,7 +106,7 @@ const LibraryMapLayout = (() => {
     };
   }
 
-  function place(frame, { selected, neighbours, measure, aim, hovered }, saved) {
+  function place(frame, { selected, neighbours, measure, aim, hovered, connections }, saved) {
     const { width, height, camera, points, project } = frame;
     const level = levelFor(camera.radius, saved?.level);
     const budget = Math.min(
@@ -132,7 +147,7 @@ const LibraryMapLayout = (() => {
     frame.candidates(include);
     // Give every part of a busy view a name before using more slots in
     // one cluster. Rank, pointer and prior names still win within an area.
-    const ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
+    let ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
     if (points.size > 24) {
       const columns = Math.max(3, Math.ceil(Math.sqrt((budget * width) / height)));
       const rows = Math.max(3, Math.ceil(budget / columns));
@@ -145,6 +160,33 @@ const LibraryMapLayout = (() => {
         if (p.priority >= 100) p.priority += n * (neighbours.has(p.id) ? 3 : 12);
       }
       ranked.sort((a, b) => a.priority - b.priority);
+    }
+    // On a dense live network the highest ranked names may be unrelated.
+    // As space opens, favour a connected endpoint near each leading name.
+    // Only actual filtered links can supply these additional candidates.
+    if (connections && level > 0 && points.size > 24) {
+      const desired = Math.min(width, height) * 0.45;
+      for (const p of ranked.slice(0, Math.min(5, level + 1))) {
+        let best,
+          error = Infinity;
+        const edges = connections.get(p.id) || [];
+        for (let i = 0; i < Math.min(512, edges.length); i++) {
+          const e = edges[i];
+          const q = points.get(e.from === p.id ? e.to : e.from);
+          const { x, y } = project(q);
+          if (x < 11 || y < 11 || x > width - 11 || y > height - 11) continue;
+          const d = Math.hypot(p.x - x, p.y - y);
+          if (d > 70 && Math.abs(desired - d) < error) {
+            best = q;
+            error = Math.abs(desired - d);
+          }
+        }
+        if (best && include(best)) {
+          const q = candidates.get(best.id);
+          q.priority = Math.min(q.priority, Math.max(0, p.priority) + 0.5);
+        }
+      }
+      ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
     }
     const ordered = ranked.slice(0, budget * 3);
     const sizes = measure(ordered.map((p) => p.id));

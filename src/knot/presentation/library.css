@@ -1468,6 +1468,12 @@ body.idle-active,
   .map-tools {
     gap: 0.3rem;
   }
+  .map-tools:has(#layout-toggle) {
+    gap: 0.2rem;
+  }
+  .map-tools:has(#layout-toggle) button {
+    padding-inline: 0.35rem;
+  }
   .map-count {
     min-width: 3.2rem;
   }

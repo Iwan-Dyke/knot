@@ -1,6 +1,8 @@
-/* Static world geometry. Zoom changes uniforms, not thousands of vertices.
-   The small set of individually routed arrows lives on the 2D layer above. */
+/* Both maps share one WebGL context. The fixed map changes only camera
+   uniforms on zoom. Live network streams moving marks and visible lines. */
 const LibraryMapBase = (() => {
+  const liveLimit = 1400;
+  const localLimit = 900;
   const vertex = `
     attribute vec2 position;
     attribute vec2 endpoints;
@@ -92,10 +94,12 @@ const LibraryMapBase = (() => {
       offset += count * 4;
     }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    let pointCount, lineCount, order;
+    let pointCount, lineCount, order, stream;
     return {
-      load(points, lines, palette) {
-        const data = new Float32Array((points.size + lines.length * 2) * 8);
+      load(points, lines, palette, live) {
+        pointCount = points.size;
+        lineCount = live ? Math.min(liveLimit, lines.length) : lines.length;
+        const data = new Float32Array((pointCount + lineCount * 2) * 8);
         let i = 0;
         function add(p, a, b, dx, dy, kind, weight) {
           data[i++] = p.x;
@@ -107,13 +111,28 @@ const LibraryMapBase = (() => {
           data[i++] = kind;
           data[i++] = weight;
         }
-        for (const { a, b, edge } of lines) {
+        function line({ a, b, edge }) {
           const kind = edge.navigation ? 3 : 2;
           add(a, a, b, 0, 0, kind, 0);
           add(b, a, b, b.x - a.x, b.y - a.y, kind, 0);
         }
+        if (live) i = lineCount * 16;
+        else for (const link of lines) line(link);
         for (const p of points.values()) add(p, p, p, 0, 0, p.note ? 1 : 0, p.weight);
-        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, data, live ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+        stream = live
+          ? (indices) => {
+              i = 0;
+              for (const index of indices) line(lines[index]);
+              for (const p of points.values()) {
+                const offset = (lineCount * 2 + p.index) * 8;
+                data[offset] = p.x;
+                data[offset + 1] = p.y;
+              }
+              gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+              if (indices.length) gl.drawArrays(gl.LINES, 0, indices.length * 2);
+            }
+          : null;
         for (const [uniform, css] of [
           ['entity', 'node'],
           ['note', 'note'],
@@ -128,10 +147,8 @@ const LibraryMapBase = (() => {
             rgba.match(/../g).map((c) => parseInt(c, 16) / 255),
           );
         }
-        order = new Uint32Array(lines.length * 2);
+        order = new Uint32Array(live ? 0 : lines.length * 2);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, order.byteLength, gl.DYNAMIC_DRAW);
-        pointCount = points.size;
-        lineCount = lines.length;
       },
       draw({ camera, sx, sy, scale, size, ink, ratio, focus, focusInk, indices }) {
         gl.viewport(0, 0, canvas.width, canvas.height);
@@ -144,7 +161,8 @@ const LibraryMapBase = (() => {
         gl.uniform1f(uniforms.focusInk, focusInk);
         gl.uniform1f(uniforms.ratio, ratio);
         gl.uniform1f(uniforms.focus, focus);
-        if (indices.length) {
+        if (stream) stream(indices);
+        else if (indices.length) {
           let n = 0;
           for (const i of indices) {
             order[n++] = 2 * i;
@@ -159,7 +177,7 @@ const LibraryMapBase = (() => {
   }
   function create() {
     let canvas, gpu, ctx, stage, redraw, palette, points, edges, lines, ordinals;
-    let lastNodes, lastConnections, extra, dirty, raster, background, adjacent;
+    let lastNodes, lastConnections, extra, dirty, raster, background, adjacent, live;
     function backdrop({ width, height, pixels }) {
       const surface = document.createElement('canvas');
       surface.width = width;
@@ -210,23 +228,25 @@ const LibraryMapBase = (() => {
       stage.dataset.renderer = gpu ? 'webgl' : 'canvas';
       stage.prepend(canvas);
       if (dirty) {
-        gpu?.load(points, lines, palette);
+        gpu?.load(points, lines, palette, live);
         background = raster && backdrop(raster);
       }
       if (background) stage.prepend(background);
       dirty = false;
     }
-    function prepare(tree, filtered, selected) {
+    function prepare(tree, filtered, selected, moving) {
       const keep = selected && !filtered.nodes.some((n) => n.id === selected) ? selected : null;
       if (
         lastNodes === filtered.nodes &&
         lastConnections === filtered.connections &&
-        extra === keep
+        extra === keep &&
+        live === moving
       )
         return edges;
       lastNodes = filtered.nodes;
       lastConnections = filtered.connections;
       extra = keep;
+      live = moving;
       points = new Map();
       const include = new Set(filtered.nodes.map((n) => n.id));
       if (keep) include.add(keep);
@@ -243,8 +263,9 @@ const LibraryMapBase = (() => {
         });
       });
       adjacent = filtered.adjacent;
-      raster =
-        filtered.connections.length === tree.edgeCount
+      raster = live
+        ? null
+        : filtered.connections.length === tree.edgeCount
           ? tree.density
           : LibraryMapModel.density(tree.positions, filtered.connections);
       edges = new Map();
@@ -262,15 +283,17 @@ const LibraryMapBase = (() => {
     // Never repeat a straight chord behind an individually routed arrow.
     function lineIndices(frame, overlay, current, shown) {
       const skip = new Set(overlay.map((l) => l.edge.id));
-      if (!background) {
+      if (!background && (!live || lines.length <= liveLimit)) {
         const all = [];
         for (let i = 0; i < lines.length; i++) if (!skip.has(lines[i].edge.id)) all.push(i);
         return all;
       }
       const { sx, sy, camera, scale, width, height } = frame;
-      background.style.transform =
-        'translate(' + -camera.x * sx + 'px,' + -camera.y * sy + 'px) scale(' + scale + ')';
-      background.style.opacity = Math.max(0, Math.min(1, 1.4 * camera.radius - 0.24));
+      if (background) {
+        background.style.transform =
+          'translate(' + -camera.x * sx + 'px,' + -camera.y * sy + 'px) scale(' + scale + ')';
+        background.style.opacity = Math.max(0, Math.min(1, 1.4 * camera.radius - 0.24));
+      }
       const indices = [];
       function trace(p) {
         if (!p) return;
@@ -278,7 +301,7 @@ const LibraryMapBase = (() => {
           if (skip.has(edge.id)) continue;
           const i = ordinals.get(edge.id);
           const { a, b } = lines[i];
-          if (indices.length >= 900) break;
+          if (indices.length >= localLimit) break;
           if (p.id !== current) {
             if (Math.abs(a.x - b.x) * sx > width * 0.55 || Math.abs(a.y - b.y) * sy > height * 0.55)
               continue;
@@ -289,7 +312,9 @@ const LibraryMapBase = (() => {
       }
       trace(points.get(current));
       for (const p of shown) trace(p);
-      const localBudget = Math.min(900, Math.round((1 - camera.radius) * 1100));
+      const localBudget = live
+        ? localLimit
+        : Math.min(localLimit, Math.round((1 - camera.radius) * 1100));
       if (indices.length < localBudget)
         frame.candidates((p) => {
           if (indices.length >= localBudget) return true;
@@ -298,6 +323,14 @@ const LibraryMapBase = (() => {
           trace(p);
           return true;
         });
+      // A fixed density image would imply links to old positions. Fill the
+      // overview with an evenly spaced sample of actual, moving connections.
+      if (live && camera.radius > 0.25) {
+        // Keep the same sample across frames even when named records change.
+        const stride = Math.ceil(lines.length / (liveLimit - localLimit));
+        for (let i = 0; i < lines.length; i += stride)
+          if (!skip.has(lines[i].edge.id)) indices.push(i);
+      }
       return indices;
     }
     function draw(frame, overlay, current, shown) {
@@ -382,6 +415,9 @@ const LibraryMapBase = (() => {
       },
       get points() {
         return points;
+      },
+      get sampled() {
+        return live && lines.length > liveLimit;
       },
     };
   }

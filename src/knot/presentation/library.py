@@ -52,6 +52,8 @@ def render_snapshot(model, *, visual_theme='matrix'):
                 'library_graph_labels.js',
                 'library_map_model.js',
                 'library_map_worker.js',
+                'library_forces.js',
+                'library_live.js',
                 'library_map_base.js',
                 'library_map_layout.js',
                 'library_map_edges.js',

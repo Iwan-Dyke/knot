@@ -238,16 +238,30 @@ screens the disclosure is called **Layout**.
   makes a listed neighbour the root. **Cross-links** shows extra connections
   between visible neighbours. The drawing is capped at 100 records and 300
   connections. **Reset branches** keeps your filters and spacing.
-- **Live network** loads the full eligible network. Opening it asks for
-  confirmation above 100 records and may be slow. Live refers to the arrangement.
-  The offline page still represents a snapshot.
+  **Live layout** starts motion and **Pause layout** freezes it. **Fit**
+  frames the branch.
+- **Live network** starts with every eligible record in view. Linked records
+  pull towards each other and nearby records push apart. Drag a point or name
+  to move it and watch its neighbours respond. Drag the background to pan.
+  Zoom with the wheel, pinch or + and − to reveal names, arrows and verbs.
+  **Overview** or Home fits the moving network. Choose **Continuous map** to
+  return to the fixed layout.
 
-**Node spacing** adjusts either arrangement. **Live layout** starts movement
-in a branch. **Pause layout** keeps positions and **Resume layout** restarts
-the live network. **Fit** frames the arrangement. Opening Library or hiding the tab
-pauses simulation. The two layouts keep separate positions and motion settings.
-Branch layout starts paused, as does Live network with reduced motion.
-Choose **Continuous map** to return to zoom-based exploration.
+In Live network, **Pause** beside the zoom controls freezes the arrangement.
+You can still move individual records, follow names and inspect sources.
+**Resume** enables the forces again. Movement settles on its own. Dragging a
+record or changing **Node spacing** wakes the layout. Spacing also works when
+paused. Branch and Live network keep separate positions and motion settings.
+Opening Library, entering Idle or hiding the tab stops the simulation.
+Branch starts paused, as does Live network with reduced motion.
+
+Live network asks for confirmation above 100 records. The viewer runs the
+forces in an offline Web Worker and draws the moving points and lines with
+WebGL. The same fallbacks as the continuous map apply. All eligible links
+affect the layout. Above 1,400 connections the drawing samples background
+lines, giving priority to the selected record and nearby detail. Use
+**Connections** or **Browse all connections** for the complete lists.
+Only the layout moves. The underlying data remains a snapshot.
 
 ## Idle Mode
 

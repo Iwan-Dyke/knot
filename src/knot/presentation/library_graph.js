@@ -1,4 +1,4 @@
-/* A single lazy graph instance; all relationship meaning comes from the model. */
+/* Two map layouts share a camera and renderer. Branch and Idle use vis. */
 const LibraryGraph = (() => {
   const { element, button, link, paged } = LibraryDOM;
   function create(index, { navigate, changed, selected, route, citation, placeContext }) {
@@ -11,6 +11,7 @@ const LibraryGraph = (() => {
       ambient = false,
       manualScene = true,
       onMap = false,
+      layoutSource = index.nodes,
       layouts = {},
       nodeSet,
       edgeSet,
@@ -43,7 +44,7 @@ const LibraryGraph = (() => {
         if (active && onMap) changed();
       },
       onFrame: (nodes, edges) => {
-        visible = { nodes, edges };
+        if (!state.full) visible = { nodes, edges };
       },
     });
     function description(e) {
@@ -95,7 +96,7 @@ const LibraryGraph = (() => {
     function rememberLayout() {
       if (onMap) return;
       savePositions();
-      layouts[state.full ? 'live' : 'focused'] = {
+      layouts.focused = {
         seed: state.seed,
         spacing: state.spacing,
         fitScale: state.fitScale,
@@ -120,7 +121,7 @@ const LibraryGraph = (() => {
       };
     }
     function setState(next) {
-      if (next.full !== undefined && next.full !== state.full) rememberLayout();
+      if (next.branches === false && state.branches) rememberLayout();
       state = { ...state, ...next };
       if (next.layouts) layouts = structuredClone(next.layouts);
       positions = next.positions || {};
@@ -156,22 +157,17 @@ const LibraryGraph = (() => {
       syncMotion();
     }
     function syncMotion() {
-      const enabled =
-        active &&
-        !onMap &&
-        !ambient &&
-        !document.hidden &&
-        liveLayout() &&
-        visible?.nodes.length > 1;
-      motion?.update(!!enabled, state.spacing, !state.full);
+      const usable = (state.full || !onMap) && visible?.nodes.length > 1;
+      const enabled = !!(active && !ambient && !document.hidden && usable && liveLayout());
+      motion?.update(enabled && !onMap && !state.full, state.spacing, true);
+      map.syncMotion(enabled && state.full, state.spacing, selected());
       $('node-spacing-value').textContent = `${state.spacing}%`;
       $('node-spacing').setAttribute('aria-valuetext', `${state.spacing}%`);
-      $('layout-toggle').textContent = liveLayout()
-        ? 'Pause layout'
-        : state.full
-          ? 'Resume layout'
-          : 'Live layout';
-      $('layout-toggle').disabled = onMap || !(visible?.nodes.length > 1);
+      const toggle = $('layout-toggle');
+      const action = liveLayout() ? 'Pause' : state.full ? 'Resume' : 'Live';
+      toggle.textContent = state.full ? action : action + ' layout';
+      toggle.setAttribute('aria-label', action + ' layout');
+      toggle.disabled = !usable;
     }
     function setActive(value) {
       if (!value && active && onMap) {
@@ -182,6 +178,12 @@ const LibraryGraph = (() => {
       syncMotion();
     }
     function draw() {
+      if (layoutSource !== index.nodes) {
+        // An owner edit can add records or change rank order.
+        layoutSource = index.nodes;
+        state.mapOpen = null;
+        layouts = {};
+      }
       const camera = network
         ? { position: network.getViewPosition(), scale: network.getScale() }
         : null;
@@ -195,15 +197,23 @@ const LibraryGraph = (() => {
       }
       const selection = route();
       onMap =
-        !state.full &&
-        !state.branches &&
-        (!selection.id || !!selection.map || index.byId.has(selection.id));
+        state.full ||
+        (!state.branches && (!selection.id || !!selection.map || index.byId.has(selection.id)));
       $('graph-panel').classList.toggle('map-mode', onMap);
       $('network-map').hidden = !onMap;
-      $('depth-controls').hidden = onMap || state.full;
-      $('graph-layout-controls').hidden = onMap;
+      $('depth-controls').hidden = onMap;
+      $('graph-layout-controls').hidden = onMap && !state.full;
+      $('cross-links').parentElement.hidden = $('graph-reset').hidden = state.full;
+      // Motion can be paused without opening the layout disclosure.
+      const toggle = $('layout-toggle');
+      const before = state.full ? $('map-zoom') : $('cross-links').parentElement;
+      if (toggle.nextElementSibling !== before) before.before(toggle);
+      $('network-map').setAttribute(
+        'aria-label',
+        state.full ? 'Live network' : 'Continuous knowledge map',
+      );
       $('map-zoom').hidden = !onMap;
-      $('continuous-graph').setAttribute('aria-pressed', String(onMap));
+      $('continuous-graph').setAttribute('aria-pressed', String(onMap && !state.full));
       $('focused-graph').setAttribute('aria-pressed', String(state.branches));
       $('focused-graph').disabled = !selection.id;
       $('full-graph').setAttribute('aria-pressed', String(state.full));
@@ -232,11 +242,25 @@ const LibraryGraph = (() => {
           !f.type &&
           !f.theme &&
           f.showNotes !== false;
+        const display = all ? { ...filtered, nodes: index.nodes } : filtered;
+        if (state.full) {
+          // Keep the complete eligible scope for navigation and text access,
+          // independent of how many labels currently fit.
+          const root = index.byId.get(selection.id);
+          visible = {
+            nodes:
+              root && !display.nodes.some((n) => n.id === root.id)
+                ? [root, ...display.nodes]
+                : display.nodes,
+            edges: display.connections,
+          };
+        }
         map.render(
           selection,
-          all ? { ...filtered, nodes: index.nodes } : filtered,
+          display,
           state.inspected,
           state.mapOpen,
+          state.full ? state.filters : null,
         );
         state.mapOpen = null;
         connections();
@@ -259,18 +283,14 @@ const LibraryGraph = (() => {
       });
       $('camera-controls').hidden = !visible.nodes.length;
       $('show-neighbours').hidden = !visible.omitted || budget >= 100;
-      $('graph-panel').classList.toggle('graph-start', !state.seed && !state.full);
+      $('graph-panel').classList.toggle('graph-start', !state.seed);
       $('graph-empty').hidden = !!visible.nodes.length;
       $('graph-canvas').hidden = !visible.nodes.length;
-      $('hop-count').textContent = state.full
-        ? 'Full graph'
-        : `${state.hops} hop${state.hops === 1 ? '' : 's'}`;
-      $('hop-less').disabled = state.full || state.hops === 0;
-      $('hop-more').disabled = state.full || !state.seed;
-      $('graph-reset').disabled = state.full;
-      $('cross-links').disabled = state.full;
+      $('hop-count').textContent = `${state.hops} hop${state.hops === 1 ? '' : 's'}`;
+      $('hop-less').disabled = state.hops === 0;
+      $('hop-more').disabled = !state.seed;
       const allEdges = visible.edges.filter(
-        (e) => state.cross || state.full || visible.tree.has(e.id) || e.id === state.inspected,
+        (e) => state.cross || visible.tree.has(e.id) || e.id === state.inspected,
       );
       $('graph-status').textContent = visible.nodes.length
         ? `${visible.nodes.length} record${visible.nodes.length === 1 ? '' : 's'} · ${allEdges.length} connections shown` +
@@ -280,13 +300,11 @@ const LibraryGraph = (() => {
           (visible.hiddenEdges
             ? ` · ${visible.hiddenEdges} additional connections outside the 300-connection limit.`
             : '') +
-          (!state.full && !state.cross && visible.edges.length > allEdges.length
+          (!state.cross && visible.edges.length > allEdges.length
             ? ` · ${visible.edges.length - allEdges.length} cross-links hidden.`
             : '') +
-          (visible.nodes.length === 1 && !state.full ? ' · ' + emptyMessage(state.seed) : '')
-        : state.full
-          ? 'No records match these filters.'
-          : 'Search or choose a record to start.';
+          (visible.nodes.length === 1 ? ' · ' + emptyMessage(state.seed) : '')
+        : 'Search or choose a record to start.';
       const inspected = index
         .eligible(state.filters)
         .connections.find((e) => e.id === state.inspected);
@@ -308,21 +326,13 @@ const LibraryGraph = (() => {
           ids.sort();
           ids.forEach((id, i) => {
             if (!positions[id]) {
-              if (state.full) {
-                const columns = Math.ceil(Math.sqrt(ids.length));
-                positions[id] = {
-                  x: (((i % columns) - (columns - 1) / 2) * 220 * state.spacing) / 100,
-                  y: ((Math.floor(i / columns) - (columns - 1) / 2) * 220 * state.spacing) / 100,
-                };
-              } else {
-                const angle = (2 * Math.PI * i) / ids.length - Math.PI / 2;
-                const centre = positions[state.seed] || { x: 0, y: 0 };
-                const radius = (depth * 270 * state.spacing) / 100;
-                positions[id] = {
-                  x: centre.x + Math.cos(angle) * radius,
-                  y: centre.y + Math.sin(angle) * radius,
-                };
-              }
+              const angle = (2 * Math.PI * i) / ids.length - Math.PI / 2;
+              const centre = positions[state.seed] || { x: 0, y: 0 };
+              const radius = (depth * 270 * state.spacing) / 100;
+              positions[id] = {
+                x: centre.x + Math.cos(angle) * radius,
+                y: centre.y + Math.sin(angle) * radius,
+              };
             }
           });
         }
@@ -480,7 +490,7 @@ const LibraryGraph = (() => {
       const id = selected() || state.seed,
         edges = index.eligible(state.filters).adjacent.get(id) || [];
       $('connections-panel').firstElementChild.textContent = 'Connections (' + edges.length + ')';
-      const visibleIDs = new Set(visible?.nodes.map((n) => n.id));
+      const visibleIDs = !onMap && new Set(visible?.nodes.map((n) => n.id));
       paged(
         parent,
         edges,
@@ -504,7 +514,7 @@ const LibraryGraph = (() => {
           const expanded =
             !state.collapsed.includes(target) &&
             (state.expanded.includes(target) || visible.depth.get(target) < state.hops);
-          if (!state.full && visibleIDs.has(target))
+          if (visibleIDs.has(target))
             row.append(
               button(expanded ? 'Collapse' : 'Expand', () => {
                 if (expanded) {
@@ -518,7 +528,7 @@ const LibraryGraph = (() => {
                 changed();
               }),
             );
-          else if (!state.full)
+          else
             row.append(
               button('Include', () => {
                 include(id, target);
@@ -526,7 +536,7 @@ const LibraryGraph = (() => {
                 changed();
               }),
             );
-          if (!state.full) row.lastElementChild.dataset.action = 'branch';
+          row.lastElementChild.dataset.action = 'branch';
           return row;
         },
         {
@@ -600,7 +610,7 @@ const LibraryGraph = (() => {
         (
           row?.querySelector('[data-action="inspect"]') || $('connections-panel').firstElementChild
         ).focus();
-      } else if (!state.full) {
+      } else {
         const parent = selected() || state.seed;
         const edge = index
           .eligible(state.filters)
@@ -715,43 +725,47 @@ const LibraryGraph = (() => {
       changed();
     });
     function changeMode(full) {
-      if (!onMap && full === state.full) return;
+      if (full ? state.full : state.branches) return;
       if (
         full &&
         index.records.length > 100 &&
         !confirm(
-          `Show all ${index.records.length} records? This may be slow. Focused exploration stays available.`,
+          `Start Live network for this snapshot of ${index.records.length} records? Large graphs may be slower.`,
         )
       )
         return;
-      rememberLayout();
-      const seed = full ? state.seed : selected() || state.seed;
-      const cached = layouts[full ? 'live' : 'focused'];
-      const reuse = cached && (full || cached.seed === seed);
+      if (onMap) layouts[state.full ? 'live' : 'map'] = map.snapshot();
+      const seed = selected() || state.seed;
+      const cached = !full && layouts.focused;
+      const reuse = cached && cached.seed === seed;
       setState({
         full,
         branches: !full,
         seed,
         ...(seed !== state.seed ? { hops: 1, expanded: [], collapsed: [], preferred: [] } : {}),
         positions: reuse
-          ? LibraryLayout.scalePositions(
-              cached.positions,
-              state.spacing / cached.spacing,
-              full ? selected() || seed : seed,
-            )
+          ? LibraryLayout.scalePositions(cached.positions, state.spacing / cached.spacing, seed)
           : {},
         camera: reuse ? cached.camera : null,
+        mapOpen: full ? layouts.live : null,
         fitScale: reuse ? cached.fitScale : null,
       });
+      if (full) delete layouts.live;
       draw();
       changed();
     }
     $('full-graph').addEventListener('click', () => changeMode(true));
     $('focused-graph').addEventListener('click', () => changeMode(false));
     $('continuous-graph').addEventListener('click', () => {
-      if (onMap) return;
-      rememberLayout();
-      setState({ full: false, branches: false, seed: selected(), inspected: null });
+      if (onMap && !state.full) return;
+      if (state.full) layouts.live = map.snapshot();
+      setState({
+        full: false,
+        branches: false,
+        seed: selected(),
+        inspected: null,
+        mapOpen: layouts.map,
+      });
       draw();
       changed();
     });
@@ -763,13 +777,9 @@ const LibraryGraph = (() => {
     });
     $('node-spacing').addEventListener('input', () => {
       const spacing = Number($('node-spacing').value);
-      if (!liveLayout()) {
+      if (!state.full && !liveLayout()) {
         savePositions();
-        positions = LibraryLayout.scalePositions(
-          positions,
-          spacing / state.spacing,
-          state.full ? selected() || state.seed : state.seed,
-        );
+        positions = LibraryLayout.scalePositions(positions, spacing / state.spacing, state.seed);
         // Apply the scaled positions directly, retaining manual placements and the
         // camera. Reading old canvas positions or fitting here would undo the change.
         restoredPositions = true;

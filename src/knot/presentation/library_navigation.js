@@ -173,7 +173,12 @@ const LibraryNavigation = (() => {
           camera: null,
         });
       } else if (selection.view === 'graph' && selection.map) {
-        graph.setState({ full: false, branches: false, mapOpen: null, inspected: null });
+        graph.setState({
+          full: graph.full && selection.map === 'all',
+          branches: false,
+          mapOpen: null,
+          inspected: null,
+        });
       } else if (
         focus ||
         (selection.view === 'graph' &&

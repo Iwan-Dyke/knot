@@ -6,18 +6,28 @@ const LibraryMap = (() => {
     const $ = (id) => document.getElementById(id);
     const panel = $('network-map');
     const base = LibraryMapBase.create();
-    let tree, source, scene, lastSelection, picked, preview, pending, cancel;
+    let tree, source, scene, lastSelection, picked, preview, pending, cancel, live, emptyPose;
+    let motion = [false, 100, null];
     function snapshot() {
-      if (!scene) return null;
+      if (!scene) return emptyPose || null;
       const bundles = [...panel.querySelectorAll('details[data-bundle][open]')].map(
         (d) => d.dataset.bundle,
       );
-      return { ...scene.snapshot(), bundles, via: lastSelection.via };
+      return {
+        ...scene.snapshot(),
+        bundles,
+        id: lastSelection.id,
+        via: lastSelection.via,
+        live: live?.snapshot(),
+      };
     }
     function stop() {
       pending = null;
+      emptyPose = null;
       scene?.stop();
       scene = null;
+      live?.stop();
+      live = null;
     }
     function follow(destination) {
       if (lastSelection && destination.id === lastSelection.id && !lastSelection.map) {
@@ -27,7 +37,8 @@ const LibraryMap = (() => {
       if (scene?.contains(destination.id)) picked = { ...snapshot(), via: lastSelection.id };
       navigate(destination);
     }
-    function render(selection, filtered, inspected, saved) {
+    function render(selection, filtered, inspected, saved, liveFilters) {
+      const moving = !!liveFilters;
       if (source !== index.nodes) {
         cancel?.();
         stop();
@@ -52,7 +63,7 @@ const LibraryMap = (() => {
       }
       const content = $('map-contents');
       if (!tree) {
-        pending = [selection, filtered, inspected, saved];
+        pending = [selection, filtered, inspected, saved, liveFilters];
         content.setAttribute('aria-busy', 'true');
         content.replaceChildren(
           element('p', 'Laying out ' + counted(index.nodes.length, 'record') + '…', 'map-loading'),
@@ -64,11 +75,16 @@ const LibraryMap = (() => {
       }
       content.removeAttribute('aria-busy');
       const previous = snapshot();
+      if (moving && saved && saved.id !== selection.id) saved = { live: saved.live };
+      const restored = saved?.live;
       const same = lastSelection?.id === selection.id && lastSelection?.map === selection.map;
-      saved ??= picked ?? (same ? previous : null);
+      saved ??= picked ?? (same && moving === !!previous?.live ? previous : null);
+      emptyPose = null;
       picked = null;
       lastSelection = { ...selection, via: saved?.via };
-      stop();
+      pending = null;
+      scene?.stop();
+      scene = null;
       // Legacy region links still open directly on the requested area.
       const region = tree.regions.get(selection.map || 'all');
       content.replaceChildren();
@@ -76,6 +92,7 @@ const LibraryMap = (() => {
       $('map-zoom').replaceChildren();
       $('map-sheet').hidden = true;
       if (!region) {
+        stop();
         content.append(
           element('p', 'This area is unavailable.'),
           routeLink('Return to overview', { view: 'graph', map: 'all' }, navigate),
@@ -83,6 +100,8 @@ const LibraryMap = (() => {
         return;
       }
       if (!filtered.nodes.length && !tree.byId.has(selection.id)) {
+        stop();
+        if (moving) emptyPose = saved;
         content.append(
           element(
             'p',
@@ -101,6 +120,7 @@ const LibraryMap = (() => {
       );
       stage.tabIndex = 0;
       const legend = element('div', undefined, 'map-legend');
+      if (moving) legend.append(element('span', 'Live network · Drag a record to move it'));
       legend.append(
         element('span', 'Entity', 'map-entity-key'),
         element('span', 'Note', 'map-note-key'),
@@ -108,7 +128,17 @@ const LibraryMap = (() => {
         element('span', 'Navigation', 'map-link-key'),
       );
       content.append(stage, legend);
-      const edges = base.prepare(tree, filtered, selection.id);
+      const edges = base.prepare(tree, filtered, selection.id, moving);
+      if (base.sampled) legend.append(element('span', 'Background lines sampled'));
+      // A selection or inspection can keep the running solver. A different
+      // projection needs new springs. History restores its exact saved pose.
+      if (!moving || restored || live?.points !== base.points) {
+        live?.stop();
+        const seed = restored || (previous?.live && { ...previous.live, settled: false });
+        live = moving
+          ? LibraryLive.create(tree, base.points, filtered.connections, seed, liveFilters)
+          : null;
+      }
       const neighbours = filtered.adjacent.get(selection.id) || [];
       const sheet = $('map-sheet');
       sheet.hidden = false;
@@ -180,6 +210,7 @@ const LibraryMap = (() => {
       preview();
       scene = LibraryMapScene.create(stage, $('map-zoom'), {
         base,
+        live,
         tree,
         filtered,
         region,
@@ -194,6 +225,7 @@ const LibraryMap = (() => {
         saved,
         inspected,
       });
+      live?.update(...motion);
       if (!selection.map && selection.id) return;
       const all = $('map-browse');
       // The complete, paged text alternative is independent of visual grouping.
@@ -239,6 +271,10 @@ const LibraryMap = (() => {
       snapshot,
       follow,
       stop,
+      syncMotion(...next) {
+        motion = next;
+        live?.update(...motion);
+      },
       fit: () => scene?.fit(),
       select(id) {
         if (pending) {

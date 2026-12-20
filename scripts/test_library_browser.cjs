@@ -627,7 +627,13 @@ async function main() {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   try {
+    if (process.argv.includes('--live-only')) {
+      await require('./test_live_network.cjs')(context, folder, ids);
+      assert.deepEqual(requests, []);
+      return;
+    }
     if (!process.argv.includes('--idle-only') && !process.argv.includes('--reading-only')) {
+      await require('./test_live_network.cjs')(context, folder, ids);
       await require('./test_graph_overview.cjs')(context, folder, ids);
       await checkContinuousGraph(page, folder, ids);
       assert.deepEqual(errors, []);
@@ -718,7 +724,12 @@ async function main() {
     await page.locator('#live-tools').evaluate((el) => {
       el.open = true;
     });
+    const liveStage = page.locator('.map-stage');
+    const physics = () => liveStage.getAttribute('data-physics');
+    const livePositions = () =>
+      page.evaluate(() => Array.from(knotLibrary.graph.getState().mapOpen.live.positions));
     await page.locator('#full-graph').click();
+    await page.locator('.map-stage[data-physics="worker"]').waitFor();
     assert.equal(await page.locator('#node-spacing').isVisible(), true);
     assert.equal(await page.locator('#full-graph').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 14);
@@ -750,11 +761,8 @@ async function main() {
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 6);
     await page.locator('#note-links').check();
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 14);
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      true,
-    );
-    await page.evaluate(() => (window.firstNetwork = knotLibrary.graph.network));
+    await page.locator('.map-stage[data-physics="worker"]').waitFor();
+    await page.evaluate(() => (window.firstBase = document.querySelector('.map-base')));
     await page.locator('#claim-status').selectOption('Accepted');
     assert.equal(await page.locator('#note-links').isDisabled(), true);
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.edges.length), 1);
@@ -763,49 +771,29 @@ async function main() {
     await page.locator('.graph-filters > summary').click();
     await page.locator('#node-spacing').focus();
     await page.locator('#node-spacing').press('ArrowRight');
-    assert.equal(
-      await page.evaluate(() =>
-        Math.round(knotLibrary.graph.network.physics.options.barnesHut.springLength),
-      ),
-      187,
-    );
+    assert.equal(await page.locator('#node-spacing-value').innerText(), '110%');
     await page.locator('#layout-toggle').click();
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      false,
-    );
+    assert.equal(await physics(), 'paused');
     await page.evaluate((id) => knotLibrary.navigate({ view: 'graph', id }), ids.project);
     assert.equal(await page.locator('#full-graph').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 14);
     await page.locator('#layout-toggle').click();
     await page.locator('#view-library').click();
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      false,
-    );
+    assert.equal(await physics(), 'stopped');
     assert.equal(await page.locator('#selection-title').innerText(), 'Community garden project');
     await page.locator('#view-graph').click();
+    await page.locator('.map-stage[data-physics="worker"]').waitFor();
     assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      true,
-    );
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network === window.firstNetwork),
+      await page.evaluate(() => document.querySelector('.map-base') === window.firstBase),
       true,
     );
     assert.equal(context.pages().length, 1, 'Graph modes and Library use the same browser tab');
     await page.goBack();
     assert.equal(await page.locator('#view-library').getAttribute('aria-pressed'), 'true');
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      false,
-    );
+    assert.equal(await physics(), 'stopped');
     await page.goForward();
     assert.equal(await page.locator('#full-graph').getAttribute('aria-pressed'), 'true');
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      true,
-    );
+    await page.locator('.map-stage[data-physics="worker"]').waitFor();
     await page.locator('#layout-toggle').click();
     await page.screenshot({ path: path.join(folder, 'live-network.png') });
     await page.locator('#focused-graph').click();
@@ -875,18 +863,15 @@ async function main() {
       el.open = true;
     });
     await page.locator('#full-graph').click();
-    const pausedPositions = await page.evaluate(() => knotLibrary.graph.network.getPositions());
+    const pausedPositions = await livePositions();
     await page.locator('#node-spacing').focus();
     await page.locator('#node-spacing').press('ArrowRight');
     assert.notDeepEqual(
-      await page.evaluate(() => knotLibrary.graph.network.getPositions()),
+      await livePositions(),
       pausedPositions,
       'Spacing also adjusts a paused Live network immediately',
     );
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      false,
-    );
+    assert.equal(await physics(), 'paused');
     await page.locator('#focused-graph').click();
     assert.equal(Number(await page.locator('#node-spacing').inputValue()), nextSpacing + 10);
     const restored = await page.evaluate(() => knotLibrary.graph.network.getPositions());
@@ -960,10 +945,11 @@ async function main() {
       el.open = true;
     });
     await page.locator('#full-graph').click();
+    assert.equal(await physics(), 'paused', 'Live network retains its own paused setting');
     assert.equal(
       await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
       false,
-      'Full network retains its own paused setting',
+      'Branch simulation stops while viewing Live network',
     );
     await page.locator('#focused-graph').click();
     assert.equal(
@@ -1150,18 +1136,16 @@ async function main() {
     });
     await page.locator('#full-graph').click();
     assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      false,
+      await physics(),
+      'paused',
       'Reduced motion keeps the live network paused until explicitly requested',
     );
     await page.evaluate(
       (id) => knotLibrary.navigate({ view: 'graph', id }, { focus: true }),
       ids.project,
     );
-    assert.equal(
-      await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
-      false,
-    );
+    assert.equal(await page.locator('#continuous-graph').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.evaluate(() => knotLibrary.graph.network), null);
     await page.locator('#focused-graph').click();
     await page.locator('#layout-toggle').click();
     assert.equal(

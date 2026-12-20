@@ -1,4 +1,5 @@
 require('./test_library_map.cjs');
+require('./test_library_forces.cjs');
 const assert = require('node:assert/strict');
 const { create, route, hash } = require('../src/knot/presentation/library_model.js');
 const GraphStyle = require('../src/knot/presentation/library_graph_style.js');

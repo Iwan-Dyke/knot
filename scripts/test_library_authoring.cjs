@@ -183,6 +183,12 @@ print(json.dumps({'plain': plain['note'], 'revision': plain['revision'], 'org': 
     await page.locator('#idle-exit').click();
     await page.waitForFunction(() => knotLibrary.selection.view === 'graph');
     assert.equal(await page.evaluate(() => knotLibrary.selection.id), created);
+    await page.locator('#live-tools > summary').click();
+    await page.locator('#full-graph').click();
+    await page.locator('#layout-toggle').click();
+    await page.locator('.map-stage[data-physics=worker]').waitFor();
+    await page.locator('#layout-toggle').click();
+    await page.locator('#live-tools > summary').click();
     await page.locator('#read-selection').click();
 
     const second = await context.newPage();
@@ -390,6 +396,19 @@ create_note(sys.argv[1], 'Garden project is a proposal.', title='External projec
       () => document.getElementById('authoring-status').textContent === 'Library refreshed.',
     );
     assert.equal(await page.locator('#graph-type option[value="Project"]').count(), 1);
+    await page.locator('#view-graph').click();
+    await page.locator('.map-stage[data-physics=paused]').waitFor();
+    assert.ok(
+      await page.evaluate(() => {
+        const { positions } = knotLibrary.graph.getState().mapOpen.live;
+        return (
+          positions.length === knotLibrary.index.nodes.length * 2 &&
+          positions.every(Number.isFinite)
+        );
+      }),
+      'Live network rebuilds its position index after the snapshot grows',
+    );
+    await page.locator('#read-selection').click();
     await page.locator('#view-idle').click();
     assert.equal(
       await page.locator('#idle-type option[value="Project"]').count(),
