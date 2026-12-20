@@ -235,10 +235,20 @@ summary {
   max-width: 400px;
   z-index: 10;
 }
-.workspace {
+body:not(.idle-active) {
   display: grid;
-  grid-template-columns: 270px minmax(350px, 1fr) 330px;
-  height: calc(100vh - 124px);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: 100dvh;
+}
+.workspace {
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: clamp(235px, 18vw, 310px) minmax(0, 1fr) clamp(340px, 26vw, 440px);
+  position: relative;
+  min-height: 0;
+}
+.reading-view .workspace {
+  grid-template-columns: clamp(250px, 21vw, 330px) minmax(0, 1fr);
 }
 aside {
   background: var(--panel);
@@ -350,12 +360,82 @@ aside {
   position: relative;
 }
 #selection-bar {
-  padding: 1.4rem 1.7rem 1rem;
+  padding: 1.1rem 1.5rem;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 1rem;
-  justify-content: space-between;
-  align-items: flex-start;
+  gap: 0.8rem;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+}
+#selection-bar > div:first-of-type {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+#selection-title {
+  margin: 0;
+}
+#selection-bar .button-row {
+  align-items: center;
+}
+#read-selection,
+#explore-selection,
+#hop-more {
+  color: var(--accent);
+  border-color: var(--border);
+}
+.reading-view #main-panel > * {
+  max-width: 54rem;
+  margin-inline: auto;
+}
+.reading-view #selection-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background);
+  padding-inline: 2rem;
+}
+.reading-view :is(#context-title, .reader-content [id]) {
+  scroll-margin-top: 8rem;
+}
+.reading-view #folder-path {
+  padding-inline: 2rem;
+}
+.byline {
+  display: flex;
+  gap: 0.35rem 0.65rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.byline .badge {
+  margin: 0;
+}
+.repeated-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+#reader-panel > details > summary {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+#reader-panel .reader-content {
+  font-size: 1.18rem;
+  line-height: 1.75;
+  max-width: 70ch;
+  margin: 1.4rem 0 2rem;
+}
+.reader-content table {
+  margin-block: 1rem;
+}
+#main-panel #context-panel {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border);
+  padding: 1.4rem 2rem 3rem;
+  overflow: visible;
 }
 .eyebrow {
   display: block;
@@ -365,10 +445,6 @@ aside {
   text-transform: uppercase;
   margin-bottom: 0.3rem;
 }
-#selection-bar .button-row {
-  flex-shrink: 0;
-  font-size: 0.8rem;
-}
 .graph-toolbar {
   display: flex;
   align-items: center;
@@ -377,22 +453,53 @@ aside {
   padding: 0.8rem 1.2rem;
   font-size: 0.8rem;
 }
-.graph-toolbar label {
+#focused-graph:disabled {
+  opacity: 1;
+  background: transparent;
+  border-color: transparent;
+  font-weight: 700;
+}
+#return-graph {
+  margin-bottom: 1rem;
+  font-size: 0.85rem;
+}
+#depth-controls {
+  align-items: center;
   margin-left: auto;
 }
-#graph-layout-controls {
-  padding-top: 0;
+.graph-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1.3rem;
+  padding-inline: 1.2rem;
   color: var(--muted);
+  font-size: 0.84rem;
 }
-#graph-layout-controls label {
-  margin-left: 0;
+.graph-options details {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.graph-options details[open] {
+  flex: 1 0 100%;
+  color: var(--text);
+}
+#graph-layout-controls {
+  padding-inline: 0;
+}
+#clear-filters {
+  color: var(--accent);
+}
+.filter-row label {
+  min-width: min(100%, 10rem);
+}
+.graph-filters label:has(input) {
+  flex-direction: row;
+  align-items: center;
 }
 #node-spacing {
   width: 8rem;
-}
-.graph-filters {
-  margin: 0 1.2rem;
-  font-size: 0.8rem;
 }
 .graph-filters p {
   color: var(--muted);
@@ -405,7 +512,7 @@ aside {
   margin: 0;
 }
 #graph-canvas {
-  height: 440px;
+  height: clamp(320px, 51vh, 700px);
   min-height: 300px;
   background: radial-gradient(var(--grid) 1px, transparent 1px);
   background-size: 18px 18px;
@@ -437,26 +544,59 @@ aside {
   padding: 0.5rem 1.2rem;
 }
 #connections-panel {
-  padding: 0.8rem 1.3rem;
-  border-top: 1px solid var(--border);
+  margin: 0 0 1.5rem;
+}
+#connections-panel > summary {
+  padding: 0 0 0.7rem;
+  border-bottom: 1px solid var(--border);
 }
 .connection {
   border-bottom: 1px solid var(--border);
-  padding: 0.6rem 0;
+  padding: 0.9rem 0.25rem;
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  gap: 0.32rem;
   flex-wrap: wrap;
-  font-size: 0.82rem;
+  font-size: 0.92rem;
 }
-.connection a {
-  flex: 1;
+.connection a,
+.connection small {
+  flex-basis: 100%;
+  min-width: 0;
 }
 .connection small {
+  overflow-wrap: anywhere;
   color: var(--muted);
 }
 .connection button {
-  font-size: 0.73rem;
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.6rem;
+}
+.connection button:not([data-action='inspect']) {
+  border-color: transparent;
+  background: transparent;
+}
+.connection button:not([data-action='inspect']):hover {
+  text-decoration: underline;
+}
+.connection [data-action='inspect'] {
+  color: var(--accent);
+}
+#active-relationship {
+  margin-bottom: 1.5rem;
+  scroll-margin-top: 4rem;
+}
+#active-relationship:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+}
+.relationship-detail p,
+.relationship-detail small {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+}
+.relationship-detail blockquote {
+  font: 1.04rem/1.6 var(--font-body);
 }
 .reader-content {
   font-family: var(--font-body);
@@ -568,7 +708,7 @@ aside {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: ui-monospace, monospace;
-  font-size: 0.85rem;
+  font-size: 0.85em;
 }
 .notice {
   padding: 0.8rem;
@@ -580,6 +720,7 @@ aside {
   color: var(--muted);
 }
 footer {
+  grid-row: 4;
   display: flex;
   justify-content: space-between;
   gap: 1rem;
@@ -606,30 +747,10 @@ footer {
 [hidden] {
   display: none !important;
 }
-@media (min-width: 1800px) {
-  .workspace {
-    grid-template-columns: 310px minmax(400px, 1fr) 380px;
-  }
-}
 @media (max-width: 1150px) {
-  .workspace {
-    grid-template-columns: 235px minmax(300px, 1fr);
-  }
-  #context-panel {
-    grid-column: 1/-1;
-    border-top: 1px solid var(--border);
-    overflow: visible;
-  }
-  .workspace {
-    height: auto;
-    min-height: calc(100vh - 124px);
-  }
-  #navigation-panel,
-  #main-panel {
-    max-height: 85vh;
-  }
-  #selection-bar {
-    flex-direction: column;
+  .workspace,
+  .reading-view .workspace {
+    grid-template-columns: 235px minmax(0, 1fr);
   }
 }
 @media (max-width: 700px) {
@@ -651,38 +772,69 @@ footer {
   .app-header nav button {
     padding: 0.4rem 0.7rem;
   }
-  .workspace {
+  .workspace,
+  .reading-view .workspace {
     display: block;
+    overflow: hidden;
   }
   .mobile-tools {
     display: flex;
-    padding: 0.5rem;
-    gap: 0.5rem;
+    padding: 0.4rem 1rem;
+    font-size: 0.85rem;
   }
-  #navigation-panel,
-  #context-panel {
+  #navigation-panel {
     display: none;
-    max-height: 70vh;
-    border-block: 1px solid var(--border);
   }
-  #navigation-panel.drawer-open,
-  #context-panel.drawer-open {
+  #navigation-panel.drawer-open {
     display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 3;
   }
   #main-panel {
-    max-height: none;
+    height: 100%;
   }
-  #reader-panel {
+  .folder-view #main-panel {
+    height: auto;
+  }
+  #reader-panel,
+  #main-panel #context-panel,
+  #selection-bar,
+  .reading-view #selection-bar {
     padding: 1rem;
+  }
+  .reading-view #folder-path {
+    padding: 0.5rem 1rem 0;
+  }
+  #selection-title {
+    font-size: 1.3rem;
   }
   #selection-bar {
-    padding: 1rem;
+    gap: 0.55rem;
+  }
+  #selection-bar button {
+    padding: 0.38rem 0.5rem;
+    font-size: 0.78rem;
+  }
+  .reading-view #selection-bar {
+    max-height: 32vh;
+    overflow: auto;
+  }
+  .graph-toolbar,
+  .graph-options {
+    padding-inline: 1rem;
+    gap: 0.3rem 0.7rem;
+  }
+  .graph-toolbar button {
+    padding-inline: 0.5rem;
   }
   #graph-canvas {
     height: 360px;
   }
   footer {
-    flex-direction: column;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    padding: 0.3rem 1rem;
   }
   .snapshot details[open] {
     left: 0.5rem;
@@ -862,11 +1014,11 @@ body.idle-active,
   padding: 1rem 1.7rem 0;
   font-size: 0.85rem;
 }
-.no-context #context-panel,
-.no-context #toggle-context {
+.no-context #context-panel {
   display: none;
 }
-.no-context #main-panel {
+.no-context #main-panel,
+#main-panel:has(.map-mode:not([hidden])) {
   grid-column: 2 / -1;
 }
 .folder-view .workspace {
@@ -899,13 +1051,13 @@ body.idle-active,
   font-size: 0.85rem;
   color: var(--muted);
 }
-.graph-start > .graph-toolbar > :not([role='group']),
+.graph-start #depth-controls,
 .graph-start #focused-graph,
 .graph-start #graph-layout-controls,
 .graph-start .graph-filters,
 .graph-start #graph-status,
 .graph-start .graph-legend,
-.graph-start #connections-panel {
+.graph-start #clear-filters {
   display: none;
 }
 .graph-start {
@@ -964,9 +1116,7 @@ body.idle-active,
   margin-bottom: 1rem;
 }
 
-#live-tools,
 #network-map,
-#active-relationship,
 #camera-controls {
   margin: 0.7rem 1.2rem;
 }
@@ -974,18 +1124,16 @@ body.idle-active,
   min-width: 2.5rem;
   text-align: center;
 }
-.graph-start #live-tools {
+.graph-start .graph-options {
   order: 1;
 }
 .map-mode #graph-canvas,
 .map-mode #graph-empty,
 .map-mode .graph-legend,
-.map-mode #connections-panel,
 .map-mode #graph-status,
 .map-mode #camera-controls,
 .map-mode #live-tools,
-.map-mode #active-relationship,
-.map-mode > .graph-toolbar > :not([role='group']),
+.map-mode #show-neighbours,
 .map-mode #graph-layout-controls {
   display: none;
 }
@@ -999,7 +1147,8 @@ body.idle-active,
   margin-bottom: 1rem;
 }
 .map-summary {
-  color: var(--text);
+  font-size: 0.85rem;
+  color: var(--muted);
 }
 .map-stage {
   position: relative;
@@ -1026,7 +1175,7 @@ body.idle-active,
   left: 0;
   top: 0;
   width: max-content;
-  max-width: min(12rem, 30%);
+  max-width: min(21rem, 52%);
   padding: 2px 4px;
   border-radius: 3px;
   color: var(--text);
@@ -1047,7 +1196,14 @@ body.idle-active,
 .map-landmark[aria-current='true'] {
   color: var(--accent);
 }
+.map-preview {
+  color: var(--muted);
+  font-size: 0.83rem;
+  margin-bottom: 1rem;
+  overflow-wrap: anywhere;
+}
 .map-tools {
+  font-size: 0.83rem;
   align-items: center;
 }
 .map-count {
@@ -1076,6 +1232,6 @@ body.idle-active,
     margin: 0.75rem;
   }
   .map-stage {
-    height: clamp(23rem, 58vh, 32rem);
+    height: clamp(18rem, 42vh, 32rem);
   }
 }

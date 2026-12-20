@@ -36,7 +36,7 @@ under the selected dataset. The interface opens in **Graph**.
 For an ordinary dataset, no network is constructed until you select a record or
 choose a graph layout. **Whole map** opens a zoomable overview. The synthetic demo starts on its connected garden project.
 **Library** opens the same
-selection in a three-panel reading view. An explicit Library URL fragment opens the
+selection with search beside the reader and context below the text. An explicit Library URL fragment opens the
 reader directly. Browser Back/Forward restores selection, filters, branches and view
 state within the session.
 
@@ -96,12 +96,16 @@ Binary originals are not embedded; extracted/transcribed source text is labelled
 
 Select a result or navigation entry to read it. **Formatted** and **Exact source**
 switch between rendered and preserved text; **A− / A+** adjust reading size.
-Open **Record details** in the context panel for the canonical ID and entity typing qualifications.
+Use **Evidence & links** to jump below the text to the context panel.
+Open **Record details** for the canonical ID and entity typing qualifications.
 The context panel provides outgoing links, backlinks, related entities, source-backed
 claims and historical corrections. Expand a claim or citation for its evidence;
 **Open pinned source** reads that exact included revision. An entity's reader lists
 its associated notes and literal attributes. **Explore connections** switches to a
-focused graph of the same canonical record; **Read in Library** returns to reading.
+focused graph of the same canonical record. **Read in Library** on that record
+restores your folder path, reading options and position. Use Back to retrace
+other records or an open source. Graph filters stay in place between views and
+do not limit Library evidence or grant access.
 Offline exports are read-only. Use the optional local Library below to edit ordinary
 notes; source-backed curation and claim review use the CLI or authorised MCP workflows.
 
@@ -176,7 +180,10 @@ Choose **Whole map** to explore one continuous network. The dots are individual
 records. At overview scale, well-connected records are given space first. Zoom
 towards a cluster to reveal more of its records and their links in place. Scroll
 over the graph or pinch to zoom, and drag the background to pan. Wheel zoom eases
-towards the pointer as nearby records fade into view. The system reduced-motion
+towards the pointer as nearby records fade into view. Dotted rings indicate
+crowded areas. Zooming reveals more records and labels without selecting a node.
+Hover over a record or focus its label to highlight its visible connections.
+**Exit map** returns to the graph you came from. The system reduced-motion
 setting makes these changes immediate. The **Zoom in**,
 **Zoom out** and **Fit whole graph** buttons also work by keyboard. With the map
 focused, use the arrow keys to pan, + and − to zoom, or Home to fit the network.
@@ -194,9 +201,13 @@ its endpoint, or **Focus** to centre that record. Extra hops and expanded branch
 increase the budget progressively up to 100 records. Connections are available in
 the paginated list even when their labels would collide on screen. Choose **Inspect**
 or select a drawn edge for its horizontal sentence, review state and available
-source evidence. The named zoom and pan buttons work by keyboard or pointer.
+source evidence. The inspector shows the first quotation and its location
+alongside the rationale. **Open pinned source** reads the cited revision.
+On narrow screens, **Connections** jumps to the list beneath the drawing.
+Zooming in reveals direction and status for drawn connections to the selected
+record where space allows. The named zoom and pan buttons work by keyboard or pointer.
 
-Choose **Live layout** to let the visible neighbourhood rearrange itself, then
+Open **Layout & motion** and choose **Live layout** to let the visible neighbourhood rearrange itself, then
 **Pause layout** to keep the resulting positions.
 The shared **Node spacing** slider adjusts the distance between moving nodes. While
 paused, it spreads or draws together existing positions around the centre without
@@ -208,7 +219,7 @@ record names when space is tight.
 Enable **Cross-links** to see additional relationships between visible neighbours. A focused graph is capped at 100 records and
 300 connections, with counts and paged selection for omitted neighbours.
 
-Open **Live network options** and choose **Live network** for the full network with moving nodes, live relationship
+Open **Layout & motion** and choose **Live network** for the full network with moving nodes, live relationship
 filters and spacing controls. Use **Pause layout** to inspect it without motion and
 **Resume layout** to rearrange it again. Opening Library or hiding the browser tab
 pauses simulation; returning resumes only if you left motion enabled. Reduced-motion
@@ -228,7 +239,7 @@ green, unreviewed claims muted green and saved navigation blue. Inspect the sele
 record's context for exact status, relationship meaning and evidence. Canvas edges
 do not establish acceptance or identity equivalence.
 
-**Associated notes** is available in both graph modes. Unchecking it hides
+**Associated notes** is in **Relationship filters**. Unchecking it hides
 associated/standalone note nodes and note-navigation
 links. Entities and notes participating in visible claims (including literal
 attributes) remain governed by the relationship filters. A note explicitly selected
@@ -243,8 +254,8 @@ the selected root and the Library's source notes.
 The **Relationship filters** panel selects review status, origin, knowledge kind,
 theme and node type. Search and Library collections help find records independently
 of graph visibility. **Reset branches** resets focused expansion and placement;
-it does not clear relationship filters or the spacing/motion choice. To restore
-filtered connections, clear the relevant controls explicitly.
+it does not clear relationship filters or the spacing/motion choice. Active filters appear in the summary even when the panel is closed.
+Choose **Clear filters** to restore filtered connections without resetting branches.
 
 ## Idle Mode
 

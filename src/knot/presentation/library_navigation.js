@@ -33,7 +33,11 @@ const LibraryNavigation = (() => {
       },
     };
   }
-  function create(index, graph, { idle, capture, apply, render, resetReader, resetScroll, visit }) {
+  function create(
+    index,
+    graph,
+    { idle, capture, apply, render, resetReader, resetScroll, resumeReading, visit },
+  ) {
     const $ = (id) => document.getElementById(id),
       model = index.model,
       sessions = new Map(),
@@ -63,7 +67,25 @@ const LibraryNavigation = (() => {
     function restoreFocus() {
       (idleFocus?.isConnected ? idleFocus : $('main-panel')).focus({ preventScroll: true });
     }
+    // Only offer Back for a known in-page entry. Deep links have no assumed predecessor.
+    const previousSession = () => sessions.get(history.state?.previousKey);
+    $('back-selection').addEventListener('click', () => {
+      if (previousSession()) history.back();
+    });
     function paint() {
+      const previous = previousSession()?.selection;
+      $('back-selection').hidden =
+        !!selection.map ||
+        !previous ||
+        (selection.view === 'graph' &&
+          previous.view === 'library' &&
+          previous.id === selection.id) ||
+        !(selection.view === 'graph' || selection.revision || previous.view === 'graph');
+      $('back-selection').textContent = previous?.map
+        ? '← Map'
+        : previous?.view === 'graph' && selection.view === 'library'
+          ? '← Graph'
+          : '← Back';
       if (selection.view !== 'idle') visit(selection.id);
       render();
       if (selection.view !== 'idle' || idle().active) return;
@@ -85,7 +107,7 @@ const LibraryNavigation = (() => {
       }
       idle().enter({ seed: idleReturn?.selection.id, filters });
     }
-    function navigate(route, { focus = false } = {}) {
+    function navigate(route, { focus = false, reading } = {}) {
       const plan = transition(selection, route, idleReturn?.selection);
       if (plan.kind === 'stay') return;
       const previous = selection;
@@ -95,10 +117,22 @@ const LibraryNavigation = (() => {
         idleReturn = structuredClone(capture(true));
         idleFocus = document.activeElement;
       }
+      const key = history.state?.knotKey;
+      const readingKey = previous.view === 'library' ? key : history.state?.readingKey;
       const returnKey = plan.kind === 'enter' ? history.state?.knotKey : undefined;
       selection = plan.selection;
       history[plan.history + 'State'](
-        { knotKey: ++serial, fingerprint: model.manifest.fingerprint, idleReturnKey: returnKey },
+        {
+          knotKey: ++serial,
+          fingerprint: model.manifest.fingerprint,
+          idleReturnKey: returnKey,
+          previousKey: plan.kind === 'leave' ? history.state?.idleReturnKey : key,
+          readingKey,
+          mapDepth:
+            plan.selection.map && (!previous.map || history.state?.mapDepth)
+              ? (history.state?.mapDepth || 0) + 1
+              : 0,
+        },
         '',
         LibraryModel.hash(selection),
       );
@@ -134,12 +168,14 @@ const LibraryNavigation = (() => {
         });
       }
       if (
+        previous.revision !== selection.revision ||
         previous.map !== selection.map ||
         previous.id !== selection.id ||
         previous.folder !== selection.folder ||
         previous.group !== selection.group
       )
         resetScroll(selection.view);
+      if (reading) resumeReading(reading);
       paint();
       save();
       const target =
@@ -147,9 +183,10 @@ const LibraryNavigation = (() => {
           ? $('idle-toggle')
           : (selection.map &&
               ($('network-map').querySelector('.map-landmark[aria-current="true"]') ||
-                $('network-map').querySelector('h2'))) ||
+                $('network-map').querySelector('.map-stage'))) ||
             $('selection-title');
-      if (target.tagName !== 'A') target.tabIndex = selection.view === 'idle' ? 0 : -1;
+      if (target.tagName !== 'A' && !target.matches('.map-stage'))
+        target.tabIndex = selection.view === 'idle' ? 0 : -1;
       target.focus({ preventScroll: true });
     }
     function exitIdle() {
@@ -202,6 +239,13 @@ const LibraryNavigation = (() => {
       restoring = false;
       save();
       if (leavingIdle) restoreFocus();
+      else if (
+        previous.revision &&
+        selection.view === 'graph' &&
+        !selection.map &&
+        !$('active-relationship').hidden
+      )
+        $('active-relationship').focus({ preventScroll: true });
       else if (selection.map) {
         const map = $('network-map');
         const landmark = [...map.querySelectorAll('.map-landmark')].find(
@@ -210,7 +254,8 @@ const LibraryNavigation = (() => {
         (
           landmark ||
           map.querySelector('details[open] summary, .map-landmark[aria-current="true"]') ||
-          $('whole-map')
+          map.querySelector('.map-stage') ||
+          $('focused-graph')
         ).focus({ preventScroll: true });
       }
     }
@@ -223,7 +268,20 @@ const LibraryNavigation = (() => {
       save,
       restore,
       exitIdle,
+      leaveMap() {
+        const depth = history.state?.mapDepth;
+        if (depth) history.go(-depth);
+        else navigate({ view: 'graph', id: selection.id || graph.seed }, { focus: true });
+      },
       switchView(view) {
+        if (selection.view === view) return;
+        if (view === 'library' && selection.view === 'graph' && selection.id) {
+          const reading = sessions.get(history.state?.readingKey);
+          if (reading?.selection.id === selection.id) {
+            navigate(reading.selection, { reading });
+            return;
+          }
+        }
         const manual = selection.view === 'idle' ? idleReturn?.selection : selection;
         navigate({
           view,

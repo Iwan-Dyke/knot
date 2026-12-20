@@ -16,6 +16,7 @@ async function checkIdle(page, context, folder, ids) {
     (id) => knotLibrary.navigate({ view: 'graph', id }, { focus: true }),
     ids.project,
   );
+  await page.locator('#live-tools > summary').click();
   await page.locator('#node-spacing').fill('150');
   await page.locator('#node-spacing').dispatchEvent('input');
   await page.evaluate(() => {
@@ -161,6 +162,14 @@ async function checkIdle(page, context, folder, ids) {
   assert.equal(await popup.evaluate(() => window.opener), null);
   await popup.close();
   await page.locator('#idle-fullscreen').click();
+  // requestFullscreen completes asynchronously, including in headless Chromium.
+  await page.waitForFunction(
+    () =>
+      document.fullscreenElement ||
+      document.getElementById('idle-state').innerText.includes('window'),
+    null,
+    { polling: 50, timeout: 5000 },
+  );
   if (await page.evaluate(() => !!document.fullscreenElement)) {
     await page.keyboard.press('Escape');
     // Some headless window managers do not implement the browser's Escape exit.
@@ -361,6 +370,13 @@ async function checkDenseFocus(page, folder) {
   const map = page.locator('#network-map');
   assert.match(await map.locator('.map-summary').innerText(), /121 records · 120 connections/);
   const overview = page.url();
+  const firstLabel = map.locator('.map-landmark').first();
+  await firstLabel.hover();
+  await page.waitForFunction(() =>
+    document.querySelector('.map-preview').textContent.includes('connection'),
+  );
+  assert.equal(page.url(), overview, 'Previewing neighbours never navigates');
+  await page.mouse.move(1, 1);
   const stage = map.locator('.map-stage');
   // A burst of input must share a display frame and stop painting once settled.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -396,6 +412,7 @@ async function checkDenseFocus(page, folder) {
       }
     });
   const motion = await sampleWheel();
+  assert.equal(page.url(), overview, 'Live zoom reveals detail without changing the route');
   assert.equal(motion.sync, 0);
   assert.equal(motion.first, 1);
   assert.ok(motion.settled > motion.first, 'Normal wheel input eases across frames');
@@ -432,6 +449,8 @@ async function checkDenseFocus(page, folder) {
   assert.equal(page.url(), overview);
   const after = await drawn();
   const radius = (await camera()).radius;
+  assert.equal(page.url(), overview);
+  assert.match(await map.locator('.map-count').innerText(), /160%/);
   assert.ok(
     after.some(([x, y]) =>
       before.every(([a, b]) => Math.hypot(x * radius - a, y * radius - b) > 0.5),
@@ -450,6 +469,7 @@ async function checkDenseFocus(page, folder) {
   assert.ok((await camera()).x > home.x, 'Wheel zoom follows the pointer');
   await map.getByRole('button', { name: 'Fit whole graph' }).click();
   await map.locator('.map-landmark').first().click();
+  assert.deepEqual(await camera(), home, 'Selecting a visible mark does not force a zoom');
   assert.notEqual(page.url(), overview);
   await page.goBack();
   assert.equal(page.url(), overview);
@@ -468,6 +488,112 @@ async function checkDenseFocus(page, folder) {
   await page.screenshot({ path: path.join(folder, 'whole-map.png') });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   console.log('Dense branch disclosure, map landmarks, accessible inspection and history passed.');
+}
+
+async function checkReadingJourney(page, folder, ids) {
+  const url = pathToFileURL(path.join(folder, 'library.html')).href + '#view=library';
+  const main = page.locator('#main-panel');
+  const position = () => main.evaluate((node) => node.scrollTop);
+  const selection = () => page.evaluate(() => knotLibrary.selection);
+  const filters = page.locator('.graph-filters > summary');
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url);
+    // Extend only this page's formatted projection. The pinned older body stays intact.
+    await page.evaluate((id) => {
+      const { bodies, notes } = knotLibrary.index.model;
+      bodies[notes[id].body].html.markdown += '<p>Another trial observation.</p>'.repeat(90);
+    }, ids.garden);
+    await page.locator('#knowledge-search').fill('garden');
+    await page.locator('#search-results .record-choice').first().waitFor();
+    const reader = page.locator('#reader-panel');
+    await reader.getByRole('link', { name: /^Subjects/ }).click();
+    await reader.getByRole('link', { name: /^Community garden project/ }).click();
+    await reader.getByRole('link', { name: /^Community garden plan/ }).click();
+    const note = await selection();
+    assert.equal(note.id, ids.garden);
+    assert.equal(note.group, ids.project);
+    await reader.getByText('Reading options', { exact: true }).click();
+    await reader.getByRole('button', { name: 'Increase reading text size' }).click();
+    await main.evaluate((node) => (node.scrollTop = 1190));
+    assert.equal(await position(), 1190);
+    await page.locator('#explore-selection').click();
+    assert.equal(await page.locator('#node-spacing').isVisible(), false);
+    const canvas = page.locator('#graph-canvas canvas');
+    await canvas.evaluate((surface) => {
+      const ctx = surface.getContext('2d'),
+        draw = ctx.fillText;
+      surface.labels = [];
+      ctx.fillText = function (label, ...args) {
+        surface.labels.push(label);
+        return draw.call(this, label, ...args);
+      };
+    });
+    await canvas.hover();
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction(() =>
+      document
+        .querySelector('#graph-canvas canvas')
+        .labels.some((label) => label.includes('Navigation')),
+    );
+    assert.equal((await selection()).id, ids.garden);
+    await filters.click();
+    await page.locator('#claim-status').selectOption('Accepted');
+    await filters.click();
+    assert.match(await filters.innerText(), /Accepted only/);
+    assert.match(await page.locator('#graph-status').innerText(), /hidden by filters/);
+    await page.locator('#clear-filters').click();
+    assert.equal(await page.locator('#clear-filters').isVisible(), false);
+    if (width < 700) await page.locator('#jump-context').click();
+    const project = page.locator('.connection').filter({ hasText: 'Community garden project' });
+    await project.getByRole('button', { name: 'Inspect' }).press('Enter');
+    const inspector = page.locator('#active-relationship');
+    assert.match(await inspector.innerText(), /Saved navigation/);
+    await project.getByRole('button', { name: 'Focus' }).click();
+    assert.equal((await selection()).id, ids.project);
+    const claim = page.locator('.connection').filter({ hasText: 'Accepted' });
+    await claim.getByRole('button', { name: 'Inspect' }).press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'active-relationship');
+    assert.match(await inspector.innerText(), /Claim · Accepted · Explicit/);
+    assert.match(await inspector.innerText(), /not a measured result/);
+    const quote = await inspector.locator('blockquote').first().textContent();
+    await inspector.getByRole('button', { name: 'Open pinned source' }).first().click();
+    assert.equal((await selection()).revision, ids.cited_revision);
+    assert.ok((await reader.innerText()).includes(quote));
+    assert.ok(!(await reader.innerText()).includes('still under discussion'));
+    await page.goBack();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'active-relationship');
+    assert.ok(await inspector.locator('blockquote').first().isVisible());
+    await page.locator('#whole-map').click();
+    const stage = page.locator('.map-stage');
+    const widthBefore = await stage.evaluate((s) => s.clientWidth);
+    await page.locator('.map-landmark').first().click();
+    assert.equal(await stage.evaluate((s) => s.clientWidth), widthBefore);
+    const region = await selection();
+    await page.locator('#focused-graph').click();
+    await page.waitForFunction(() => !knotLibrary.selection.map);
+    assert.equal((await selection()).id, ids.project);
+    assert.ok(await inspector.locator('blockquote').first().isVisible());
+    await page.goForward();
+    assert.equal((await selection()).map, 'all');
+    await page.goForward();
+    assert.deepEqual(await selection(), region);
+    await page.goBack();
+    await page.goBack();
+    await page.goBack();
+    assert.equal((await selection()).id, ids.garden);
+    await page.locator('#read-selection').click();
+    assert.deepEqual(await selection(), note);
+    assert.equal(await position(), 1190);
+    assert.equal(await page.locator('#knowledge-search').inputValue(), 'garden');
+    await page.locator('#view-idle').click();
+    await page.locator('#idle-exit').click();
+    await page.waitForFunction(() => knotLibrary.selection.view === 'library');
+    assert.deepEqual(await selection(), note);
+    assert.equal(await position(), 1190);
+    assert.ok(await main.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  }
+  console.log('Long reading, filtered connections, pinned evidence and return journeys passed.');
 }
 
 async function main() {
@@ -501,6 +627,14 @@ async function main() {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   try {
+    if (!process.argv.includes('--idle-only') && !process.argv.includes('--map-only')) {
+      await checkReadingJourney(page, folder, ids);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(requests, []);
+      if (process.argv.includes('--reading-only')) return;
+      await page.setViewportSize({ width: 1500, height: 1000 });
+      await page.goto('about:blank');
+    }
     if (process.argv.includes('--idle-only')) {
       await checkIdle(page, context, folder, ids);
       await checkIdleFixtures(page, folder);
@@ -588,6 +722,7 @@ async function main() {
         .then((s) => s.includes('Live layout moves nodes')),
       false,
     );
+    await page.locator('.graph-filters > summary').click();
     await page.locator('#note-links').uncheck();
     assert.deepEqual(
       await page.evaluate(() => knotLibrary.graph.visible.nodes.map((n) => n.id).sort()),
@@ -613,7 +748,6 @@ async function main() {
       true,
     );
     await page.evaluate(() => (window.firstNetwork = knotLibrary.graph.network));
-    await page.locator('.graph-filters > summary').click();
     await page.locator('#claim-status').selectOption('Accepted');
     assert.equal(await page.locator('#note-links').isDisabled(), true);
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.edges.length), 1);
@@ -673,6 +807,7 @@ async function main() {
       false,
     );
     assert.equal(await page.evaluate(() => knotLibrary.graph.seed), ids.project);
+    await page.locator('.graph-filters > summary').click();
     await page.locator('#note-links').uncheck();
     assert.deepEqual(
       await page.evaluate(() => knotLibrary.graph.visible.nodes.map((n) => n.id).sort()),
@@ -680,6 +815,7 @@ async function main() {
       'The same note filter applies in Focused mode',
     );
     await page.locator('#note-links').check();
+    await page.locator('.graph-filters > summary').click();
     await page.evaluate((id) => knotLibrary.graph.network.moveNode(id, 45, -35), ids.project);
     const beforeSpacing = await page.evaluate(() => knotLibrary.graph.network.getPositions());
     const beforeCamera = await page.evaluate(() => ({
@@ -794,12 +930,14 @@ async function main() {
       true,
     );
     await page.locator('#hop-less').click();
+    await page.locator('.graph-filters > summary').click();
     await page.locator('#note-links').uncheck();
     assert.equal(
       await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
       true,
     );
     await page.locator('#note-links').check();
+    await page.locator('.graph-filters > summary').click();
     await page.locator('#view-library').click();
     assert.equal(
       await page.evaluate(() => knotLibrary.graph.network.physics.options.enabled),
@@ -852,6 +990,7 @@ async function main() {
     assert.equal(await page.locator('#reader-panel h1').innerText(), 'An independent question');
     await page.locator('#explore-selection').click();
     assert.equal(await page.evaluate(() => knotLibrary.graph.visible.nodes.length), 1);
+    assert.match(await page.locator('#graph-status').innerText(), /No saved connections/);
     assert.equal(await page.locator('#layout-toggle').isDisabled(), true);
     assert.equal(
       await page.evaluate(
@@ -873,7 +1012,7 @@ async function main() {
     assert.equal(await page.evaluate(() => knotLibrary.selection.id), ids.reading);
     await page.evaluate((id) => knotLibrary.navigate({ view: 'library', id }), ids.curated);
     assert.ok((await page.locator('#reader-panel').innerText()).includes('Example curator'));
-    await page.locator('#reader-panel .evidence-card').first().locator('summary').click();
+    await page.locator('#reader-panel .evidence-card').first().locator(':scope > summary').click();
     await page
       .locator('#reader-panel')
       .getByRole('button', { name: 'Open pinned source' })
@@ -944,6 +1083,7 @@ async function main() {
     const drawnEdges = () => page.evaluate(() => knotLibrary.graph.network.body.data.edges.length);
     const treeEdges = await drawnEdges();
     assert.equal(await page.locator('#cross-links').isChecked(), false);
+    await page.locator('#live-tools > summary').click();
     await page.locator('#cross-links').check();
     assert.ok((await drawnEdges()) > treeEdges);
     await page.locator('#cross-links').uncheck();
@@ -1012,7 +1152,12 @@ async function main() {
       'Reduced motion allows an explicit request to animate the focused graph',
     );
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // Let the browser deliver the change event before switching back. Two
+    // changes in one frame can coalesce even when matchMedia already reads false.
     await page.waitForFunction(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForFunction(() => !knotLibrary.graph.network.physics.options.enabled);
     await page.setViewportSize({ width: 360, height: 800 });

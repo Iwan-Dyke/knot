@@ -5,28 +5,32 @@ const LibraryReader = (() => {
     const model = index.model;
     const recordLink = (id, view = 'library') =>
       link(index.byId.get(id) || { id, title: 'Not included: ' + id }, view, navigate);
-    function citation(pin) {
+    function citation(pin, expanded = false) {
       const source = model.sources[pin.revision],
-        card = details(source?.title || pin.revision);
+        card = details(source?.title || pin.revision, expanded);
       card.className = 'evidence-card';
       card.append(element('blockquote', pin.quote));
       if (source) {
         field(card, 'Original author', source.author);
-        field(card, 'Revision', pin.revision);
-        field(card, 'Snapshot SHA-256', source.sha256);
-        field(card, 'Text SHA-256', source.text_sha256);
-        field(card, 'Source path', source.snapshot);
-        field(card, 'Evidence text path', source.text_path);
+        const provenance = details('Revision, hashes and paths');
+        field(provenance, 'Revision', pin.revision);
+        field(provenance, 'Snapshot SHA-256', source.sha256);
+        field(provenance, 'Text SHA-256', source.text_sha256);
+        field(provenance, 'Source path', source.snapshot);
+        field(provenance, 'Evidence text path', source.text_path);
         const locator = pin.locator || {
           characterOffset: pin.character_offset,
           startLine: pin.start_line,
         };
-        field(card, 'Locator', JSON.stringify(locator));
+        if (locator.startLine != null && locator.characterOffset != null)
+          field(card, 'Line ' + locator.startLine + ' · Character offset', locator.characterOffset);
+        field(provenance, 'Locator', JSON.stringify(locator));
         card.append(
           button('Open pinned source', () =>
             navigate({ view: 'library', id: source.note || pin.revision, revision: pin.revision }),
           ),
         );
+        card.append(provenance);
         if (source.snapshot !== source.text_path)
           card.append(
             element(
@@ -204,7 +208,7 @@ const LibraryReader = (() => {
         }
       }
     }
-    function content(parent, source, format) {
+    function content(parent, source, format, settings) {
       const body = model.bodies[source.body];
       if (!body) {
         parent.append(
@@ -215,9 +219,20 @@ const LibraryReader = (() => {
       const toolbar = element('div', undefined, 'button-row'),
         article = element('div', undefined, 'reader-content');
       const draw = (raw = false) => {
+        article.dataset.raw = String(raw);
         article.replaceChildren();
         if (raw || !body.html[format]) article.append(element('pre', body.text, 'source-text'));
-        else article.innerHTML = body.html[format];
+        else {
+          article.innerHTML = body.html[format];
+          // Keep the original heading and anchor, but display a matching title just once.
+          const heading = article.firstElementChild;
+          if (
+            heading?.matches('h1') &&
+            heading.textContent.trim() === source.title &&
+            !heading.querySelector('a, code, img')
+          )
+            heading.classList.add('repeated-title');
+        }
       };
       toolbar.append(
         button('Formatted', () => draw()),
@@ -225,11 +240,11 @@ const LibraryReader = (() => {
       );
       const smaller = button('A−', () => {
         article.style.fontSize =
-          Math.max(0.85, (parseFloat(article.style.fontSize) || 1.1) - 0.1) + 'rem';
+          Math.max(0.85, (parseFloat(article.style.fontSize) || 1.18) - 0.1) + 'rem';
       });
       const larger = button('A+', () => {
         article.style.fontSize =
-          Math.min(2, (parseFloat(article.style.fontSize) || 1.1) + 0.1) + 'rem';
+          Math.min(2, (parseFloat(article.style.fontSize) || 1.18) + 0.1) + 'rem';
       });
       smaller.setAttribute('aria-label', 'Decrease reading text size');
       larger.setAttribute('aria-label', 'Increase reading text size');
@@ -237,7 +252,8 @@ const LibraryReader = (() => {
       const options = details('Reading options');
       options.append(toolbar);
       parent.append(options, article);
-      draw();
+      if (settings.size) article.style.fontSize = settings.size;
+      draw(settings.raw);
       article.addEventListener('click', (event) => {
         const a = event.target.closest('a');
         if (!a) return;
@@ -251,7 +267,7 @@ const LibraryReader = (() => {
         }
       });
     }
-    function render(parent, id, revision) {
+    function render(parent, id, revision, settings = {}) {
       if (!revision && model.sources[id] && !index.byId.has(id)) revision = id;
       parent.replaceChildren();
       const record = index.byId.get(id),
@@ -278,13 +294,15 @@ const LibraryReader = (() => {
           );
           return;
         }
-        parent.append(element('p', 'Pinned source revision · ' + revision, 'notice'));
+        const pin = details('Pinned source revision · hashes and ID');
+        field(pin, 'Revision', revision);
+        field(pin, 'Snapshot SHA-256', source.sha256);
+        field(pin, 'Text SHA-256', source.text_sha256);
         field(parent, 'Author', source.author);
-        field(parent, 'Snapshot SHA-256', source.sha256);
-        field(parent, 'Text SHA-256', source.text_sha256);
+        parent.append(pin);
         if (record?.role === 'note' && record.revision !== revision)
           parent.append(button('Read current note', () => navigate({ view: 'library', id })));
-        content(parent, source, source.format);
+        content(parent, source, source.format, settings);
         for (const pin of source.derivation?.sources || []) parent.append(citation(pin));
         return;
       }
@@ -299,12 +317,14 @@ const LibraryReader = (() => {
         return;
       }
       if (record.role === 'note') {
-        parent.append(badge(record.kind || 'Unspecified kind'), badge(record.format));
-        field(parent, record.method ? 'Curated author' : 'Author', record.author);
-        field(parent, 'Modified', date(record.modified_at));
+        const byline = element('div', undefined, 'byline');
+        byline.append(badge(record.kind || 'Unspecified kind'), badge(record.format));
+        field(byline, record.method ? 'Curated author' : 'Author', record.author);
+        field(byline, 'Modified', date(record.modified_at));
+        parent.append(byline);
         if (record.qualification)
           parent.append(element('p', record.qualification, 'qualification'));
-        content(parent, record, record.format);
+        content(parent, record, record.format, settings);
         if (record.sources.length) {
           const group = section(parent, 'Evidence and original authors');
           record.sources.forEach((p) => group.append(citation(p)));

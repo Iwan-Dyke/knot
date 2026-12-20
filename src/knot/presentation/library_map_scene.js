@@ -4,7 +4,7 @@ const LibraryMapScene = (() => {
   function create(
     stage,
     tools,
-    { tree, filtered, region, selected, locate, navigate, inspect, start, saved },
+    { tree, filtered, region, selected, locate, navigate, inspect, moved, start, saved },
   ) {
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
@@ -16,7 +16,7 @@ const LibraryMapScene = (() => {
       node: color('navigation'),
       note: color('accent'),
       edge: color('muted'),
-      panel: color('panel'),
+      accent: color('accent'),
     };
     const ids = new Set(filtered.nodes.map((n) => n.id));
     const rank = tree.regions.get('all').ids.filter((id) => ids.has(id) && id !== selected);
@@ -51,6 +51,7 @@ const LibraryMapScene = (() => {
       lastFrame = 0,
       direct = false,
       firstPaint = true,
+      hovered = null,
       shown = [],
       drawnEdges = [],
       width,
@@ -62,10 +63,13 @@ const LibraryMapScene = (() => {
     const zoomOut = LibraryDOM.button('Zoom out', () => zoom(1 / 1.6));
     const fit = LibraryDOM.button('Fit whole graph', () => {
       target = { ...home };
-      schedule();
+      move();
     });
     const counts = LibraryDOM.element('span', undefined, 'map-count');
+    const hint = 'Wheel or pinch to reveal nearby records · Drag to pan';
+    const preview = LibraryDOM.element('div', hint, 'map-preview');
     tools.append(zoomIn, zoomOut, fit, counts);
+    stage.after(preview);
     const pointAt = (p) => ({
       x: width / 2 + ((p.x - camera.x) * width * 0.39) / camera.radius,
       y: height / 2 + ((p.y - camera.y) * height * 0.39) / camera.radius,
@@ -103,17 +107,24 @@ const LibraryMapScene = (() => {
       if (easing || fading) schedule();
       else lastFrame = 0;
     }
+    // Save the last target for Forward without cloning the graph on every frame.
+    let pendingMove;
+    function move() {
+      schedule();
+      clearTimeout(pendingMove);
+      pendingMove = setTimeout(moved, 120);
+    }
     function zoom(factor, x = width / 2, y = height / 2) {
       const radius = Math.max(minimum, Math.min(2.2, target.radius / factor));
       target.x += ((x - width / 2) * (target.radius - radius)) / (width * 0.39);
       target.y += ((y - height / 2) * (target.radius - radius)) / (height * 0.39);
       target.radius = radius;
-      schedule();
+      move();
     }
     function pan(dx, dy) {
       target.x -= (dx * target.radius) / (width * 0.39);
       target.y -= (dy * target.radius) / (height * 0.39);
-      schedule();
+      move();
     }
     function labelFor(record) {
       let link = labels.get(record.id);
@@ -121,6 +132,8 @@ const LibraryMapScene = (() => {
         link = LibraryDOM.routeLink(record.title, locate(record.id), navigate);
         link.className = 'map-landmark';
         link.title = record.title;
+        link.dataset.record = record.id;
+        link.draggable = false;
         link.setAttribute('aria-current', String(record.id === selected));
         stage.append(link);
         labels.set(record.id, link);
@@ -130,7 +143,9 @@ const LibraryMapScene = (() => {
     function showLabels() {
       const boxes = [],
         used = new Set();
-      const budget = Math.max(4, Math.min(18, Math.floor((width * height) / 19000)));
+      // Reserve room for more names gradually as the map spreads out.
+      const density = Math.max(0.5, Math.min(2, 1 / camera.radius));
+      const budget = Math.max(4, Math.min(24, Math.floor((width * height * density) / 36000)));
       for (const p of shown) {
         if (used.size >= budget) break;
         const id = p.record.id;
@@ -149,6 +164,7 @@ const LibraryMapScene = (() => {
           const x = Math.max(1, Math.min(width - w - 1, p.x + dx)),
             y = p.y + dy;
           if (
+            shown.some((q) => q.x > x - 7 && q.x < x + w + 7 && q.y > y - 7 && q.y < y + h + 7) ||
             y < 0 ||
             y + h > height ||
             boxes.some(
@@ -189,7 +205,9 @@ const LibraryMapScene = (() => {
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, width, height);
       // Higher-degree records win collisions. Use nearby cells only.
-      const gap = width < 460 ? 17 : 20,
+      // Separate crowded marks sooner during a zoom. Rings indicate more
+      // records in this patch of the map, never an inferred relationship.
+      const gap = 18 + 26 * Math.min(1, camera.radius),
         cells = new Map(),
         visible = new Map();
       shown = [];
@@ -199,13 +217,14 @@ const LibraryMapScene = (() => {
         if (p.x < 5 || p.y < 5 || p.x > width - 5 || p.y > height - 5) continue;
         const col = Math.floor(p.x / gap),
           row = Math.floor(p.y / gap);
-        let crowded = false;
+        let crowded;
         for (let i = col - 1; i <= col + 1 && !crowded; i++)
           for (let j = row - 1; j <= row + 1 && !crowded; j++)
-            crowded = (cells.get(i + ',' + j) || []).some(
-              (q) => Math.hypot(p.x - q.x, p.y - q.y) < gap,
-            );
-        if (crowded) continue;
+            crowded = cells.get(i + ',' + j)?.find((q) => Math.hypot(p.x - q.x, p.y - q.y) < gap);
+        if (crowded) {
+          crowded.crowded = true;
+          continue;
+        }
         Object.assign(p, { record: node.record, degree: node.degree });
         const key = col + ',' + row;
         if (!cells.has(key)) cells.set(key, []);
@@ -233,6 +252,16 @@ const LibraryMapScene = (() => {
           fading = true;
         }
       }
+      const hot = visible.get(hovered);
+      const description = hot
+        ? hot.record.title +
+          ' · ' +
+          hot.record.role +
+          ' · ' +
+          hot.degree +
+          (hot.degree === 1 ? ' connection' : ' connections')
+        : hint;
+      if (preview.textContent !== description) preview.textContent = description;
       ctx.strokeStyle = palette.edge;
       ctx.lineWidth = 1;
       const strokes = Array.from({ length: 6 }, () => new Path2D());
@@ -250,6 +279,19 @@ const LibraryMapScene = (() => {
         ctx.globalAlpha = (0.46 * (i + 1)) / strokes.length;
         ctx.stroke(path);
       });
+      if (hot) {
+        ctx.beginPath();
+        for (const { a, b } of drawnEdges) {
+          if (a !== hot && b !== hot) continue;
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+        ctx.strokeStyle = palette.accent;
+        ctx.globalAlpha = 0.95;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
       for (const p of presence.values()) {
         ctx.globalAlpha = p.opacity;
         const r = p.record.id === selected ? 7 : Math.min(6, 2.6 + Math.log1p(p.degree) * 0.65);
@@ -257,7 +299,15 @@ const LibraryMapScene = (() => {
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
         ctx.fill();
-        if (p.record.id === selected) {
+        if (p.crowded) {
+          ctx.strokeStyle = palette.edge;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 6, 0, 2 * Math.PI);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (p.record.id === selected || p === hot) {
           ctx.strokeStyle = palette.node;
           ctx.beginPath();
           ctx.arc(p.x, p.y, r + 3, 0, 2 * Math.PI);
@@ -266,7 +316,11 @@ const LibraryMapScene = (() => {
       }
       ctx.globalAlpha = 1;
       showLabels();
-      const message = shown.length + (shown.length === 1 ? ' node in view' : ' nodes in view');
+      const message =
+        Math.round(100 / camera.radius) +
+        '% · ' +
+        shown.length +
+        (shown.length === 1 ? ' node in view' : ' nodes in view');
       if (counts.textContent !== message) counts.textContent = message;
       zoomIn.disabled = camera.radius <= minimum;
       zoomOut.disabled = camera.radius >= 2.2;
@@ -338,9 +392,27 @@ const LibraryMapScene = (() => {
       pointers.set(e.pointerId, local(e));
       stage.setPointerCapture(e.pointerId);
     });
+    function highlight(id) {
+      if (id === hovered) return;
+      hovered = id;
+      schedule();
+    }
+    stage.addEventListener('pointerleave', () => highlight(null));
+    stage.addEventListener('focusin', (e) => highlight(e.target.dataset.record || null));
+    stage.addEventListener('focusout', () => highlight(null));
     stage.addEventListener('pointermove', (e) => {
       const old = pointers.get(e.pointerId);
-      if (!old) return;
+      if (!old) {
+        if (!pointers.size && e.pointerType === 'mouse') {
+          const p = local(e);
+          highlight(
+            e.target.dataset.record ||
+              shown.find((n) => Math.hypot(n.x - p.x, n.y - p.y) <= 11)?.record.id ||
+              null,
+          );
+        }
+        return;
+      }
       const p = local(e),
         dx = p.x - old.x,
         dy = p.y - old.y;
@@ -374,6 +446,7 @@ const LibraryMapScene = (() => {
       camera: () => ({ ...camera }),
       savedCamera: () => ({ ...target }),
       stop: () => {
+        clearTimeout(pendingMove);
         cancelAnimationFrame(frame);
         observer.disconnect();
       },

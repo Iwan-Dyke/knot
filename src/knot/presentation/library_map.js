@@ -2,9 +2,9 @@
 const LibraryMap = (() => {
   const { element, button, paged, routeLink } = LibraryDOM;
   const counted = (number, noun) => number + ' ' + noun + (number === 1 ? '' : 's');
-  function create(index, navigate, filters, relationship) {
+  function create(index, navigate, filters, relationship, moved) {
     const panel = document.getElementById('network-map');
-    let tree, source, scene, lastSelection;
+    let tree, source, scene, lastSelection, pickedCamera;
     function disclosures() {
       return [...panel.querySelectorAll('details[data-bundle][open]')].map((d) => d.dataset.bundle);
     }
@@ -21,6 +21,10 @@ const LibraryMap = (() => {
     }
     function render(selection, open = [], saved = null) {
       const previous = scene?.camera();
+      // Choosing a visible mark selects in place. A search or a followed
+      // link may be off screen and still gets its own destination.
+      saved ??= pickedCamera;
+      pickedCamera = null;
       scene?.stop();
       scene = null;
       const tree = hierarchy(),
@@ -69,7 +73,7 @@ const LibraryMap = (() => {
       function inspect(edges) {
         detail.hidden = false;
         detail.replaceChildren();
-        paged(detail, edges, relationship, { size: 5 });
+        paged(detail, edges, (edge) => relationship(edge, true), { size: 5 });
         detail.append(
           button('Close relationship', () => {
             detail.hidden = true;
@@ -89,7 +93,11 @@ const LibraryMap = (() => {
         region,
         selected: selection.id,
         locate,
-        navigate,
+        moved,
+        navigate(destination) {
+          pickedCamera = scene.camera();
+          navigate(destination);
+        },
         inspect,
         start: saved ? null : previous,
         saved: saved ?? (same ? previous : null),

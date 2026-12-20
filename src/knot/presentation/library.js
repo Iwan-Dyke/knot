@@ -14,6 +14,9 @@
     navigation,
     queryTimer,
     readerKey = '',
+    reading = {},
+    panelScroll = 0,
+    navigationScroll,
     scrolls = { library: 0, graph: 0 };
   const navigate = (...args) => navigation.navigate(...args);
   const save = () => navigation.save();
@@ -26,14 +29,24 @@
     navigate,
     route: () => navigation.selection,
     citation: reader.citation,
+    leaveMap: () => navigation.leaveMap(),
     selected: () => navigation.selection.id,
-    changed: () => {
+    changed: (filtersChanged = false) => {
       if (idle?.active) return;
       save();
+      if (!filtersChanged) return;
       const selection = navigation.selection;
       reader.renderContext($('context-content'), selection.id, graph.filters, selection.revision);
     },
   });
+  function readingState() {
+    const article = $('reader-panel').querySelector('.reader-content');
+    return {
+      size: article?.style.fontSize,
+      raw: article?.dataset.raw === 'true',
+      open: [...$('reader-panel').querySelectorAll('details')].map((d) => d.open),
+    };
+  }
   function state(includeRecents = false) {
     const selection = navigation.selection;
     return {
@@ -50,6 +63,9 @@
       branches: [...$('library-tree').querySelectorAll('details[open]')].map(
         (d) => d.dataset.branch,
       ),
+      reading: selection.view === 'library' ? readingState() : reading,
+      panelScroll: $('context-panel').scrollTop,
+      navigationScroll: $('navigation-panel').scrollTop,
       scrolls: { ...scrolls, [selection.view]: scrollPanel().scrollTop },
     };
   }
@@ -63,6 +79,9 @@
     collectionTitle = saved.collectionTitle;
     page = saved.page;
     scrolls = saved.scrolls;
+    reading = saved.reading;
+    panelScroll = saved.panelScroll;
+    navigationScroll = saved.navigationScroll;
     for (const d of $('library-tree').querySelectorAll('details'))
       d.open = saved.branches.includes(d.dataset.branch);
     if (saved.recent) recent = [...saved.recent];
@@ -72,10 +91,6 @@
     navigate(selection.map ? graph.locate(record.id) : { view: selection.view, id: record.id }, {
       focus: selection.view === 'graph' && !selection.map && !graph.full,
     });
-    if ($('navigation-panel').classList.contains('drawer-open')) {
-      $('navigation-panel').classList.remove('drawer-open');
-      $('toggle-navigation').setAttribute('aria-expanded', 'false');
-    }
   }
   function renderResults() {
     const selection = navigation.selection;
@@ -264,6 +279,16 @@
       }
     }
   }
+  const wide = matchMedia('(min-width: 1151px)');
+  function placeContext() {
+    const graph = navigation.selection.view === 'graph' && !navigation.selection.map;
+    $('return-graph').hidden = wide.matches;
+    const container =
+      graph && wide.matches ? document.querySelector('.workspace') : $('main-panel');
+    if ($('context-panel').parentElement !== container) container.append($('context-panel'));
+    $('jump-context').hidden = !index.byId.has(navigation.selection.id) || (graph && wide.matches);
+  }
+  wide.addEventListener('change', placeContext);
   function render() {
     const selection = navigation.selection;
     authoring?.update();
@@ -277,9 +302,18 @@
       $('view-library').setAttribute('aria-pressed', 'false');
       return;
     }
+    if ($('navigation-panel').classList.contains('drawer-open')) {
+      $('navigation-panel').classList.remove('drawer-open');
+      $('toggle-navigation').setAttribute('aria-expanded', 'false');
+    }
     const record = index.byId.get(selection.id),
       source = model.sources[selection.revision || selection.id];
+    const library = selection.view === 'library';
+    document.body.classList.toggle('reading-view', library && !!selection.id);
     document.body.classList.toggle('no-context', !record);
+    $('investigation').hidden = library || !!selection.map || !record;
+    $('jump-context').textContent = library || selection.map ? 'Evidence & links' : 'Connections';
+    placeContext();
     $('view-graph').setAttribute('aria-pressed', String(selection.view === 'graph'));
     $('view-library').setAttribute('aria-pressed', String(selection.view === 'library'));
     $('graph-panel').hidden = selection.view !== 'graph';
@@ -307,7 +341,12 @@
     $('explore-selection').hidden = selection.view !== 'library' || !record;
     renderRecents();
     renderResults();
-    reader.renderContext($('context-content'), selection.id, graph.filters, selection.revision);
+    reader.renderContext(
+      $('context-content'),
+      selection.id,
+      library ? {} : graph.filters,
+      selection.revision,
+    );
     if (selection.view === 'library') {
       const key = JSON.stringify(selection);
       if (!selection.id || readerKey !== key) {
@@ -318,19 +357,40 @@
           $('folder-path'),
           $('reader-panel'),
         );
-        if (selection.id) reader.render($('reader-panel'), selection.id, selection.revision);
-        else $('selection-title').textContent = title;
+        if (selection.id) {
+          reader.render($('reader-panel'), selection.id, selection.revision, reading);
+          $('reader-panel')
+            .querySelectorAll('details')
+            .forEach((d, i) => {
+              d.open = !!reading.open?.[i];
+            });
+        } else $('selection-title').textContent = title;
         readerKey = key;
       }
     } else graph.draw();
+    if (navigationScroll !== undefined) {
+      $('navigation-panel').scrollTop = navigationScroll;
+      navigationScroll = undefined;
+    }
+    $('context-panel').scrollTop = panelScroll;
     scrollPanel().scrollTop = scrolls[selection.view] || 0;
     performance.mark('knot-view-ready');
   }
   for (const view of ['graph', 'library', 'idle'])
     $('view-' + view).addEventListener('click', () => navigation.switchView(view));
-  $('read-selection').addEventListener('click', () =>
-    navigate({ view: 'library', id: navigation.selection.id }),
-  );
+  $('read-selection').addEventListener('click', () => navigation.switchView('library'));
+  $('return-graph').addEventListener('click', () => {
+    $('main-panel').scrollTop = 0;
+    $('jump-context').focus();
+  });
+  $('jump-context').addEventListener('click', () => {
+    const target = $('investigation').hidden
+      ? $('context-title')
+      : $('connections-panel').firstElementChild;
+    if (!$('investigation').hidden) $('connections-panel').open = true;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  });
   $('explore-selection').addEventListener('click', () =>
     navigate({ view: 'graph', id: navigation.selection.id }, { focus: true }),
   );
@@ -361,14 +421,23 @@
       renderResults();
       save();
     });
-  for (const [id, panel] of [
-    ['toggle-navigation', 'navigation-panel'],
-    ['toggle-context', 'context-panel'],
-  ])
-    $(id).addEventListener('click', () => {
-      $(panel).classList.toggle('drawer-open');
-      $(id).setAttribute('aria-expanded', String($(panel).classList.contains('drawer-open')));
-    });
+  $('toggle-navigation').addEventListener('click', () => {
+    const open = $('navigation-panel').classList.toggle('drawer-open');
+    $('toggle-navigation').setAttribute('aria-expanded', String(open));
+    if (open) $('knowledge-search').focus();
+  });
+  $('navigation-panel').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && $('navigation-panel').classList.contains('drawer-open')) {
+      $('toggle-navigation').click();
+      $('toggle-navigation').focus();
+    }
+  });
+  $('context-panel').addEventListener('scroll', () => {
+    if (navigation.selection.view === 'graph') {
+      panelScroll = $('context-panel').scrollTop;
+      save();
+    }
+  });
   for (const panel of [$('main-panel'), document.querySelector('.workspace')])
     panel.addEventListener(
       'scroll',
@@ -426,6 +495,13 @@
     },
     resetScroll: (view) => {
       scrolls[view] = 0;
+      panelScroll = 0;
+      if (view === 'library') reading = {};
+    },
+    resumeReading: (saved) => {
+      reading = saved.reading;
+      navigationScroll = saved.navigationScroll;
+      scrolls.library = saved.scrolls.library;
     },
     visit: (id) => {
       if (index.byId.has(id)) recent = [id, ...recent.filter((other) => other !== id)].slice(0, 20);

@@ -3,12 +3,28 @@ const LibraryGraphLabels = (() => {
   function create(canvas, palette) {
     let ordered = [],
       boxes = [];
+    const context = new Map();
     const text = new Map();
-    function prepare(nodes, selected, seed, edge) {
+    function prepare(nodes, selected, seed, edge, edges) {
+      // Only summarise drawn, direct relationships to the selected record.
+      context.clear();
+      for (const e of edges) {
+        if (e.from !== selected && e.to !== selected) continue;
+        const other = e.from === selected ? e.to : e.from;
+        const previous = context.get(other);
+        context.set(other, {
+          count: (previous?.count || 0) + 1,
+          label:
+            (e.from === selected ? '→ ' : '← ') +
+            e.label +
+            ' · ' +
+            (e.navigation ? 'Navigation' : e.status),
+        });
+      }
       const priority = new Set([selected, seed, edge?.from, edge?.to]);
       ordered = [...nodes].sort((a, b) => Number(priority.has(b.id)) - Number(priority.has(a.id)));
     }
-    function paint(ctx, network) {
+    function paint(ctx, network, fitScale) {
       const width = canvas.clientWidth,
         height = canvas.clientHeight;
       if (!width || !height) return;
@@ -19,6 +35,7 @@ const LibraryGraphLabels = (() => {
       ctx.font = '14px ' + palette.fonts.graph + ', sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
+      const zoom = network.getScale();
       const limit = Math.max(6, Math.floor((width * height) / 6500));
       for (const record of ordered) {
         if (boxes.length >= limit) break;
@@ -42,13 +59,20 @@ const LibraryGraphLabels = (() => {
           label = { title, width: Math.ceil(ctx.measureText(title).width) + 8 };
           text.set(record.title, label);
         }
-        const w = label.width,
-          h = 21;
+        const relation = zoom > fitScale * 1.05 && context.get(record.id);
+        const detail = !relation
+          ? ''
+          : relation.count > 1
+            ? relation.count + ' connections'
+            : relation.label;
+        const w = Math.min(width - 2, Math.max(label.width, ctx.measureText(detail).width + 8)),
+          h = detail ? 40 : 21;
+        const offset = Math.max(12, 16 * zoom + 3);
         const offsets = [
-          [-w / 2, 12],
-          [-w / 2, -h - 12],
-          [13, -h / 2],
-          [-w - 13, -h / 2],
+          [-w / 2, offset],
+          [-w / 2, -h - offset],
+          [offset, -h / 2],
+          [-w - offset, -h / 2],
         ];
         for (const [dx, dy] of offsets) {
           const x = Math.max(1, Math.min(width - w - 1, point.x + dx)),
@@ -65,7 +89,11 @@ const LibraryGraphLabels = (() => {
           ctx.fillStyle = palette.colors.panel;
           ctx.fillRect(x, y, w, h);
           ctx.fillStyle = palette.colors.text;
-          ctx.fillText(label.title, x + 4, y + h / 2);
+          ctx.fillText(label.title, x + 4, y + 10.5);
+          if (detail) {
+            ctx.fillStyle = palette.colors.muted;
+            ctx.fillText(detail, x + 4, y + 29, w - 8);
+          }
           break;
         }
       }
