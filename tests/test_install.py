@@ -1,52 +1,77 @@
+from __future__ import annotations
+
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 from knot.notes import create_note, read_note
 
 
-class InstallTests(unittest.TestCase):
-    def test_test_recipe_isolates_dataset_settings_and_cleans_up(self):
+@pytest.mark.integration
+class TestContributorCommands:
+    @pytest.mark.parametrize('command', [('just', 'test'), (sys.executable, '-m', 'pytest')])
+    def test_test_runner_isolates_owner_settings_and_cleans_up(self, tmp_path, command):
         project = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as directory:
-            checkout = Path(directory)
-            shutil.copy2(project / 'justfile', checkout / 'justfile')
-            interpreter = checkout / '.venv/bin/python'
-            interpreter.parent.mkdir(parents=True)
-            interpreter.write_text(
-                '#!/usr/bin/env python3\n'
-                'import json, os\n'
-                'from pathlib import Path\n'
-                'settings = {key: os.environ[key] for key in ("KNOT_CONFIG", "KNOT_DATA_ROOT")}\n'
-                'Path(settings["KNOT_CONFIG"]).write_text("Synthetic test write")\n'
-                'Path(os.environ["KNOT_TEST_RECEIPT"]).write_text(json.dumps(settings))\n'
-            )
-            interpreter.chmod(0o755)
-            config, receipt = checkout / 'owner-config.json', checkout / 'receipt.json'
-            config.write_text('Owner settings')
-            result = subprocess.run(
-                ['just', 'test'],
-                cwd=checkout,
-                env={
-                    **os.environ,
-                    'KNOT_CONFIG': str(config),
-                    'KNOT_DATA_ROOT': str(checkout / 'owner-data'),
-                    'KNOT_TEST_RECEIPT': str(receipt),
-                },
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(config.read_text(), 'Owner settings')
-            settings = json.loads(receipt.read_text())
-            self.assertNotEqual(settings['KNOT_DATA_ROOT'], str(checkout / 'owner-data'))
-            self.assertFalse(Path(settings['KNOT_CONFIG']).parent.exists())
+        checkout = tmp_path / 'clean checkout'
+        tests = checkout / 'tests'
+        tests.mkdir(parents=True)
+        shutil.copy2(project / 'justfile', checkout)
+        shutil.copy2(project / 'tests/conftest.py', tests)
+        (checkout / '.venv').symlink_to(project / '.venv', target_is_directory=True)
+        (tests / 'test_probe.py').write_text(
+            'import json, os\n'
+            'from pathlib import Path\n'
+            'def test_settings():\n'
+            '    keys = ("KNOT_CONFIG", "KNOT_DATA_ROOT", "XDG_CACHE_HOME")\n'
+            '    settings = {key: os.environ[key] for key in keys}\n'
+            '    Path(settings["KNOT_CONFIG"]).write_text("Synthetic test write")\n'
+            '    Path("receipt.json").write_text(json.dumps(settings))\n'
+            'def test_unselected():\n'
+            '    assert False, "the runner dropped its arguments"\n'
+        )
+        config = tmp_path / 'owner-config.json'
+        config.write_text('Owner settings')
+        owner = {
+            'KNOT_CONFIG': str(config),
+            'KNOT_DATA_ROOT': str(tmp_path / 'owner-data'),
+            'XDG_CACHE_HOME': str(tmp_path / 'owner-cache'),
+        }
+        result = subprocess.run(
+            [*command, 'tests/test_probe.py::test_settings', '-q'],
+            cwd=checkout,
+            env={**os.environ, **owner},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert config.read_text() == 'Owner settings'
+        settings = json.loads((checkout / 'receipt.json').read_text())
+        for key in owner:
+            assert settings[key] != owner[key]
+            assert not Path(settings[key]).parent.exists()
 
+    def test_run_passes_paths_with_spaces_to_the_checkout_launcher(self, tmp_path):
+        root = tmp_path / 'example notes'
+        saved = create_note(root, 'A synthetic note.')
+        result = subprocess.run(
+            ['just', 'run', '--data-root', str(root), 'list'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert [note['note'] for note in json.loads(result.stdout)] == [saved['note']]
+
+
+@pytest.mark.integration
+class InstallTests(unittest.TestCase):
     def test_knowledge_recipe_preserves_literal_arguments_and_paths_with_spaces(self):
         project = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:

@@ -1,11 +1,13 @@
+from __future__ import annotations
+
 import contextlib
 import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
-from uuid import uuid4
 from unittest.mock import patch
+from uuid import uuid4
 
 from knot.inventory import digest
 from knot.notes import create_note, save_note
@@ -30,6 +32,7 @@ class QualityTests(unittest.TestCase):
         native=None,
         register=True,
         quote='A chose B.',
+        subject='urn:a',
         subject_label='A',
         object_label='B',
         literal=None,
@@ -46,7 +49,7 @@ class QualityTests(unittest.TestCase):
             sha = digest(b'A chose B.\n')
             revision, path = 'urn:revision:' + sha, 'sources/account.md'
         data.add(
-            'urn:a',
+            subject,
             VOCAB + (predicate or ('madeDecision' if literal is None else 'eventCount')),
             'urn:b' if literal is None else literal,
             literal=literal is not None,
@@ -76,8 +79,8 @@ class QualityTests(unittest.TestCase):
         if register:
             data.add(revision, VOCAB + 'snapshotPath', path, literal=True)
             data.add(revision, VOCAB + 'sha256', sha, literal=True)
-        data.add('urn:a', RDF_TYPE, VOCAB + subject_type)
-        data.add('urn:a', LABEL, subject_label, literal=True)
+        data.add(subject, RDF_TYPE, VOCAB + subject_type)
+        data.add(subject, LABEL, subject_label, literal=True)
         if literal is None:
             data.add('urn:b', RDF_TYPE, VOCAB + object_type)
             data.add('urn:b', LABEL, object_label, literal=True)
@@ -146,6 +149,7 @@ class QualityTests(unittest.TestCase):
             'The decision considered whether to add a separate notes database.',
             title='Architecture interpretation',
             author='ChatGPT',
+            agent='Codex',
             derivation={
                 'method': 'synthesis',
                 'qualification': 'Architecture discussion, not a user instruction to act.',
@@ -170,14 +174,16 @@ class QualityTests(unittest.TestCase):
             'declarations': [],
         }
         index = create_note(
-            self.root, '# Browse topics\n\n- Grounded topic',
+            self.root,
+            '# Browse topics\n\n- Grounded topic',
             title='Source navigation',
             author='ChatGPT',
             reason='Navigation for reviewed sources',
             navigation=navigation,
         )
         unrelated = create_note(
-            self.root, 'An unsupported interpretation.',
+            self.root,
+            'An unsupported interpretation.',
             title='Interpretation',
             author='ChatGPT',
             reason='Navigation for reviewed sources',
@@ -185,29 +191,29 @@ class QualityTests(unittest.TestCase):
         before = self.files()
         result = audit(self.root)
         self.assertEqual(result['errors'], [])
-        warnings = {w['record'] for w in result['warnings']
-                    if w['code'] == 'missing_derivation'}
+        warnings = {w['record'] for w in result['warnings'] if w['code'] == 'missing_derivation'}
         self.assertNotIn(index['note'], warnings)
         self.assertIn(unrelated['note'], warnings)
         self.assertEqual(self.files(), before)
 
     def test_current_native_declaration_types_a_raw_assertion_endpoint(self):
-        self.claim(subject_type='Entity')
         entity = 'urn:knot:entity:' + str(uuid4())
-        path = self.root / 'graph/claims.trig'
-        graph_text = path.read_text()
-        self.assertIn('<urn:a>', graph_text)
-        path.write_text(graph_text.replace('<urn:a>', '<' + entity + '>'))
         note_body = 'Engineering thinking is a proposed team capability.'
         navigation = {
             'themes': [],
             'links': [],
-            'declarations': [{
-                'id': entity, 'label': 'Engineering thinking', 'type': 'Concept',
-                'quote': 'Engineering thinking', 'offset': 0,
-            }],
+            'declarations': [
+                {
+                    'id': entity,
+                    'label': 'Engineering thinking',
+                    'type': 'Concept',
+                    'quote': 'Engineering thinking',
+                    'offset': 0,
+                }
+            ],
         }
         note = create_note(self.root, note_body, author='Owner', navigation=navigation)
+        self.claim(subject=entity, subject_type='Entity', subject_label='Engineering thinking')
         baseline = self.files()
         result = audit(self.root)
         self.assertEqual(result['errors'], [])
@@ -217,7 +223,10 @@ class QualityTests(unittest.TestCase):
         )
         self.assertEqual(self.files(), baseline)
         save_note(
-            self.root, note['note'], note_body, expected=note['revision'],
+            self.root,
+            note['note'],
+            note_body,
+            expected=note['revision'],
             navigation={'themes': [], 'links': [], 'declarations': []},
         )
         after = audit(self.root)

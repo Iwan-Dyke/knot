@@ -1,267 +1,130 @@
 # KNOT
 
-KNOT (Knowledge Network of Observations and Traces) is a local knowledge tool for
-notes, source documents and evidence-backed relationships. Use it to capture ideas,
-connect them to existing knowledge and give AI assistants traceable context.
+KNOT (Knowledge Network of Observations and Traces) is a local tool for writing
+Markdown and Org notes and tracing claims back to the passages that support them.
+You can start with plain notes. When you connect them, KNOT keeps the source
+revision, your interpretation and the review decision separate.
 
-Notes remain useful without entities or claims. KNOT preserves source revisions,
-distinguishes recorded statements from inferences, and keeps claim review explicit.
-The core workflows run locally without an LLM or hosted service.
-
-## Project status
-
-KNOT v0.3.0 is an early MIT-licensed release. Keep your
-dataset outside the application checkout and select it using the commands below.
-The [clean code export](docs/release.md#prepare-a-clean-code-checkout) command can
-prepare application files for a new repository without datasets or Git history.
-Release verification and packaging guidance are in the [release guide](docs/release.md).
-
-The current supported workflow runs from a source checkout on Linux or WSL with
-Python 3.12+. Use a local dataset folder or clone a Git repository. CLI commands and
-MCP share the selected dataset; Git synchronisation is optional and supports a
-standalone data repository. See [dataset selection](docs/datasets.md#select-a-dataset).
-
-## What you can do
-
-- Write Markdown or Org notes with immutable revisions and optional connections.
-- Curate separate, readable notes with exact source provenance.
-- Publish source-backed claims and explicitly accept, reject or correct them.
-- Retrieve bounded graph, text or hybrid evidence with citations and omissions.
-- Browse an offline Knowledge Library and explore a focused graph over the same records.
-- Connect an MCP client with explicit read, authoring and review permissions.
+The core workflows run on your machine without an account, hosted service or LLM.
+KNOT is an early-stage [MIT-licensed](LICENSE) project for Linux and WSL.
 
 ## Installation
 
-From your source checkout, install [uv](https://docs.astral.sh/uv/) and
-[just](https://just.systems/), then run:
+Use a source checkout with Git, Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and [Pandoc](https://pandoc.org/installing.html). Pandoc converts documents and
+renders notes when you generate the viewer.
 
 ```sh
-uv venv .venv
-uv pip install --python .venv/bin/python -r pyproject.toml --extra dev
-```
-
-The `dev` extra includes the viewer, MCP SDK and Ruff. Omit it for core commands,
-or select `--extra visualisation` or `--extra mcp` for those capabilities.
-Pandoc is needed for rich Library snapshots and DOCX conversion. It is a separately
-installed command-line dependency; opening a generated snapshot needs only a browser.
-Node.js enables additional viewer tests;
-Playwright is optional. No Docker workflow is currently provided.
-
-## Choose your dataset
-
-Choose one setup option from the source checkout:
-
-```sh
-# Create a new local dataset; Git is not required.
-./knot dataset init ../knot-data
-
-# Or select an existing KNOT dataset, including an existing Git checkout.
-./knot dataset use /path/to/knot-data
-
-# Or clone a repository and select it. Existing Git authentication is used.
-./knot dataset clone git@github.com:YOUR_ACCOUNT/knot-data.git ../knot-data
-```
-
-An empty remote is initialised automatically. Omit the clone destination to use
-`~/.local/share/knot/datasets/REPOSITORY`. These commands save the selection outside
-the code repository and never commit or push. Existing dataset bytes are preserved.
-They do not import arbitrary documents from a nonempty folder.
-
-Run `./knot dataset show` to inspect the selection, then `./knot add` to write a
-note. `./knot push` prompts for a commit message and pushes a Git-backed dataset;
-`./knot refresh` pulls with fast-forward only. For a local-only folder, all note
-workflows work without a remote. Install the checkout launcher with `./install.sh`
-to use `knot` from other directories; package installations also expose `knot`.
-
-Use `knot curate` to select saved sources and exact passages, write a separate
-curated note, then organise its entities and connections. KNOT records the evidence
-metadata and preserves the originals. `knot resume` continues an interrupted draft.
-See [guided manual curation](docs/curation.md#guided-manual-curation).
-
-## Browse your knowledge
-
-```sh
-./knot view
-```
-
-`knot view` and `just visualise` generate and open the same offline interface in
-one browser tab. **Graph** opens with the whole network in view. Roll the
-wheel over an area or pinch to reveal names and relationship arrows as you zoom.
-Follow a point or search for a note or entity. **Overview** fits the map again.
-Select an arrow to inspect the relationship, quotation and review state.
-**Back** returns to your previous position. **Read in Library** opens the same
-record with its notes, backlinks, sources and revision history.
-Choose **Layout & motion → Live network** to drag records and see their
-neighbours respond. Zoom reveals detail as the network moves. **Pause**
-freezes the arrangement. **Branch layout** explores a smaller neighbourhood.
-Uncheck **Associated notes** to hide note-only navigation; notes used in claim
-relationships remain governed by the relationship filters. All notes remain in Library.
-Themes provide overlapping navigation paths without duplicating notes. Recently
-viewed items last only for the current page session.
-
-The page is a snapshot. After saving changes, rerun `knot view`.
-Use `--data-root /path/to/dataset`, `--output /path/to/library.html` or
-`--visual-theme paper` to override the selected defaults. The existing full-network
-viewer remains available through `knot view --legacy`. Use `--no-open` to export
-without launching a browser; `knot browse` also remains an export-only entry point.
-See the [viewer guide](docs/viewer.md).
-
-To create and edit ordinary notes directly in Library, start the optional local app:
-
-```sh
-./knot serve
-```
-
-Use **New note** or select a current note and choose **Edit note**. Preview your
-Markdown/Org writing, then save; the Library refreshes to the saved note. Earlier
-revisions are preserved, and conflicting edits keep your draft for comparison.
-Open **Connections and themes** to link existing notes with an explanation and
-select multiple knowledge themes. These choices are optional and saved with the note.
-The app serves only on localhost for the selected dataset. Keep its session URL
-private and stop it with Ctrl+C. Use `--no-open` to print the URL without launching
-a browser, or `--data-root /path/to/dataset` to select a dataset explicitly.
-See [Library editing](docs/viewer.md#write-notes-in-the-local-library) for its limits.
-
-Choose **Idle**, then **Start**, to let KNOT travel through existing connections
-and reveal excerpts from your notes. It observes each node, presents its knowledge,
-then slowly follows a connection while the surrounding map unfolds. Focus lasts
-3 seconds and travel lasts 4 seconds. Adjust the 15-second reading time, choose one or two hops,
-or open it in another window for a second monitor. **Full screen** hides browser
-chrome; **Exit Idle** restores your previous reading or graph context. Idle works
-offline and never generates or changes knowledge. See [Idle Mode](docs/viewer.md#idle-mode).
-
-Try the same public synthetic examples used by the browser tests:
-
-```sh
+git clone https://github.com/Iwan-Dyke/knot.git
+cd knot
+uv sync --locked --no-dev --extra visualisation
 ./knot view example
 ```
 
-This generates a disposable example dataset in the system temporary directory and
-opens the same Graph/Library interface. It never changes your selected dataset.
-The demo starts on a connected garden project, with notes, dependencies and decisions
-to explore. Zoom towards the trial to see more of its neighbourhood. It also
-includes a deliberately isolated note. Follow the
-[example tour](data-examples/README.md#explore-the-connected-example).
-The source examples and explanation live in [data-examples/](data-examples/README.md).
+This opens a disposable community garden project in your browser. It leaves your
+dataset selection alone. On a machine without a desktop, run
+`./knot view example --no-open` and open the printed HTML file in a browser.
+The finished page works offline.
 
-## Customise themes
+For the notes CLI alone, use `uv sync --locked --no-dev`. To use the viewer and
+[MCP](docs/mcp.md) together, include both `--extra visualisation` and `--extra mcp`
+in the same sync. The [development setup](#development) includes both.
 
-Choose Matrix (green terminal), Paper (light), or Midnight (dark blue):
+## Browse your knowledge
 
-```sh
-./knot theme list
-./knot theme use midnight
-./knot view --open
-```
+1. Zoom in on **Community garden project**. Find the two arrows to
+   **Water conservation**. One is **Accepted** and the other is **Unreviewed**.
+2. Select the accepted arrow. The quotation says the project explores water
+   conservation. The caveat explains why that does not establish any water savings.
+3. Choose **Open pinned source** to see the exact passage, then **Back** to return
+   to the connection. In **Library**, read *Why the trial is still a proposal*.
 
-The command remembers your choice for future exports. Matrix is the initial default.
-Create a custom CSS palette with `./knot theme create ocean --from midnight`, edit
-the generated file, then run `./knot theme use ocean`. You can also drop a CSS or
-JSON palette into `~/.config/knot/themes/`; `knot theme list` reports the actual
-folder when configuration is customised. See the
-[visual theme guide](docs/viewer.md#visual-themes) for variables and examples.
+![KNOT showing the accepted garden claim, its quotation, caveat and pinned source](docs/graph-evidence.png)
 
-Knowledge themes are topic categories in your dataset:
-
-```sh
-./knot themes add concepts --label Concepts --description 'Ideas and mental models.' --keyword concept
-./knot themes list
-just organise
-```
-
-New categories are immediately available when writing a note. Rebuild with
-`just organise` to apply keyword suggestions and update graph filters. See
-[knowledge themes](docs/organisation.md#add-your-own-knowledge-themes) for importing
-definitions and keeping topic review separate from claim review.
+Try **Layout & motion → Live network** to drag records and see how their neighbours
+respond. Explore the [example tour](data-examples/README.md#explore-the-connected-example)
+or the [viewer guide](docs/viewer.md) for search, filters, navigation and Idle.
 
 ## Try a note in a separate folder
 
-These commands create a disposable dataset outside the checkout. They do not need
-an existing dataset or an organisation catalogue. Keep the same shell
-open so `knot_demo` remains available.
+These commands create a temporary store, save a note and list it. Keep the same
+shell open so the commands use the same folder.
 
 ```sh
 knot_demo="$(mktemp -d)"
-printf '%s\n' 'A small test note about learning.' > "$knot_demo/note.md"
-just notes --data-root "$knot_demo/store" add "$knot_demo/note.md" --title 'First note'
-just notes --data-root "$knot_demo/store" list
-just retrieval get --data-root "$knot_demo/store" --question 'learning' --mode text
-```
-
-The capture receipt includes the note ID and immutable revision ID. Use those values
-with `just notes --data-root "$knot_demo/store" show NOTE_IRI` and `history NOTE_IRI`.
-Saving an edit requires the last observed revision as `--expected`.
-
-With Pandoc and the viewer extra installed, open the same dataset in Graph/Library:
-
-```sh
+printf '%s\n' 'The garden has a new rainwater tank.' |
+  ./knot --data-root "$knot_demo/store" add - --title 'First note'
+./knot --data-root "$knot_demo/store" list
 ./knot view --data-root "$knot_demo/store" --output "$knot_demo/library.html"
 ```
 
-Choose **Library** to read the note, or select it in Graph to explore it. Add
-`--no-open` to export without launching a browser. The HTML embeds the exported
-content; visual filters do not remove that content from the file.
+The save receipt identifies both the note and its immutable revision. Open
+**Library** to read it. Regenerate the snapshot after edits. **Keep personal
+snapshots private.** The HTML includes the exported data even when a filter hides it.
+
+## Choose your dataset
+
+Keep lasting notes outside the application checkout. Choose **one** of these
+commands to save a default dataset for the CLI and local tools.
+
+```sh
+./knot dataset init ../my-notes
+./knot dataset use /path/to/existing-dataset
+./knot dataset clone git@github.com:YOUR_ACCOUNT/YOUR_REPOSITORY.git ../my-notes
+```
+
+Check the selection with `./knot dataset show`. Use `./knot add` to write a note,
+`./knot curate` to connect it to exact passages or `./knot view` to browse a snapshot.
+Git synchronisation is optional. See [datasets and backups](docs/datasets.md) before
+sharing a dataset or setting up a remote.
+
+For [editing in Library](docs/viewer.md#write-notes-in-the-local-library), run
+`./knot serve`. Keep the localhost session URL private and stop the server with
+Ctrl+C. Use `./install.sh` if you want the `knot` launcher outside the checkout.
+
+## Customise themes
+
+Try `./knot view example --visual-theme paper` for a light palette or
+`./knot theme use midnight` to remember a dark blue one. [Visual themes](docs/viewer.md#visual-themes)
+control appearance. [Knowledge themes](docs/organisation.md#add-your-own-knowledge-themes)
+group notes by topic.
 
 ## Documentation
 
-Start with the [documentation index](docs/README.md).
-
-| Task | Guide |
+| I want to… | Start here |
 | --- | --- |
-| Capture, edit and connect notes | [Notes](docs/notes.md) |
-| Curate writing and publish claims | [Curation](docs/curation.md) |
-| Search and retrieve evidence | [Retrieval](docs/retrieval.md) |
-| Ask supported questions with checked routing and selection | [Checked answers](docs/checked-answers.md) |
-| Evaluate reviewed framework mappings or revalidate saved receipts | [Coverage pilot](docs/evaluation.md) |
-| Review and reuse source-backed decision explanations | [Decision explanations](docs/explanations.md) |
-| Connect an AI client | [MCP](docs/mcp.md) |
-| Enable bounded exploratory research in a Python MCP host | [Opt-in investigation](docs/investigation.md) |
-| Browse the Library and explore the graph | [Viewer](docs/viewer.md) |
-| Review claims and identities | [Reviews](docs/reviews.md) |
-| Choose a dataset, back up or import sources | [Datasets](docs/datasets.md) |
-| Adjust themes and types | [Organisation](docs/organisation.md) |
-| Understand the code | [Architecture](docs/architecture.md) |
+| Capture, revise and organise writing | [Notes](docs/notes.md) · [Curation](docs/curation.md) |
+| Inspect evidence and review a claim | [Retrieval](docs/retrieval.md) · [Reviews](docs/reviews.md) |
+| Connect a local AI client with explicit permissions | [MCP](docs/mcp.md) · [Checked answers](docs/checked-answers.md) |
+| Understand the implementation | [Architecture](docs/architecture.md) · [Decisions](design_decisions/README.md) |
+
+The [documentation index](docs/README.md) covers the other workflows and API references.
+
+### Curated knowledge notes
+
+Keep an interpretation separate from its sources and
+[cite the passages you used](docs/curation.md#curated-knowledge-notes).
+
+### Source-backed assertion candidates
+
+[Check a proposed relationship](docs/curation.md#source-backed-assertion-candidates)
+before publishing it for review.
 
 ## Development
 
 ```sh
-just test         # Behaviour tests using temporary datasets
-just lint         # Python lint checks
-just format-check
-just check        # Lint, formatting and tests
+uv sync --locked
+uv run --locked just check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and known check
-limitations. Record architectural rationale in [design_decisions/](design_decisions/README.md).
-Repository-aware assistants should also read [AGENTS.md](AGENTS.md).
+This installs the development tools and runs Ruff and the synthetic pytest suite.
+Use Node.js and Pandoc for full coverage. See [Contributing](CONTRIBUTING.md) for
+browser checks, hooks and packaging, and the [release guide](docs/release.md)
+for distribution checks. Please follow our [code of conduct](CODE_OF_CONDUCT.md)
+and [report security issues privately](SECURITY.md).
 
 ## Licence
 
-KNOT's original tool code is licensed under the [MIT License](LICENSE), copyright
-(c) 2026 KNOT authors. MIT permits commercial use, modification and redistribution,
-including closed-source modifications, with retention of its copyright and
-permission notice. The software is supplied without warranty.
-
-[Licence scope](LICENSE_SCOPE.txt) excludes personal datasets, work-related knowledge
-and private research material. Using KNOT does not license your notes under MIT.
-Dependencies retain their own [licences and notices](THIRD_PARTY_NOTICES.txt).
-
-## Reference links
-
-These entry points retain links from earlier documentation.
-
-### Curated knowledge notes
-
-See [curated knowledge notes](docs/curation.md#curated-knowledge-notes).
-
-### Source-backed assertion candidates
-
-See [source-backed assertion candidates](docs/curation.md#source-backed-assertion-candidates).
-
-### Review assertions
-
-See [review claims and identities](docs/reviews.md).
-
-### Native notes and graph navigation
-
-See [capture and connect notes](docs/notes.md).
+KNOT's original code is available under [MIT](LICENSE). Notes and source
+documents retain their original licences. See the [licence scope](LICENSE_SCOPE.txt) and
+[third-party notices](THIRD_PARTY_NOTICES.txt).

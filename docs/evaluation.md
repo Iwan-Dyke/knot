@@ -279,7 +279,7 @@ It measures source recall, expected outcomes, abstentions and repeatability
 without treating retrieval output or manual request selection as an answered question.
 
 ```sh
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -p 'test_evaluation*.py' -v
+uv run --locked pytest tests/test_evaluation*.py -v
 just check
 ```
 

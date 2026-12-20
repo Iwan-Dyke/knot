@@ -1,10 +1,12 @@
 # Connect an MCP client
 
-Install the optional SDK, then have a local MCP host launch the stdio server:
+For a checkout with just the CLI and MCP SDK, use the following setup. Include
+`--extra visualisation` in the same sync to keep the viewer. The development
+environment already includes both extras.
 
 ```sh
-uv pip install --python .venv/bin/python -r pyproject.toml --extra mcp
-just mcp --data-root /path/to/knot-data --allow-all
+uv sync --locked --no-dev --extra mcp
+./knot mcp --data-root /path/to/knot-data --allow-all
 ```
 
 `--allow-all` explicitly grants the selected dataset in full. The server waits for

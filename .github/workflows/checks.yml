@@ -1,0 +1,55 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.9'
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install Pandoc and the locked development environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pandoc
+          uv sync --locked
+      - name: Check code and run the synthetic suite
+        run: uv run --locked just check
+      - name: Check hooks and the installed distribution
+        if: matrix.python == '3.12'
+        run: |
+          uv run --locked pre-commit validate-config
+          uv run --locked just test-package
+      - name: Exercise offline reading and local editing
+        if: matrix.python == '3.12'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-save --no-audit playwright@1.62.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          "$NODE_PATH/.bin/playwright" install --with-deps chromium firefox
+          uv run --locked just test-browser chromium
+          uv run --locked just test-browser firefox

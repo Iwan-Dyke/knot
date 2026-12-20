@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import http.client
 import json
 import tempfile
@@ -9,6 +11,8 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 from uuid import uuid4
 
+import pytest
+
 from knot.curating.candidates import publish_candidate
 from knot.curating.provenance import source_pin
 from knot.graph.rdf import VOCAB
@@ -18,6 +22,7 @@ from knot.writing.notes import create_note, list_notes, note_history, read_note,
 from knot.writing.themes import add_themes
 
 
+@pytest.mark.integration
 class LibraryServerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

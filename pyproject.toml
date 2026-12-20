@@ -1,23 +1,47 @@
 [build-system]
-requires = ["setuptools>=77.0.3"]
+requires = ["setuptools~=82.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "knot-knowledge"
 version = "0.3.0"
-description = "Local, traceable RDF knowledge from personal documents"
+description = "Local notes, source-backed knowledge graphs and evidence retrieval"
+readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "LICENSE_SCOPE.txt", "THIRD_PARTY_NOTICES.txt"]
 requires-python = ">=3.12"
-dependencies = ["pyoxigraph==0.5.13", "pypdf==6.21.4"]
+dependencies = ["pyoxigraph~=0.5.13", "pypdf~=6.21.4"]
+
+[project.urls]
+Repository = "https://github.com/Iwan-Dyke/knot"
+Documentation = "https://github.com/Iwan-Dyke/knot/tree/main/docs"
+Issues = "https://github.com/Iwan-Dyke/knot/issues"
 
 [project.scripts]
 knot = "knot.interfaces.note_cli:main"
 
 [project.optional-dependencies]
+# The offline export checks the exact PyVis version and audited asset bytes.
 visualisation = ["pyvis==0.3.2"]
-mcp = ["mcp==2.3.0"]
-dev = ["pyvis==0.3.2", "ruff==0.15.20", "mcp==2.3.0"]
+mcp = ["mcp~=2.3.0"]
+dev = [
+    "pyvis==0.3.2",
+    "mcp~=2.3.0",
+    "ruff~=0.15.20",
+    "pytest~=9.2.0",
+    "pytest-asyncio~=1.5.0",
+]
+
+[dependency-groups]
+dev = ["knot-knowledge[dev]", "pre-commit~=4.7.0", "rust-just~=1.60.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = ["--strict-markers", "-ra"]
+markers = ["integration: exercises a boundary between components or an external tool"]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 target-version = "py312"

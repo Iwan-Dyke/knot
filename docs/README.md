@@ -1,8 +1,8 @@
 # KNOT documentation
 
-Use the [README quick start](../README.md#try-a-note-in-a-separate-folder) to try
-KNOT without a pre-existing dataset. These guides document current behaviour;
-unimplemented release work is listed separately in [release preparation](release.md).
+Start with the [garden demo](../README.md#installation) or
+[write a temporary note](../README.md#try-a-note-in-a-separate-folder).
+Both work without a pre-existing dataset.
 
 ## Using KNOT
 
@@ -32,9 +32,11 @@ unimplemented release work is listed separately in [release preparation](release
 - [Curation diagnostic](curation-diagnostic.md): read-only prompts from verified retrieval misses and controlled curation experiments.
 - [Retrieval curation evaluation](retrieval-curation-evaluation.md): accounting correction, controlled curation gains, regressions and remaining budget constraints.
 - [Viewer licences](viewer-licences.md): exact embedded assets, complete notices and upgrade checks.
-- [Contributing](../CONTRIBUTING.md): setup, checks and change expectations.
+- [Contributing](../CONTRIBUTING.md) covers setup, checks and change expectations.
+- Follow the [code of conduct](../CODE_OF_CONDUCT.md) and use the
+  [security policy](../SECURITY.md) to report vulnerabilities privately.
 - [Architecture decision records](../design_decisions/README.md): rationale, alternatives and decision history.
-- [Release preparation](release.md): remaining work before a public release.
+- [Release preparation](release.md) covers clean exports, builds and distribution checks.
 - [Experiment outcomes](../design_decisions/0042-retire-experiments-and-export-tool-only.md): retained improvements, rejected approaches and cleanup decisions.
 
 ## Planned architecture
@@ -49,8 +51,9 @@ Ontology Accelerator and UnlikelyAI's STRIDE; they add no vendor dependency.
 
 ## Reading examples
 
-Commands run from the repository root unless stated otherwise. `just` recipes use
-the selected dataset, while the quick start uses an explicit temporary folder.
+Commands run from the repository root unless stated otherwise. For the `just`
+recipes, run `uv sync --locked` and `source .venv/bin/activate` in the checkout.
+Dataset commands use the selected dataset unless given an explicit folder.
 Use `./knot` in an uninstalled checkout; `knot` is available after installing the
 launcher or package. The command families are intentionally distinct:
 

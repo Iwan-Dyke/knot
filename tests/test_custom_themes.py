@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import copy
 import io
 import json
@@ -9,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pyvis.network import Network
 from test_visualise import Resources
 
@@ -166,6 +169,7 @@ class VisualThemeTests(unittest.TestCase):
             with patch('knot.presentation.styles.THEMES', root):
                 self.assertEqual(load_theme('example')['colors']['accent'], '#123456')
 
+    @pytest.mark.integration
     def test_view_command_uses_external_theme_and_preserves_dataset(self):
         from knot.interfaces.note_cli import main
 
@@ -188,6 +192,7 @@ class VisualThemeTests(unittest.TestCase):
                 main(
                     [
                         'view',
+                        '--no-open',
                         '--data-root',
                         str(root),
                         '--visual-theme',

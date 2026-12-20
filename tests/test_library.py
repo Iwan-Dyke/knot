@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import shutil
 import subprocess
@@ -6,6 +8,8 @@ import unittest
 from html import escape
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from knot.curating.provenance import source_pin
 from knot.writing.notes import create_note, save_note
@@ -251,6 +255,7 @@ class LibraryTests(unittest.TestCase):
 
 
 class LibraryRuntimeTests(unittest.TestCase):
+    @pytest.mark.integration
     @unittest.skipUnless(shutil.which('node'), 'Library model checks require Node.js')
     def test_library_navigation_and_focused_graph_model(self):
         subprocess.run(
@@ -268,6 +273,7 @@ class LibraryRuntimeTests(unittest.TestCase):
                 render_markup('Example note', 'markdown')
 
 
+@pytest.mark.integration
 @unittest.skipUnless(shutil.which('pandoc'), 'Pandoc is needed for rich rendering integration')
 class MarkupTests(unittest.TestCase):
     def test_markdown_and_org_render_readably(self):

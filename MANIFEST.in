@@ -1,0 +1,9 @@
+include .gitattributes .gitignore .pre-commit-config.yaml
+include AGENTS.md CODE_OF_CONDUCT.md CONTRIBUTING.md SECURITY.md
+include install.sh justfile knot uv.lock
+include queries/*.rq scripts/*.py scripts/*.cjs
+include tests/retrieval_wire_hashes.json
+recursive-include tests *.py
+recursive-include docs *.md
+include docs/graph-evidence.png
+include design_decisions/*.md

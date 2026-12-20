@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import os
 import subprocess
@@ -7,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pyvis.network import Network
 
 from knot.presentation.visualise import add_claim, write_view
@@ -15,6 +18,7 @@ from knot.writing.notes import create_note
 PROJECT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.integration
 class VisualThemeCommandTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -55,9 +59,9 @@ class VisualThemeCommandTests(unittest.TestCase):
             self.assertEqual(config['data_root'], str(self.base / name))
         create_note(self.base / 'two', 'A synthetic thought.')
         output = self.base / 'view.html'
-        self.cli('view', '--output', output)
+        self.cli('view', '--no-open', '--output', output)
         self.assertIn('--background: #faf8f3;', output.read_text())
-        self.cli('view', '--visual-theme', 'midnight', '--output', output)
+        self.cli('view', '--no-open', '--visual-theme', 'midnight', '--output', output)
         self.assertIn('--background: #111827;', output.read_text())
         self.assertEqual(json.loads(self.config.read_text())['visual_theme'], 'paper')
         self.cli('theme', 'use', 'matrix')

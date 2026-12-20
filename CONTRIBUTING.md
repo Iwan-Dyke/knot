@@ -1,103 +1,137 @@
 # Contributing to KNOT
 
-Work from a source checkout using the
-[README setup](README.md#installation). Keep changes small enough to review and
-preserve existing functionality unless the change explicitly revises it.
+You can contribute with a small reproduction, a documentation correction, a test
+or a code change. Start with the task you want to make easier. For a large change,
+describe the proposed behaviour and tradeoffs in an issue before investing in it.
+Please follow the [code of conduct](CODE_OF_CONDUCT.md).
 
-## Development workflow
+## Work with invented data
 
-1. Read the relevant guide, [architecture](docs/architecture.md), tests and ADRs.
-2. Explain the intended design and tradeoff for a non-trivial change.
-3. Use a failing synthetic test where practical, then make the smallest correct change.
-4. Run the relevant checks and update the affected usage documentation.
+Use [the garden example](data-examples/README.md) or create a temporary dataset.
+The tests and demo need no personal dataset or account. Keep real notes, source
+quotations, access grants, secrets, session URLs, exports and identifying paths out
+of issues, patches, logs and screenshots. Filters change what a viewer displays.
+The HTML still contains the exported content.
 
-```sh
-just test
-just lint
-just format-check
-just check
-```
+Report possible vulnerabilities [in private](SECURITY.md). For ordinary problems,
+[open an issue](https://github.com/Iwan-Dyke/knot/issues/new/choose) with a small
+example, expected and observed behaviour, the commit or version and your environment.
 
-Use `just format` to apply the configured Python formatter. No Docker workflow is
-provided. `just test` includes the Node.js model/filter checks when Node is available.
-It also isolates dataset selection in temporary configuration, removed on exit.
-Tests that exercise configuration must still provide their own temporary
-`KNOT_CONFIG` and `KNOT_DATA_ROOT` for direct unittest runs.
-Rich markup integration tests require Pandoc; the ordinary storage tests use a
-synthetic renderer. Install the `dev` extra to run viewer and MCP tests.
+## Set up a checkout
 
-An external Playwright installation and its browser runtimes enable optional
-browser checks. Set `NODE_PATH` and `PLAYWRIGHT_BROWSERS_PATH` to that installation
-if they are not already discoverable; Linux also needs the browsers' system libraries:
+On Linux or WSL, install Git, Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+For all integration checks, install Node.js and Pandoc. Run from the repository root.
 
 ```sh
-# Current Graph/Library interface; requires Pandoc and the viewer extra.
-node scripts/test_library_browser.cjs chromium
-node scripts/test_library_browser.cjs firefox
-# Optional local Library editing; synthetic datasets only.
-just test-library-authoring chromium
-just test-library-authoring firefox
-# Supported legacy graph viewer.
-node scripts/test_viewer_browser.cjs
+uv sync --locked
+uv run --locked just run view example --no-open
+uv run --locked just check
 ```
 
-These scripts generate temporary synthetic fixtures and report their artifact
-directories. The Graph/Library checks share `data-examples/` and cover reading,
-history, graph filters, spacing, focused/live motion and dense neighbourhoods.
-The authoring checks cover saves, conflicts, retries, previews and refresh failures
-through the real local server in Chromium and Firefox.
-The legacy script also accepts a supplied export; personal HTML makes its screenshots
-and results private material too. Performance scripts, profiles and measured limits
-are documented in [Library performance](docs/library-performance.md).
+The default development group includes just, Ruff, pytest, pytest-asyncio,
+pre-commit, the viewer and the MCP SDK. Activate it with `source .venv/bin/activate`
+to use the shorter `just` and `knot` commands in the guides. You can also prefix
+them with `uv run --locked`. The suite uses local files and temporary services.
+It needs no container, credentials or external database.
 
-### Code-only checks
+## Make a change
 
-The behaviour suite runs without `data/` or private experiment outputs. Shared
-synthetic evaluation helpers live in `tests/support/`. Retired experiment outcomes
-and rejected alternatives are summarised in
-[ADR 0042](design_decisions/0042-retire-experiments-and-export-tool-only.md).
+1. Find the owning module in [the architecture guide](docs/architecture.md).
+   Read its tests, relevant [guides](docs/README.md) and [decisions](design_decisions/README.md).
+2. Reproduce the behaviour with a failing test where practical. Use the smallest
+   change that meets the requirement and preserves existing callers.
+3. Run the focused tests, then `just check`. Update the affected guide and provide
+   steps for another person to verify the change.
 
-Ruff explicitly treats `knot` as a first-party package, including its legacy import
-aliases. This avoids cache-dependent import classification. For a release check,
-run `ruff check --no-cache src tests scripts` as well as `just check`.
-Report environment failures and existing failures separately from new regressions.
+| Command | Purpose |
+| --- | --- |
+| `uv run --locked just run --help` | Run the checkout CLI |
+| `uv run --locked just test tests/test_notes.py -q` | Pass a path or options to pytest |
+| `uv run --locked pytest -m integration` | Select checks marked as integration tests |
+| `uv run --locked just lint` | Check Python with Ruff |
+| `uv run --locked just format` | Apply the formatter to Python files |
+| `uv run --locked just check` | Lint, check formatting and run the full pytest suite |
+| `uv run --locked just build` | Build a source archive and wheel in `dist/` |
+| `uv run --locked just test-package` | Run the suite from the source archive and export a demo from the installed wheel |
 
-Use `just export-code /absolute/path/to/new-directory` to prepare a code-only
-checkout for independent checks. See [release preparation](docs/release.md).
+### Optional Git hooks
 
-## Code and data boundaries
+```sh
+uv run --locked pre-commit install
+uv run --locked pre-commit run --all-files
+```
 
-Follow existing feature ownership under `src/knot/`. Prefer ordinary functions and
-cohesive modules to new frameworks or interfaces without a second use case. Keep
-compatibility imports for existing callers; new internal imports use canonical
-package paths. Tests should use temporary synthetic datasets and local test remotes.
+The hooks check the lockfile when its inputs change and run Ruff on staged Python
+files. They leave files untouched. Install them only in a checkout where you want
+them. CI runs the full checks independently.
 
-Never put personal notes, source documents, quotations, credentials, real grants or
-private exports into public examples, issues, screenshots or test fixtures. A graph
-filter only changes visibility; an exported HTML file still contains its embedded
-data. Preserve exact source bytes and use the note, curation and review APIs for
-authorised knowledge changes. See [AGENTS.md](AGENTS.md) for agent workflows.
+### Code and tests
 
-## Documentation and decisions
+- Keep Python under `src/knot/` with the feature it serves. Use canonical imports
+  for new code and preserve the existing compatibility imports. Prefer functions
+  and small modules until a separate abstraction has a clear job.
+- For new production Python, use `from __future__ import annotations`, type hints,
+  `pathlib.Path` for paths and f-strings for interpolation. Use dataclasses for small
+  structured values where helpful. Ruff formats to 100 columns with single quotes.
+- Catch specific errors where you can recover or explain how to proceed. Preserve
+  the cause when translating an exception. Keep errors free of private content.
+- Add pytest cases to the corresponding `tests/test_<module>.py` file. Group related
+  behaviour in `Test<Behaviour>` classes. Existing unittest cases run under pytest
+  and can stay in place. Use `@pytest.mark.asyncio` for async tests.
+- Prefer fast unit tests. Mark new tests that cross component, process or service
+  boundaries with `@pytest.mark.integration`. Some older integration tests still
+  run without that marker. Use browser tests for critical user journeys.
+- Pytest sets temporary `KNOT_CONFIG`, `KNOT_DATA_ROOT` and `XDG_CACHE_HOME` before
+  collection. Give each test its own `tmp_path` when writing state. Use local Git
+  remotes. Never use an owner's dataset to reproduce a problem.
 
-Keep the README focused on installation and a small working example. Put workflows
-in `docs/`, schema/API detail in `docs/reference/`, and rationale in
-`design_decisions/`. Update links and use invented examples with explicit placeholders.
-Describe implemented behaviour accurately; put pending work in the release guide
-or a Proposed ADR.
+Keep authoritative source bytes intact. Make knowledge changes through the note,
+curation and review APIs. A navigation link, a saved claim and a review have
+different meanings. [AGENTS.md](AGENTS.md) covers agent-specific workflows.
 
-Write an ADR for a significant decision or coherent theme, using the
-[template](design_decisions/TEMPLATE.md). A module does not automatically need an
-ADR. Separate decision status from implementation progress, preserve identifiers,
-and link superseding decisions. See the [ADR index](design_decisions/README.md).
+### Browser checks
 
-## Licence and submissions
+For viewer changes, use the Playwright version tested by CI. Install it separately
+from the application. Install browser system libraries if your OS needs them.
 
-Original tool contributions are intended to be distributed under [MIT](LICENSE).
-Contribute only material you have the right to submit, preserve third-party
-attribution, and disclose new dependencies and their licences. Personal datasets
-and private research material remain excluded under [LICENSE_SCOPE.txt](LICENSE_SCOPE.txt).
+```sh
+browser_tools="$(mktemp -d)"
+npm install --prefix "$browser_tools" --ignore-scripts --no-save --no-audit playwright@1.62.1
+export NODE_PATH="$browser_tools/node_modules"
+"$NODE_PATH/.bin/playwright" install chromium firefox
+uv run --locked just test-browser chromium
+uv run --locked just test-browser firefox
+```
 
-Describe the problem, resulting behaviour, relevant checks and any remaining limits
-in a proposed change. A clean test run does not establish licence clearance or
-permission to publish private data. Publication is a separate release step.
+Both commands exercise offline reading, graph navigation, Idle and local editing
+with synthetic data. Chromium also covers the legacy viewer. The scripts print
+their artifact directories. Use `just test-library-authoring firefox` or
+`just test-idle chromium` for a focused run. See [Library performance](docs/library-performance.md)
+for measurement conditions and limits.
+
+### Dependencies and design decisions
+
+Declare compatible releases with `~=` in `pyproject.toml`. Update `uv.lock` with
+`uv lock` and review the resulting diff. Keep PyVis at the exact version covered
+by the [viewer asset audit](docs/viewer-licences.md). Document new dependencies
+and their licences in [the notices](THIRD_PARTY_NOTICES.txt).
+
+Put task guides in `docs/` and API details in `docs/reference/`. For a significant
+design decision, use the [ADR template](design_decisions/TEMPLATE.md) to explain
+why, alternatives and consequences. Put any Mermaid flow in a neighbouring
+`*-flow.md` file and link it. Keep acceptance separate from implementation status.
+
+## Submit for review
+
+Keep each pull request focused. Use a short commit subject of five to nine words
+explaining why the change matters, such as `Keep contributor tests away from personal notes`.
+Omit ticket prefixes and generic `fix` or `bug` labels. Never force-push to `main`.
+
+Explain the problem, result, checks you ran and remaining limitations. Distinguish
+existing failures from regressions and flag changes to data formats, evidence,
+access or dependencies. The [release guide](docs/release.md) covers checks in a
+fresh code export and distribution review.
+
+Contribute only material you have the right to distribute under [MIT](LICENSE).
+Retain attribution and third-party notices. The [licence scope](LICENSE_SCOPE.txt)
+excludes personal datasets and private research.

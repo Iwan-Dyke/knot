@@ -1,0 +1,30 @@
+name: Bug report
+description: Report unexpected behaviour with an example others can reproduce.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Use invented notes or `./knot view example`. Leave out datasets,
+        HTML exports, personal paths, credentials, access grants and session URLs.
+        For a suspected vulnerability, follow the [security policy](https://github.com/Iwan-Dyke/knot/security/policy).
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Include the smallest commands or steps that show the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+      description: Review any error messages for private information before pasting them.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the KNOT tag or commit, OS, Python version and browser or Pandoc version if relevant.
+    validations:
+      required: true

@@ -1,20 +1,42 @@
 export PATH := justfile_directory() + "/.venv/bin:" + env_var("PATH")
 set positional-arguments
 
-test:
+# Run the suite or pass a test path and pytest options.
+test *args:
+    PYTHONPATH=src .venv/bin/python -m pytest "$@"
+
+# Run the checkout CLI, showing help by default.
+run *args:
+    ./knot "$@"
+
+# Build the source distribution and its wheel without publishing.
+build destination="dist":
+    uv build --no-sources --out-dir "$1"
+
+# Test the source archive and the installed wheel outside the checkout.
+test-package:
     #!/usr/bin/env bash
     set -euo pipefail
-    knot_test_root="$(mktemp -d)"
-    trap 'rm -rf -- "$knot_test_root"' EXIT
-    export KNOT_CONFIG="$knot_test_root/config.json"
-    export KNOT_DATA_ROOT="$knot_test_root/data"
-    PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+    work="$(mktemp -d)"
+    trap 'rm -rf -- "$work"' EXIT
+    just build "$work/dist"
+    uv venv --python .venv/bin/python "$work/venv"
+    cd "$work"
+    unset PYTHONPATH VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
+    export KNOT_CONFIG="$PWD/config.json" KNOT_DATA_ROOT="$PWD/data"
+    mkdir source
+    tar -xzf dist/*.tar.gz -C source --strip-components=1
+    (cd source && uv run --locked just test -q)
+    wheel=(dist/*.whl)
+    uv pip install --python venv/bin/python "${wheel[0]}[visualisation]"
+    XDG_CACHE_HOME="$PWD/cache" venv/bin/knot view example --no-open --output example.html
+    test -s example.html
 
 inventory:
     PYTHONPATH=src .venv/bin/python -m knot.ingestion.inventory
 
 lint:
-    ruff check src tests scripts
+    ruff check --no-cache src tests scripts
 
 format:
     ruff format src tests scripts
@@ -23,6 +45,17 @@ format-check:
     ruff format --check src tests scripts
 
 check: lint format-check test
+
+# Offline Graph/Library and owner editing. The legacy harness uses Chromium.
+test-browser browser="chromium":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work="$(mktemp -d)"
+    trap 'rm -rf -- "$work"' EXIT
+    export KNOT_CONFIG="$work/config.json" KNOT_DATA_ROOT="$work/data"
+    node scripts/test_library_browser.cjs "$1"
+    node scripts/test_library_authoring.cjs "$1"
+    if [[ "$1" == chromium ]]; then node scripts/test_viewer_browser.cjs; fi
 
 # Requires the optional Playwright installation used by the viewer browser tests.
 test-idle browser="chromium":

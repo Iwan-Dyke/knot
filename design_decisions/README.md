@@ -8,7 +8,7 @@ operate them. The [release checklist](../docs/release.md) tracks pending deliver
 
 | Topic | Start here |
 | --- | --- |
-| Open-source distribution and data separation | [0038](0038-open-source-tool-and-private-datasets.md), [0042](0042-retire-experiments-and-export-tool-only.md), [0043](0043-local-datasets-and-optional-git.md) |
+| Open-source distribution and data separation | [0038](0038-open-source-tool-and-private-datasets.md), [0042](0042-retire-experiments-and-export-tool-only.md), [0043](0043-local-datasets-and-optional-git.md), [0064](0064-reproducible-contributor-checks.md) (Proposed) |
 | Storage, source preservation and native notes | [0002](0002-portable-rdf-storage.md), [0009](0009-auditable-archive-migration.md), [0022](0022-native-free-text-knowledge-and-entity-notes.md) |
 | Claims, reviews and identity | [0003](0003-assertions-and-provenance.md), [0010](0010-persistent-assertion-review.md), [0011](0011-resolve-confirmed-identities-in-query-view.md), [0029](0029-semantic-integrity-and-explicit-identity-resolution.md) |
 | Organisation and frameworks | [0012](0012-use-career-framework-for-competencies.md), [0013](0013-preserve-framework-definitions-as-assertions.md), [0016](0016-basic-ontology-and-overlapping-themes.md), [0017](0017-review-theme-membership-separately.md) |
@@ -140,6 +140,7 @@ not current command references; use the linked guides for today's behaviour.
 | [0061](0061-continuous-graph-exploration.md) | Follow a record and its evidence on one continuous map | Accepted | Implemented in Graph/Library |
 | [0062](0062-whole-graph-zoom.md) | Show the whole graph and reveal detail on zoom | Accepted | Implemented in Graph/Library |
 | [0063](0063-live-network-physics.md) | Run Live network physics in a worker and draw moving records with WebGL | Accepted | Implemented in Graph/Library |
+| [0064](0064-reproducible-contributor-checks.md) | Check contributions without a personal dataset | Proposed | Local checks and CI configuration |
 
 ## Add or revise a decision
 

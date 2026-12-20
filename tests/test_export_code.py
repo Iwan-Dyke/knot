@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import importlib.util
 import subprocess
 import tempfile
@@ -11,7 +13,7 @@ EXPORT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(EXPORT)
 
 
-class ExportCodeTests(unittest.TestCase):
+class TestExportCode(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -28,6 +30,10 @@ class ExportCodeTests(unittest.TestCase):
     def test_new_repository_does_not_stage_private_data_or_runtime_link(self):
         project = Path(__file__).resolve().parents[1]
         self.write('.gitignore', (project / '.gitignore').read_text())
+        self.write('.env')
+        self.write('.env.local')
+        self.write('knot-data/notes/registry.json')
+        self.write('views/library.html')
         self.write('src/knot/__init__.py')
         self.write('data/notes/registry.json')
         self.write('data/.local-runtime/venv/pyvenv.cfg')
@@ -41,6 +47,37 @@ class ExportCodeTests(unittest.TestCase):
             text=True,
         ).stdout.splitlines()
         self.assertEqual(staged, ['.gitignore', 'src/knot/__init__.py'])
+
+    def test_contributor_files_are_selected_individually(self):
+        public = {
+            '.github/ISSUE_TEMPLATE/bug_report.yml',
+            '.github/ISSUE_TEMPLATE/feature_request.yml',
+            '.github/pull_request_template.md',
+            '.github/workflows/checks.yml',
+            '.pre-commit-config.yaml',
+            'CODE_OF_CONDUCT.md',
+            'MANIFEST.in',
+            'SECURITY.md',
+            'uv.lock',
+        }
+        for name in public | {'.github/workflows/local.yml', '.env', '.github/notes.md'}:
+            self.write(name)
+        EXPORT.export_code(self.root, self.destination)
+        exported = {
+            path.relative_to(self.destination).as_posix()
+            for path in self.destination.rglob('*')
+            if path.is_file()
+        }
+        self.assertEqual(exported, public)
+
+    def test_explicit_workflow_cannot_traverse_a_linked_directory(self):
+        private = self.write('private/checks.yml')
+        github = self.root / '.github'
+        github.mkdir()
+        (github / 'workflows').symlink_to(private.parent, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'symlink'):
+            EXPORT.export_code(self.root, self.destination)
+        self.assertFalse(self.destination.exists())
 
     def test_exports_tool_files_without_private_data_history_or_generated_files(self):
         self.write('README.md')

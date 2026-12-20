@@ -34,6 +34,8 @@ owner writes; do not widen a grant to work around a denied request.
 
 ## Before making changes
 
+- For changes to the tool, follow [Contributing](CONTRIBUTING.md). Use
+  `uv sync --locked` and `uv run --locked just check` with synthetic data.
 - Read the relevant sections of [README.md](README.md), [ADR 0022](design_decisions/0022-native-free-text-knowledge-and-entity-notes.md),
   [ADR 0027](design_decisions/0027-source-preserving-knowledge-curation.md),
   [ADR 0028](design_decisions/0028-meaningful-entity-names-and-value-presentation.md),

@@ -4,7 +4,7 @@ KNOT third-party dependency notices
 KNOT's own software is MIT-licensed. Dependencies retain their own copyrights,
 licences and required notices; KNOT's LICENSE does not relicense them.
 
-Direct dependency inventory checked on 2026-11-07
+Direct dependency inventory checked on 2026-12-20
 ------------------------------------------------
 
 pyoxigraph 0.5.13 (RDF engine)
@@ -33,11 +33,32 @@ Ruff 0.15.20 (development tooling)
   https://github.com/astral-sh/ruff
   https://github.com/astral-sh/ruff/blob/main/LICENSE
 
-Versions above are declared in pyproject.toml. The installed runtime package
-metadata and available licence files were inspected; upstream licence links
-provide context but moving branches are not immutable release evidence.
+pytest 9.2.0 (development tests)
+  MIT.
+  https://github.com/pytest-dev/pytest
+
+pytest-asyncio 1.5.0 (development tests)
+  Apache-2.0.
+  https://github.com/pytest-dev/pytest-asyncio
+
+pre-commit 4.7.0 (optional local Git hooks)
+  MIT.
+  https://github.com/pre-commit/pre-commit
+
+rust-just 1.60.0 (development command runner)
+  CC0-1.0.
+  https://github.com/gnpaone/rust-just
+
+These are the versions in uv.lock. The project declares compatible release
+ranges in pyproject.toml, with an exact PyVis requirement for the audited
+viewer. Check actual installed versions and licences for each distribution.
+Upstream links provide context and can change over time.
 Setuptools is a separate build dependency with its own MIT licence and
 third-party notices: https://github.com/pypa/setuptools/blob/main/LICENSE
+
+The browser tests install Playwright 1.62.1 (Apache-2.0) separately.
+Playwright and its browser runtimes are not bundled with KNOT.
+  https://github.com/microsoft/playwright
 
 Viewer assets and exports
 -------------------------

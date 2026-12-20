@@ -1,66 +1,82 @@
 # Prepare an open-source release
 
-KNOT v0.1.0 separates the MIT-licensed tool from independently controlled personal
-datasets. This checklist records release verification and checks to repeat for
-future releases; it does not authorise publication of a dataset or working tree.
-
-| Area | Current state | Remaining work |
-| --- | --- | --- |
-| Tool licence | MIT text, scope exclusions and package metadata are present | Check final artifacts and bundled/transitive dependency obligations |
-| Documentation | README, task guides and ADR index describe the tool | Review examples and links again against the final release tree |
-| Dataset selection | Shared configuration, local init/use and Git clone delivered | Validate supported installation environments |
-| Data history | Dataset lives in a separate private checkout; v0.1.0 starts from reviewed tool files without the old application history | Keep datasets and generated private artifacts out of future commits |
-| Git sync | Standalone dataset repositories and initial push supported; legacy layout retained | Validate real-host authentication in the release environment |
-| Tests and experiments | Experiments removed; synthetic helpers live in `tests/support/` and shared examples in `data-examples/`; checks run without private data | Keep new fixtures synthetic and review final release contents |
-| Distribution | Temporary builds checked package metadata/assets; an installed-wheel synthetic viewer smoke test passed | Repeat against final release artifacts and supported environments |
-| Viewer notices | Both exporters embed the complete notices for the audited PyVis/vis-network assets and bundled components; asset/version drift stops export | Repeat the [asset audit](viewer-licences.md) when dependencies or embedded bytes change |
+Use these checks for a candidate release. The [contributor guide](../CONTRIBUTING.md)
+covers prerequisites and browser setup. The [historical results](#historical-verification)
+apply only to the versions they describe.
 
 ## Release boundary
 
-Keep application source, generic schemas, synthetic examples, reusable test support
-and technical documentation in the public tool. Keep notes, immutable source bytes,
-assertions, reviews, data-specific catalogues, grants, exports and research results
-in owner-controlled storage. Source documents retain their original rights.
+Distribute KNOT's MIT-licensed tool, generic schemas, synthetic examples, reusable
+tests and public documentation. Keep datasets, source documents, assertions,
+reviews, grants, local configuration, generated snapshots and research results in
+owner-controlled storage. Check [licence scope](../LICENSE_SCOPE.txt) and
+[third-party notices](../THIRD_PARTY_NOTICES.txt) against the actual artifacts.
 
-The data boundary is a local folder, optionally versioned in a separate
-private Git repository. Submodule support is not required for the core filesystem
-interface. Shared path configuration, initialisation and standalone Git synchronisation are
-implemented; relocating an existing dataset remains an explicit owner operation.
-
-Moving files or adding `.gitignore` does not remove them from existing Git history.
-Prepare the public tool in a clean repository after reviewing the selected files.
-The old local repository metadata has been removed for a fresh start. Review documentation, fixtures,
-package archives, screenshots and generated assets as well as `data/`.
+Review the intended commit and its history. Ignoring or moving a file does not
+remove earlier copies. Use the [security policy](../SECURITY.md) if you discover
+a disclosure. No build or verification command below publishes anything.
 
 ## Prepare a clean code checkout
 
-From the development checkout, choose a destination that does not exist:
+Choose a destination outside the checkout that does not already exist.
 
 ```sh
-just export-code ../knot-code
+uv sync --locked
+uv run --locked just export-code ../knot-code
 ```
 
-The export contains `src/knot/`, `tests/`, `scripts/`, `queries/`, `docs/`,
-`design_decisions/`, `data-examples/` and the explicitly listed root configuration, licence and
-launcher files. It excludes `data/`, `.git/`, environments, build output and caches.
-Symlinks and existing destinations are rejected. It copies current working files,
-including uncommitted edits; it does not initialise Git, commit, configure a remote
-or push. Rerun into a new destination after further changes.
+The [exporter](../scripts/export_code.py) copies current working files, including
+uncommitted edits, from `src/knot/`, `tests/`, `scripts/`, `queries/`, `docs/`,
+`design_decisions/` and `data-examples/`. It also copies named root files,
+the lockfile and the specific GitHub templates and workflow on its list.
+It rejects symlinks in selected paths. Git history, personal datasets at the
+checkout root, virtual environments and build outputs stay behind.
 
-Install the development environment in the export using the README, then run
-`just check` and the temporary-dataset quick start there. Keep the original dataset
-in its private directory and select it using explicit absolute paths from the
-[dataset guide](datasets.md#select-a-dataset). Do not copy it into the code export.
-The exporter does not inspect prose for confidential content; review the selected
-files before publication.
+Review the exported files **before running them or sharing them**. The exporter
+cannot recognise private content in an allowed directory. Repeat the export to a
+new directory after changes. Existing public clones can retain their history.
 
-For a fresh repository, initialise Git in the reviewed export and connect the new
-remote. The exporter does not copy `.git` metadata; `data/` and the runtime link are
-ignored. Existing public clones already have their own history and need no reset.
+## Verification before publication
 
-Dataset selection and standalone Git synchronisation are now implemented. Use
-`knot dataset init`, `use` or `clone` as described in [datasets](datasets.md).
-The tool directory itself does not need Git to read or write an external dataset.
+Start from the reviewed export.
+
+```sh
+cd ../knot-code
+uv sync --locked
+uv run --locked just check
+uv run --locked just run view example --no-open
+```
+
+Run the [browser checks](../CONTRIBUTING.md#browser-checks)
+with Chromium and Firefox. Exercise the [temporary note](../README.md#try-a-note-in-a-separate-folder)
+and the [garden demo](../data-examples/README.md). Confirm that edits, review
+permissions and saved source pins still behave as documented.
+
+```sh
+uv run --locked just test-package
+uv run --locked just build
+tar -tzf dist/*.tar.gz
+python3 -m zipfile -l dist/*.whl
+```
+
+Use a fresh output directory for each candidate. The package test builds in a
+temporary directory and runs the full suite from the unpacked source archive.
+It installs the wheel with the viewer extra in a separate environment and
+exports the synthetic example. The build command leaves a source archive and
+wheel in `dist/`. Check those exact files before distribution.
+
+- Verify package and CLI metadata, licence texts, bundled assets, examples and
+  dependency obligations. Repeat the [viewer audit](viewer-licences.md) if any
+  embedded bytes or dependencies change.
+- Check the source archive includes test fixtures and configuration. Unpack it in
+  a fresh folder, run `uv sync --locked` and repeat `uv run --locked just check`.
+- Review the file lists for unexpected data, credentials, paths and caches.
+  Check relative documentation links and the commands shown to new users.
+- Exercise dataset selection, local Git synchronisation and MCP grants with
+  temporary data and local remotes. Verify that copying a dataset preserves
+  source hashes, revision and assertion IDs and reviews.
+- Record the tested commit, environments, artifacts and outstanding limitations
+  with the release. Publishing and tagging are separate maintainer actions.
 
 ## Retired research
 
@@ -89,19 +105,13 @@ note IDs, quotations or private project names. Apply the same review to agent
 instructions, ADRs, licence attribution, hidden files and generated caches. Preserve
 third-party licence notices.
 
-The original development checkout keeps its existing environment outside both
-repositories, under `~/.local/share/knot/runtime/venv/`, with a relative `.venv`
-link. This keeps local paths in environment metadata outside the application and
-dataset. Runtime state is disposable and excluded from code exports. Fresh code
-checkouts can create their own environment using the README installation steps.
-
 Python bytecode and tool caches can retain local paths or old fixture strings.
 Use `PYTHONDONTWRITEBYTECODE=1 RUFF_NO_CACHE=true just check` during a privacy audit,
 and remove stale caches afterward. Ignoring a file does not remove its contents.
 Git history and repository configuration require separate inspection; sanitising
 current files does not sanitise earlier commits or remote URLs.
 
-## Verification before publication
+## Historical verification
 
 The v0.3.0 feature update lets ordinary notes keep explained links and overlapping
 theme memberships through the local Library editor. Organisation-only changes
@@ -154,16 +164,3 @@ links, Graph/Library checks in Chromium and Firefox, and legacy viewer browser
 checks. Wheel and source archives excluded private data and runtime artifacts;
 both installed exporters rendered synthetic examples with complete software
 notices. Repeat the relevant checks when release files change.
-
-- Run a fresh installation and the quick start without any personal dataset.
-- Run behaviour, formatting and uncached lint checks with only public release files.
-- Inspect wheel and source-distribution file lists and licence metadata.
-- Verify a dataset copy preserves source hashes, note revisions, assertion IDs and reviews.
-- Confirm command defaults and MCP grants cannot silently select a different dataset.
-- Verify local documentation links and section anchors, command options and examples
-  independently of private `data/` and `experiments/`.
-- Exercise `knot view example --no-open` from an installed package as well as the
-  source checkout; distinguish current Graph/Library and legacy viewer options.
-
-Keep this document current as work is completed. The
-[ADR index](../design_decisions/README.md) records decisions; this checklist records delivery.

@@ -40,6 +40,8 @@ CONVERSATIONAL = re.compile(
     r'separate (?:notes|entities)|separte (?:notes|entities))\b',
     re.IGNORECASE,
 )
+
+
 def _navigation_index_source(saved):
     """Only explicitly identified link indexes are exempt from curation warnings.
 
