@@ -107,3 +107,16 @@ class TestReviewProvenance:
                     'correct', replacement=review_data.replacement(additional_sources=invalid)
                 )
         assert not read_events(review_data.root)
+
+    def test_correction_cannot_change_a_registered_source_hash(self, review_data):
+        revision = review_data.write_source()
+        pin = source_pin(review_data.root, revision, 'λ🙂 Work remains planned.', 8)
+        pin['sha256'] = '0' * 64
+        before = (review_data.root / 'graph/additions.trig').read_bytes()
+
+        with pytest.raises(ValueError, match='Additional correction source hash mismatch'):
+            review_data.decide(
+                'correct', replacement=review_data.replacement(additional_sources=[pin])
+            )
+        assert not read_events(review_data.root)
+        assert (review_data.root / 'graph/additions.trig').read_bytes() == before

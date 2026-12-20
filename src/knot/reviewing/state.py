@@ -1,16 +1,33 @@
 """Read and replay immutable review events before identity projection."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import Any, NotRequired, TypedDict, cast
 
 from pyoxigraph import NamedNode, Quad, RdfFormat, Store
 
-from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, values
+from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.shared.storage import digest, managed_path
+
+
+class ReviewEvent(TypedDict):
+    id: str
+    store: Store
+    target: str
+    fingerprint: str
+    action: str
+    reviewer: str
+    time: str
+    reason: str
+    previous: str
+    replacement_id: NotRequired[str]
+
 
 EVENTS = NamedNode('urn:knot:review-events')
 
 
-def fingerprint(store, target):
+def fingerprint(store: Store, target: str) -> str:
     triples = list(store.quads_for_pattern(None, None, None, NamedNode(target)))
     if len(triples) != 1:
         raise ValueError(f'Unknown assertion or invalid domain triple count: {target}')
@@ -21,19 +38,19 @@ def fingerprint(store, target):
         if q.predicate.value not in ignored
     ]
     for evidence in values(store, target, DERIVED):
-        metadata.extend(store.quads_for_pattern(evidence, None, None, META))
+        metadata.extend(store.quads_for_pattern(cast(NamedNode, evidence), None, None, META))
         for revision in values(store, evidence.value, VOCAB + 'revision'):
-            metadata.extend(store.quads_for_pattern(revision, None, None, META))
+            metadata.extend(store.quads_for_pattern(cast(NamedNode, revision), None, None, META))
     return digest('\n'.join(sorted(map(str, triples + metadata))).encode())
 
 
-def set_value(store, target, predicate, value):
+def set_value(store: Store, target: str, predicate: str, value: str) -> None:
     for quad in list(store.quads_for_pattern(NamedNode(target), NamedNode(predicate), None, META)):
         store.remove(quad)
     store.add(Quad(NamedNode(target), NamedNode(predicate), NamedNode(value), META))
 
 
-def read_events(root):
+def read_events(root: str | Path) -> list[ReviewEvent]:
     root = Path(root).resolve()
     events = []
     for path in sorted(managed_path(root, 'reviews/events').glob('*.trig')):
@@ -41,16 +58,25 @@ def read_events(root):
         store = Store()
         store.load(path=path, format=RdfFormat.TRIG)
         subjects = [
-            q.subject.value
+            term_value(q.subject)
             for q in store.quads_for_pattern(
                 None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'ReviewEvent'), EVENTS
             )
         ]
         if len(subjects) != 1:
             raise ValueError(f'Invalid review event: {path}')
-        event = {'id': subjects[0], 'store': store}
-        for key in ('target', 'fingerprint', 'action', 'reviewer', 'time', 'reason', 'previous'):
-            event[key] = one(store, event['id'], VOCAB + key, EVENTS).value
+        event_id = subjects[0]
+        event: ReviewEvent = {
+            'id': event_id,
+            'store': store,
+            'target': one(store, event_id, VOCAB + 'target', EVENTS).value,
+            'fingerprint': one(store, event_id, VOCAB + 'fingerprint', EVENTS).value,
+            'action': one(store, event_id, VOCAB + 'action', EVENTS).value,
+            'reviewer': one(store, event_id, VOCAB + 'reviewer', EVENTS).value,
+            'time': one(store, event_id, VOCAB + 'time', EVENTS).value,
+            'reason': one(store, event_id, VOCAB + 'reason', EVENTS).value,
+            'previous': one(store, event_id, VOCAB + 'previous', EVENTS).value,
+        }
         replacement = values(store, event['id'], VOCAB + 'replacement', EVENTS)
         if replacement:
             event['replacement_id'] = replacement[0].value
@@ -68,7 +94,7 @@ def read_events(root):
     return ordered
 
 
-def apply_reviews(store, root, history=False):
+def apply_reviews(store: Store, root: str | Path, history: bool = False) -> Store:
     for event in read_events(root):
         target = event['target']
         if fingerprint(store, target) != event['fingerprint']:
@@ -90,7 +116,7 @@ def apply_reviews(store, root, history=False):
             raise ValueError(f'Unknown review action: {event["action"]}')
     if not history:
         targets = [
-            q.subject.value
+            term_value(q.subject)
             for q in store.quads_for_pattern(
                 None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
             )
@@ -105,10 +131,10 @@ def apply_reviews(store, root, history=False):
     return store
 
 
-def inspect_assertion(store, target):
+def inspect_assertion(store: Store, target: str) -> dict[str, Any]:
     if NamedNode(VOCAB + 'Assertion') not in values(store, target, RDF_TYPE):
         raise ValueError(f'Unknown assertion: {target}')
-    result = {
+    result: dict[str, Any] = {
         'id': target,
         'status': one(store, target, VOCAB + 'reviewStatus').value.removeprefix(VOCAB),
         'lifecycle': one(store, target, VOCAB + 'lifecycle').value.removeprefix(VOCAB),
@@ -133,7 +159,7 @@ def inspect_assertion(store, target):
     for quad in store.quads_for_pattern(
         None, NamedNode(VOCAB + 'target'), NamedNode(target), EVENTS
     ):
-        event_id = quad.subject.value
+        event_id = term_value(quad.subject)
         result['history'].append(
             {
                 'id': event_id,
@@ -145,13 +171,13 @@ def inspect_assertion(store, target):
         )
     result['history'].sort(key=lambda e: (e['time'], e['id']))
     event_ids = {
-        q.subject.value
+        term_value(q.subject)
         for q in store.quads_for_pattern(
             None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'ReviewEvent'), EVENTS
         )
     }
     predecessors = {
-        q.object.value
+        term_value(q.object)
         for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'previous'), None, EVENTS)
     }
     heads = event_ids - predecessors
