@@ -1,7 +1,9 @@
 include .gitattributes .gitignore .pre-commit-config.yaml
+include .prettierignore package.json package-lock.json tsconfig.json
 include AGENTS.md CODE_OF_CONDUCT.md CONTRIBUTING.md SECURITY.md
 include install.sh justfile knot uv.lock
-include queries/*.rq scripts/*.py scripts/*.cjs
+include queries/*.rq
+recursive-include scripts *.py *.cjs *.d.ts
 include tests/retrieval_wire_hashes.json
 recursive-include tests *.py
 recursive-include docs *.md

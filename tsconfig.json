@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "module": "commonjs",
+    "moduleDetection": "legacy",
+    "target": "ES2022",
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
+    "strict": true,
+    "strictNullChecks": false,
+    "noImplicitReturns": true
+  },
+  "include": [
+    "src/knot/presentation/*.js",
+    "scripts/**/*.d.ts",
+    "scripts/browser/*.cjs",
+    "scripts/test_continuous_graph.cjs",
+    "scripts/test_live_network.cjs",
+    "scripts/test_graph_overview.cjs",
+    "scripts/test_viewer_browser.cjs",
+    "scripts/test_library_*.cjs",
+    "scripts/test_viewer.cjs"
+  ],
+  "exclude": [
+    "src/knot/presentation/library_idle*.js",
+    "scripts/test_library_browser.cjs"
+  ]
+}

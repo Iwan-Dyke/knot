@@ -92,21 +92,29 @@ Keep authoritative source bytes intact. Make knowledge changes through the note,
 curation and review APIs. A navigation link, a saved claim and a review have
 different meanings. [AGENTS.md](AGENTS.md) covers agent-specific workflows.
 
-### Browser checks
+### Viewer and browser checks
 
-For viewer changes, use the Playwright version tested by CI. Install it separately
-from the application. Install browser system libraries if your OS needs them.
+Use Node 24 and the locked development tools for viewer changes. The HTML
+exporter embeds plain JavaScript directly. Reading a snapshot requires only
+a browser. Install browser system libraries if your OS needs them.
 
 ```sh
-browser_tools="$(mktemp -d)"
-npm install --prefix "$browser_tools" --ignore-scripts --no-save --no-audit playwright@1.62.1
-export NODE_PATH="$browser_tools/node_modules"
-"$NODE_PATH/.bin/playwright" install chromium firefox
+npm ci --ignore-scripts --no-audit --no-fund
+npm run check
+node_modules/.bin/playwright install chromium firefox
 uv run --locked just test-browser chromium
 uv run --locked just test-browser firefox
 ```
 
-Both commands exercise offline reading, graph navigation, Idle and local editing
+`npm run check` runs Prettier, checks JSDoc with TypeScript without emitting
+files, then runs the Node unit tests. Use `npm run format` for formatting.
+Keep shared types in `scripts/types/`, next to the tests and outside the
+shipped JavaScript. Give pure behaviours named `node:test` cases. They must
+also work with Node alone during `just check`. Keep browser journeys in
+small functions with shared Playwright setup in `scripts/browser/` and
+synthetic data builders in `tests/support/`.
+
+Both browser commands exercise offline reading, graph navigation, Idle and local editing
 with synthetic data. Chromium also covers the legacy viewer. The scripts print
 their artifact directories. Use `just test-library-authoring firefox` or
 `just test-idle chromium` for a focused run. See [Library performance](docs/library-performance.md)

@@ -6,12 +6,12 @@ describe synthetic browser fixtures, not export-generation speed or private data
 
 ## Reproduce
 
-Run the normal Python/JavaScript checks, then the optional browser checks using an
-external Playwright installation and its downloaded browsers:
+Install the [locked viewer tools and browsers](../CONTRIBUTING.md#viewer-and-browser-checks)
+and run the checks with synthetic fixtures.
 
 ```sh
 just check
-node scripts/test_library.cjs
+npm run check
 node scripts/test_library_browser.cjs chromium
 node scripts/test_library_browser.cjs firefox
 node scripts/benchmark_library.cjs chromium

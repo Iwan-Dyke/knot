@@ -56,9 +56,16 @@ Upstream links provide context and can change over time.
 Setuptools is a separate build dependency with its own MIT licence and
 third-party notices: https://github.com/pypa/setuptools/blob/main/LICENSE
 
-The browser tests install Playwright 1.62.1 (Apache-2.0) separately.
-Playwright and its browser runtimes are not bundled with KNOT.
+The viewer checks use development tools pinned in package-lock.json.
+These tools and their browser runtimes are installed separately from KNOT.
+  Playwright 1.62.1 (Apache-2.0)
   https://github.com/microsoft/playwright
+  Prettier 3.10.3 (MIT)
+  https://github.com/prettier/prettier
+  TypeScript 5.9.3 (Apache-2.0)
+  https://github.com/microsoft/TypeScript
+  @types/node 24.19.5 (MIT)
+  https://github.com/DefinitelyTyped/DefinitelyTyped
 
 Viewer assets and exports
 -------------------------

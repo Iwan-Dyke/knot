@@ -47,7 +47,7 @@ uv run --locked just check
 uv run --locked just run view example --no-open
 ```
 
-Run the [browser checks](../CONTRIBUTING.md#browser-checks)
+Run the [browser checks](../CONTRIBUTING.md#viewer-and-browser-checks)
 with Chromium and Firefox. Exercise the [temporary note](../README.md#try-a-note-in-a-separate-folder)
 and the [garden demo](../data-examples/README.md). Confirm that edits, review
 permissions and saved source pins still behave as documented.

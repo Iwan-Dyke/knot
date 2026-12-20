@@ -1,0 +1,3 @@
+src/knot/presentation/library_idle*.js
+scripts/test_idle_browser.cjs
+scripts/test_benchmarks.cjs

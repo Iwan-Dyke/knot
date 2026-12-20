@@ -14,6 +14,7 @@ FILES = (
     '.github/workflows/checks.yml',
     '.gitignore',
     '.pre-commit-config.yaml',
+    '.prettierignore',
     'AGENTS.md',
     'CODE_OF_CONDUCT.md',
     'CONTRIBUTING.md',
@@ -26,7 +27,10 @@ FILES = (
     'install.sh',
     'justfile',
     'knot',
+    'package-lock.json',
+    'package.json',
     'pyproject.toml',
+    'tsconfig.json',
     'uv.lock',
 )
 DIRECTORIES = (

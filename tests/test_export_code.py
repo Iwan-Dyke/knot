@@ -32,6 +32,7 @@ class TestExportCode:
         self.write('.gitignore', (project / '.gitignore').read_text())
         self.write('.env')
         self.write('.env.local')
+        self.write('node_modules/example/index.js')
         self.write('knot-data/notes/registry.json')
         self.write('views/library.html')
         self.write('src/knot/__init__.py')
@@ -55,13 +56,20 @@ class TestExportCode:
             '.github/pull_request_template.md',
             '.github/workflows/checks.yml',
             '.pre-commit-config.yaml',
+            '.prettierignore',
             'CODE_OF_CONDUCT.md',
             'MANIFEST.in',
             'SECURITY.md',
+            'package-lock.json',
+            'package.json',
+            'scripts/browser/fixtures.cjs',
+            'scripts/types/snapshot.d.ts',
+            'tsconfig.json',
             'uv.lock',
         }
         for name in public | {'.github/workflows/local.yml', '.env', '.github/notes.md'}:
             self.write(name)
+        self.write('node_modules/example/index.js')
         EXPORT.export_code(self.root, self.destination)
         exported = {
             path.relative_to(self.destination).as_posix()
