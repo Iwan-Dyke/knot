@@ -1,9 +1,11 @@
 """Validate dataset-owned knowledge themes without assigning memberships."""
 
+from __future__ import annotations
+
 import re
 
 
-def validate_themes(themes):
+def validate_themes(themes: object) -> None:
     if not isinstance(themes, list):
         raise ValueError('Knowledge themes must be a list of definitions')
     seen = set()

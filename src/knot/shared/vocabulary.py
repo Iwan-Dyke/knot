@@ -1,5 +1,7 @@
 """Shared knowledge kinds, entity types and IRI names."""
 
+from __future__ import annotations
+
 KINDS = {
     'Unspecified',
     'Statement',
@@ -31,5 +33,5 @@ TYPES = {
 }
 
 
-def local_name(iri):
+def local_name(iri: str) -> str:
     return iri.rsplit('#', 1)[-1].rsplit('/', 1)[-1].rsplit(':', 1)[-1]

@@ -1,12 +1,14 @@
 """Shared dataset path checks, byte hashing and atomic JSON publication."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import tempfile
 from pathlib import Path
 
 
-def managed_path(root, relative):
+def managed_path(root: str | Path, relative: str | Path) -> Path:
     """Resolve the chosen root, but never follow redirects inside a dataset."""
     root, relative = Path(root).resolve(), Path(relative)
     path = root / relative
@@ -29,7 +31,7 @@ DATASET_DIRECTORIES = (
 )
 
 
-def validate_dataset_paths(root):
+def validate_dataset_paths(root: str | Path) -> Path:
     """Check admission/refresh metadata without reading file contents or Git internals."""
     root = Path(root).resolve()
     for name in ('drafts', 'views'):
@@ -42,11 +44,11 @@ def validate_dataset_paths(root):
     return root
 
 
-def digest(data):
+def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def atomic_json(path, value):
+def atomic_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as file:
         temporary = Path(file.name)

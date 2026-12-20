@@ -1,27 +1,114 @@
 """Loss-aware local text extraction and exact, non-executing passage segmentation."""
 
+from __future__ import annotations
+
 import hashlib
 import logging
 import re
 import subprocess
 from pathlib import Path
+from typing import TypedDict
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
+class ExtractedText(TypedDict):
+    text: str
+    format: str
+    locator_kind: str
+    warnings: list[str]
+    method: str
+
+
+class Passage(TypedDict):
+    key: str
+    title: str
+    org_id: str | None
+    start_line: int
+    end_line: int
+    text: str
+    kind: str
+
+
 class _PdfWarnings(logging.Handler):
-    def __init__(self, warnings):
+    def __init__(self, warnings: list[str]) -> None:
         super().__init__(logging.WARNING)
         self.warnings = warnings
 
-    def emit(self, record):
+    def emit(self, record: logging.LogRecord) -> None:
         self.warnings.append('pypdf: ' + record.getMessage())
 
 
-def extract_text(path):
+def _extract_docx(path: Path, warnings: list[str]) -> str:
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        images = sum(name.startswith('word/media/') and not name.endswith('/') for name in names)
+        document = ElementTree.fromstring(archive.read('word/document.xml'))
+        tables = sum(element.tag.rsplit('}', 1)[-1] == 'tbl' for element in document.iter())
+        auxiliary = [
+            name
+            for name in names
+            if re.match(r'word/(header|footer|footnotes|endnotes).*\.xml$', name)
+        ]
+    result = subprocess.run(
+        ['pandoc', '--from=docx', '--to=markdown', '--wrap=none'],
+        input=path.read_bytes(),
+        capture_output=True,
+        timeout=120,
+        check=True,
+    )
+    text = result.stdout.decode('utf-8') if isinstance(result.stdout, bytes) else result.stdout
+    stderr = result.stderr.decode('utf-8') if isinstance(result.stderr, bytes) else result.stderr
+    warnings.append(
+        'DOCX text conversion requires visual review; layout and formatting are not preserved.'
+    )
+    if images:
+        warnings.append(
+            f'{images} embedded media resources require separate visual review; image text was not extracted.'
+        )
+    if tables:
+        warnings.append(f'{tables} tables require structure review after Markdown conversion.')
+    if auxiliary:
+        warnings.append(
+            'Auxiliary parts require coverage review (may be omitted or rearranged): '
+            + ', '.join(auxiliary)
+        )
+    if stderr.strip():
+        warnings.append('Pandoc: ' + stderr.strip())
+    return text
+
+
+def _extract_pdf(path: Path, warnings: list[str]) -> str:
+    from pypdf import PdfReader
+
+    logger = logging.getLogger('pypdf')
+    handler = _PdfWarnings(warnings)
+    logger.addHandler(handler)
+    try:
+        reader = PdfReader(path)
+        if reader.is_encrypted:
+            raise ValueError('Encrypted PDF requires explicit decryption before extraction')
+        pages = []
+        for number, page in enumerate(reader.pages, 1):
+            page_text = page.extract_text() or ''
+            pages.append(page_text)
+            if not page_text.strip():
+                warnings.append(
+                    f'PDF page {number} has no extracted text; OCR or visual review required.'
+                )
+    finally:
+        logger.removeHandler(handler)
+    text = '\n\f\n'.join(pages)
+    warnings.append(
+        'PDF extraction requires visual review for images, reading order and tables; no OCR performed.'
+    )
+    return text
+
+
+def extract_text(path: str | Path) -> ExtractedText:
     path = Path(path)
     format_name = path.suffix.lower().lstrip('.')
-    warnings = []
+    warnings: list[str] = []
     locator_kind = 'extracted_line'
     if format_name in ('org', 'md'):
         raw = path.read_bytes()
@@ -33,70 +120,10 @@ def extract_text(path):
         method = 'utf-8-sig'
         locator_kind = 'source_line'
     elif format_name == 'docx':
-        with ZipFile(path) as archive:
-            names = archive.namelist()
-            images = sum(
-                name.startswith('word/media/') and not name.endswith('/') for name in names
-            )
-            document = ElementTree.fromstring(archive.read('word/document.xml'))
-            tables = sum(element.tag.rsplit('}', 1)[-1] == 'tbl' for element in document.iter())
-            auxiliary = [
-                name
-                for name in names
-                if re.match(r'word/(header|footer|footnotes|endnotes).*\.xml$', name)
-            ]
-        result = subprocess.run(
-            ['pandoc', '--from=docx', '--to=markdown', '--wrap=none'],
-            input=path.read_bytes(),
-            capture_output=True,
-            timeout=120,
-            check=True,
-        )
-        text = result.stdout.decode('utf-8') if isinstance(result.stdout, bytes) else result.stdout
-        stderr = (
-            result.stderr.decode('utf-8') if isinstance(result.stderr, bytes) else result.stderr
-        )
-        warnings.append(
-            'DOCX text conversion requires visual review; layout and formatting are not preserved.'
-        )
-        if images:
-            warnings.append(
-                f'{images} embedded media resources require separate visual review; image text was not extracted.'
-            )
-        if tables:
-            warnings.append(f'{tables} tables require structure review after Markdown conversion.')
-        if auxiliary:
-            warnings.append(
-                'Auxiliary parts require coverage review (may be omitted or rearranged): '
-                + ', '.join(auxiliary)
-            )
-        if stderr.strip():
-            warnings.append('Pandoc: ' + stderr.strip())
+        text = _extract_docx(path, warnings)
         method = 'pandoc-docx-to-markdown'
     elif format_name == 'pdf':
-        from pypdf import PdfReader
-
-        logger = logging.getLogger('pypdf')
-        handler = _PdfWarnings(warnings)
-        logger.addHandler(handler)
-        try:
-            reader = PdfReader(path)
-            if reader.is_encrypted:
-                raise ValueError('Encrypted PDF requires explicit decryption before extraction')
-            pages = []
-            for number, page in enumerate(reader.pages, 1):
-                page_text = page.extract_text() or ''
-                pages.append(page_text)
-                if not page_text.strip():
-                    warnings.append(
-                        f'PDF page {number} has no extracted text; OCR or visual review required.'
-                    )
-        finally:
-            logger.removeHandler(handler)
-        text = '\n\f\n'.join(pages)
-        warnings.append(
-            'PDF extraction requires visual review for images, reading order and tables; no OCR performed.'
-        )
+        text = _extract_pdf(path, warnings)
         method = 'pypdf-extract-text'
     else:
         raise ValueError(f'Unsupported source format: {format_name or "no extension"}')
@@ -113,7 +140,7 @@ def extract_text(path):
     }
 
 
-def segment_text(text, format):
+def segment_text(text: str, format: str) -> list[Passage]:
     """Partition all lines, retaining delimiters so joining passages recovers text."""
     lines = text.splitlines(keepends=True)
     if not lines:
@@ -153,7 +180,7 @@ def segment_text(text, format):
             headings.append((index, heading[2]))
     if not headings or headings[0][0] != 0:
         headings.insert(0, (0, 'Preamble'))
-    segments = []
+    segments: list[Passage] = []
     for ordinal, (start, title) in enumerate(headings):
         end = headings[ordinal + 1][0] if ordinal + 1 < len(headings) else len(lines)
         content = ''.join(lines[start:end])
