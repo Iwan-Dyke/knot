@@ -1,19 +1,25 @@
 """Versioned, author-declared note navigation and source-backed referents."""
 
+from __future__ import annotations
+
 import re
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
-from knot.graph.rdf import DERIVED, LABEL, RDF_TYPE, VOCAB
+from pyoxigraph import NamedNode
+
+from knot.graph.rdf import DERIVED, LABEL, RDF_TYPE, VOCAB, Dataset
 
 
-def theme_choices(root):
+def theme_choices(root: str | Path) -> list[dict[str, Any]]:
     from knot.writing.themes import read_catalogue
 
     return read_catalogue(root)['themes']
 
 
-def validate_navigation(value, body=None):
+def validate_navigation(value: object, body: str | None = None) -> None:
     from knot.shared.vocabulary import TYPES
     from knot.writing.notes import _note_id
 
@@ -77,9 +83,9 @@ def validate_navigation(value, body=None):
             raise ValueError('Duplicate navigation selection')
 
 
-def validate_selection(root, value, body, *, previous=None):
-    from pyoxigraph import NamedNode
-
+def validate_selection(
+    root: str | Path, value: dict[str, Any], body: str, *, previous: dict[str, Any] | None = None
+) -> None:
     from knot.graph.query import load_store
     from knot.writing.notes import list_notes, read_note
 
@@ -107,9 +113,14 @@ def validate_selection(root, value, body, *, previous=None):
             raise ValueError('Entity identifier already exists in the graph; select it instead')
 
 
-def project_navigation(dataset, saved, subject, graph, *, bindings=None):
-    from pyoxigraph import NamedNode
-
+def project_navigation(
+    dataset: Dataset,
+    saved: Mapping[str, Any],
+    subject: str,
+    graph: str,
+    *,
+    bindings: dict[NamedNode, NamedNode] | None = None,
+) -> None:
     navigation = saved.get('navigation', {})
     for theme in navigation.get('themes', []):
         tid = 'urn:knot:theme:' + theme['id']

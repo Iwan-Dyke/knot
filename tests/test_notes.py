@@ -246,3 +246,16 @@ class TestNote:
         with pytest.raises(ValueError, match='registry'):
             create_note(self.root, 'New.')
         assert registry.read_bytes() == before
+
+    @pytest.mark.parametrize('field', ['title', 'author', 'kind'])
+    def test_an_explicit_clear_preserves_other_omitted_metadata(self, field):
+        metadata = {'title': 'Options', 'author': 'Recorder', 'kind': 'Thought', 'format': 'org'}
+        first = create_note(self.root, '* Plan\r\n', **metadata)
+        saved = save_note(
+            self.root, first['note'], first['body'], expected=first['revision'], **{field: None}
+        )
+
+        assert {key: saved[key] for key in metadata} == {**metadata, field: None}
+        assert saved['body_path'] == first['body_path']
+        assert saved['parent'] == first['revision']
+        assert read_note(self.root, first['note'], revision=first['revision']) == first

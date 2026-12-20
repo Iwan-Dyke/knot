@@ -1,17 +1,24 @@
 """Refresh and publish through the owner's existing Git setup."""
 
+from __future__ import annotations
+
 import subprocess
 import sys
 from pathlib import Path
+from typing import Protocol
 
 from knot.shared.storage import validate_dataset_paths
 from knot.writing.datasets import TRANSIENTS, is_dataset
 
 
-def _repository(data_root):
+class _Git(Protocol):
+    def __call__(self, *args: str, input: str | None = None) -> str: ...
+
+
+def _repository(data_root: str | Path) -> tuple[_Git, str, str, str, bool]:
     data_root = validate_dataset_paths(data_root)
 
-    def git(*args, input=None):
+    def git(*args: str, input: str | None = None) -> str:
         result = subprocess.run(
             ['git', '-C', str(data_root), '-c', 'status.relativePaths=false', *args],
             capture_output=True,
@@ -50,7 +57,7 @@ def _repository(data_root):
     return git, remote, destination, prefix, tracking
 
 
-def refresh(data_root):
+def refresh(data_root: str | Path) -> None:
     git, remote, destination, prefix, tracking = _repository(data_root)
     if not tracking:
         raise ValueError(
@@ -76,7 +83,7 @@ def refresh(data_root):
     print(result or 'Refresh complete.')
 
 
-def push(data_root):
+def push(data_root: str | Path) -> None:
     from knot.interfaces.note_cli import _ask
 
     git, remote, destination, prefix, tracking = _repository(data_root)

@@ -1,21 +1,24 @@
 """Reviewable Zettelkasten drafts, agent handoffs and resumable publication."""
 
+from __future__ import annotations
+
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from knot.curating.candidates import prepare_candidate, publish_candidate, validate_classification
 from knot.curating.provenance import source_pin, validate_sources
 from knot.curating.rules import relationship_warnings, validate_relationship
-from knot.graph.rdf import VOCAB
+from knot.graph.rdf import VOCAB, term_value
 from knot.retrieval_engine.context import lookup
 from knot.shared.storage import atomic_json, managed_path
 from knot.writing.navigation import validate_selection
 from knot.writing.notes import create_note, list_notes, read_note
 
 
-def new_draft(body, metadata, *, root):
+def new_draft(body: str, metadata: dict[str, Any], *, root: str | Path) -> dict[str, Any]:
     return {
         'root': str(Path(root).resolve()),
         'version': 1,
@@ -27,7 +30,7 @@ def new_draft(body, metadata, *, root):
     }
 
 
-def validate_draft(root, draft):
+def validate_draft(root: str | Path, draft: dict[str, Any]) -> None:
     from pyoxigraph import NamedNode
 
     if (
@@ -123,7 +126,7 @@ def validate_draft(root, draft):
         )
 
 
-def _draft_path(root, path):
+def _draft_path(root: str | Path, path: str | Path) -> Path:
     root, path = Path(root).resolve(), Path(path).absolute()
     # A caller may name the selected root through an alias. Resolve that boundary,
     # not the draft itself, so internal redirects cannot masquerade as external files.
@@ -133,7 +136,7 @@ def _draft_path(root, path):
     return path.resolve()
 
 
-def publish_draft(root, path):
+def publish_draft(root: str | Path, path: str | Path) -> dict[str, Any]:
     """Resume an unchanged draft using its reserved note and assertion identifiers."""
     import fcntl
 
@@ -193,16 +196,16 @@ def publish_draft(root, path):
         }
 
 
-def draft_warnings(root, draft):
+def draft_warnings(root: str | Path, draft: dict[str, Any]) -> list[dict[str, str]]:
     from pyoxigraph import NamedNode
 
     from knot.graph.query import load_store
     from knot.graph.rdf import RDF_TYPE
 
     store = load_store(Path(root) / 'graph', include_notes=False, allow_empty=True)
-    known = {}
+    known: dict[str, set[str]] = {}
     for quad in store.quads_for_pattern(None, NamedNode(RDF_TYPE), None, None):
-        known.setdefault(quad.subject.value, set()).add(quad.object.value)
+        known.setdefault(term_value(quad.subject), set()).add(term_value(quad.object))
     for entity in draft['metadata']['navigation']['declarations']:
         known.setdefault(entity['id'], set()).add(VOCAB + entity['type'])
     known[draft['note']] = {VOCAB + 'Note'}
@@ -221,10 +224,14 @@ def draft_warnings(root, draft):
     ]
 
 
-def agent_task(root, note, *, revision=None):
+def agent_task(root: str | Path, note: str, *, revision: str | None = None) -> str:
     """Prepare a bounded task for a separately invoked CLI agent; launch nothing."""
     saved = read_note(root, note, revision=revision)
-    pins = {key: saved[key] for key in ('note', 'revision', 'body_sha256')}
+    pins = {
+        'note': saved['note'],
+        'revision': saved['revision'],
+        'body_sha256': saved['body_sha256'],
+    }
     return (
         'Organise this saved KNOT note and create useful source-backed relationships.\n'
         f'Dataset: {Path(root).resolve()}\n'
@@ -254,14 +261,20 @@ def agent_task(root, note, *, revision=None):
     )
 
 
-def choose_draft(root):
+def choose_draft(root: str | Path) -> Path | None:
     """Compatibility entry point for the terminal draft picker."""
     from knot.interfaces.authoring_cli import choose_draft as choose
 
     return choose(root)
 
 
-def run_workflow(root, metadata, *, draft_path=None, curate=False):
+def run_workflow(
+    root: str | Path,
+    metadata: dict[str, Any],
+    *,
+    draft_path: str | Path | None = None,
+    curate: bool = False,
+) -> dict[str, Any]:
     """Compatibility entry point; new CLI callers use interfaces.authoring_cli."""
     from knot.interfaces.authoring_cli import run_workflow as run
 

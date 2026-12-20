@@ -1,22 +1,64 @@
 """Native note revisions and navigation, without assertion extraction."""
 
+from __future__ import annotations
+
 import fcntl
 import json
 import re
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Literal, NewType, NotRequired, TypedDict, cast, overload
 from uuid import UUID, uuid4
 
-from pyoxigraph import NamedNode
+from pyoxigraph import BlankNode, NamedNode, Store, Triple
 
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, Dataset, write_bytes
 from knot.shared.storage import atomic_json, digest, managed_path
 
+type _Entities = list[str] | tuple[str, ...] | set[str] | frozenset[str]
+type _EntityView = tuple[dict[NamedNode, NamedNode], set[NamedNode | BlankNode | Triple]]
+
+
+class _Registry(TypedDict):
+    schema_version: int
+    notes: dict[str, str]
+    # Version one records only the head of each committed chain.
+    history: NotRequired[dict[str, list[str]]]
+
+
+class NoteRevision[Body](TypedDict):
+    """Verified fields common to all manifest versions after loading."""
+
+    schema_version: int
+    note: str
+    parent: str | None
+    revision: str
+    created_at: str
+    modified_at: str
+    title: str | None
+    author: str | None
+    agent: str | None
+    reason: str | None
+    format: str
+    kind: str | None
+    entities: list[str]
+    body_sha256: str
+    body_path: str
+    body: Body
+    derivation: NotRequired[dict[str, Any] | None]
+    navigation: NotRequired[dict[str, Any]]
+
+
+type Note = NoteRevision[str]
+_Keep = NewType('_Keep', object)
+
+
 NOTE = 'urn:knot:note:'
 REVISION = 'urn:knot:note-revision:'
 HASH = re.compile(r'[0-9a-f]{64}')
-KEEP = object()
+KEEP = _Keep(object())
 FIELDS = {
     'schema_version',
     'note',
@@ -35,14 +77,14 @@ CURRENT = 'urn:knot:notes'
 HISTORY = 'urn:knot:note-history'
 
 
-def _kind(value):
+def _kind(value: object) -> None:
     from knot.shared.vocabulary import KINDS
 
     if value is not None and (not isinstance(value, str) or value not in KINDS):
         raise ValueError('Unknown note knowledge kind')
 
 
-def _entity_ids(entities):
+def _entity_ids(entities: object) -> list[str]:
     if not isinstance(entities, (list, tuple, set, frozenset)):
         raise ValueError('Note entities must be a collection of explicit IRIs')
     for entity in entities:
@@ -52,7 +94,7 @@ def _entity_ids(entities):
     return sorted(set(entities))
 
 
-def _entity_view(root):
+def _entity_view(root: str | Path) -> _EntityView:
     from knot.graph.query import identity_bindings, load_store
     from knot.shared.vocabulary import TYPES
 
@@ -76,7 +118,7 @@ def _entity_view(root):
     for assertion in store.quads_for_pattern(
         None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
     ):
-        for quad in store.quads_for_pattern(None, None, None, assertion.subject):
+        for quad in store.quads_for_pattern(None, None, None, cast(NamedNode, assertion.subject)):
             known.add(quad.subject)
             if isinstance(quad.object, NamedNode):
                 known.add(quad.object)
@@ -88,7 +130,9 @@ def _entity_view(root):
     return bindings, known
 
 
-def _canonical_entities(root, entities, *, view=None):
+def _canonical_entities(
+    root: str | Path, entities: object, *, view: _EntityView | None = None
+) -> list[str]:
     entities = _entity_ids(entities)
     if not entities:
         return []
@@ -99,22 +143,22 @@ def _canonical_entities(root, entities, *, view=None):
     return sorted(entity.value for entity in resolved)
 
 
-def _now():
+def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
 
 
-def _encode(value):
+def _encode(value: object) -> bytes:
     return (
         json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')) + '\n'
     ).encode('utf-8')
 
 
-def _path(root, relative):
+def _path(root: str | Path, relative: str | Path) -> Path:
     # Managed paths are fixed by the format, never redirects to other user files.
     return managed_path(root, relative)
 
 
-def _note_id(value):
+def _note_id(value: object) -> None:
     if not isinstance(value, str) or not value.startswith(NOTE):
         raise ValueError('Invalid note identifier')
     try:
@@ -125,7 +169,7 @@ def _note_id(value):
         raise ValueError('Invalid note identifier')
 
 
-def _revision_hash(value):
+def _revision_hash(value: object) -> str:
     if not isinstance(value, str) or not value.startswith(REVISION):
         raise ValueError('Invalid note revision identifier')
     key = value.removeprefix(REVISION)
@@ -134,14 +178,14 @@ def _revision_hash(value):
     return key
 
 
-def _metadata(format, title, author, agent, reason):
+def _metadata(format: object, title: object, author: object, agent: object, reason: object) -> None:
     if format not in ('markdown', 'org') or any(
         value is not None and not isinstance(value, str) for value in (title, author, agent, reason)
     ):
         raise ValueError('Notes require Markdown/Org and optional text metadata')
 
 
-def _body(value):
+def _body(value: str | bytes) -> bytes:
     if isinstance(value, str):
         value = value.encode('utf-8')
     if not isinstance(value, bytes):
@@ -150,7 +194,7 @@ def _body(value):
     return value
 
 
-def _registry(root):
+def _registry(root: str | Path) -> _Registry:
     path = _path(root, 'notes/registry.json')
     if not path.exists():
         if any(_path(root, 'notes/revisions').glob('*.json')):
@@ -190,10 +234,10 @@ def _registry(root):
                 if revision in seen:
                     raise ValueError('Duplicate committed note revision')
                 seen.add(revision)
-    return value
+    return cast(_Registry, value)
 
 
-def _verified(root, relative, sha256):
+def _verified(root: str | Path, relative: str, sha256: str) -> bytes:
     try:
         content = _path(root, relative).read_bytes()
     except FileNotFoundError as error:
@@ -203,7 +247,21 @@ def _verified(root, relative, sha256):
     return content
 
 
-def _read_revision(root, note, revision, *, verify_body=True):
+@overload
+def _read_revision(
+    root: str | Path, note: str, revision: str, *, verify_body: Literal[True] = True
+) -> Note: ...
+
+
+@overload
+def _read_revision(
+    root: str | Path, note: str, revision: str, *, verify_body: Literal[False]
+) -> NoteRevision[None]: ...
+
+
+def _read_revision(
+    root: str | Path, note: str, revision: str, *, verify_body: bool = True
+) -> NoteRevision[Any]:
     key = _revision_hash(revision)
     raw = _verified(root, f'notes/revisions/{key}.json', key)
     value = json.loads(raw)
@@ -256,15 +314,17 @@ def _read_revision(root, note, revision, *, verify_body=True):
         from knot.writing.navigation import validate_navigation
 
         validate_navigation(value['navigation'], body)
-    return {**value, 'entities': entities, 'kind': kind, 'revision': revision, 'body': body}
+    saved = {**value, 'entities': entities, 'kind': kind, 'revision': revision, 'body': body}
+    return cast(NoteRevision[Any], saved)
 
 
-def _history(root, note, registry):
+def _history(root: str | Path, note: str, registry: _Registry) -> list[Note]:
     _note_id(note)
     head = registry['notes'].get(note)
     if head is None:
         raise ValueError(f'Unknown note: {note}')
-    revisions, seen = [], set()
+    revisions: list[Note] = []
+    seen: set[str] = set()
     while head is not None:
         if head in seen:
             raise ValueError('Cyclic note revision history')
@@ -284,14 +344,14 @@ def _history(root, note, registry):
 
 
 @contextmanager
-def _writer(root):
+def _writer(root: Path) -> Iterator[None]:
     _path(root, 'notes').mkdir(parents=True, exist_ok=True)
     with _path(root, 'notes/.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
-def _preserve(root, relative, content):
+def _preserve(root: Path, relative: str, content: bytes) -> None:
     path = _path(root, relative)
     if path.exists():
         if path.read_bytes() != content:
@@ -301,11 +361,21 @@ def _preserve(root, relative, content):
     _verified(root, relative, digest(content))
 
 
-def _commit(root, registry, note, content, metadata, previous, *, agent, reason):
+def _commit(
+    root: Path,
+    registry: _Registry,
+    note: str,
+    content: bytes,
+    metadata: dict[str, Any],
+    previous: Note | None,
+    *,
+    agent: str | None,
+    reason: str | None,
+) -> Note:
     registry = _indexed_registry(root, registry)
     now = _now()
     sha256 = digest(content)
-    manifest = {
+    manifest: dict[str, Any] = {
         'schema_version': 4 if 'navigation' in metadata else 3 if metadata.get('derivation') else 2,
         'note': note,
         'parent': previous['revision'] if previous else None,
@@ -330,7 +400,7 @@ def _commit(root, registry, note, content, metadata, previous, *, agent, reason)
     return saved
 
 
-def _indexed_registry(root, registry):
+def _indexed_registry(root: Path, registry: _Registry) -> _Registry:
     if registry['schema_version'] == 2:
         return registry
     return {
@@ -343,7 +413,7 @@ def _indexed_registry(root, registry):
     }
 
 
-def index_note_revisions(root):
+def index_note_revisions(root: str | Path) -> dict[str, int]:
     """Owner-only upgrade of the publication index; never changes source evidence.
 
     Scoped readers need committed membership without visiting denied descendants.
@@ -362,20 +432,20 @@ def index_note_revisions(root):
 
 
 def create_note(
-    root,
-    body='',
+    root: str | Path,
+    body: str | bytes = '',
     *,
-    format='markdown',
-    title=None,
-    author=None,
-    agent=None,
-    reason=None,
-    entities=(),
-    kind=None,
-    derivation=None,
-    navigation=None,
-    note_id=None,
-):
+    format: str = 'markdown',
+    title: str | None = None,
+    author: str | None = None,
+    agent: str | None = None,
+    reason: str | None = None,
+    entities: _Entities = (),
+    kind: str | None = None,
+    derivation: dict[str, Any] | None = None,
+    navigation: dict[str, Any] | None = None,
+    note_id: str | None = None,
+) -> Note:
     """Create an independent note and its first immutable revision."""
     content = _body(body)
     if navigation is not None:
@@ -424,20 +494,20 @@ def create_note(
         )
 
 
-def list_notes(root):
+def list_notes(root: str | Path) -> list[Note]:
     """Read current notes in ID order, verifying their complete committed histories."""
     root = Path(root).resolve()
     registry = _registry(root)
     return [_history(root, note, registry)[-1] for note in sorted(registry['notes'])]
 
 
-def note_history(root, note):
+def note_history(root: str | Path, note: str) -> list[Note]:
     """Read committed versions oldest first, verifying manifests and source bytes."""
     root = Path(root).resolve()
     return _history(root, note, _registry(root))
 
 
-def read_note(root, note, *, revision=None):
+def read_note(root: str | Path, note: str, *, revision: str | None = None) -> Note:
     """Read the current version or an explicit version in its committed ancestry."""
     history = note_history(root, note)
     if revision is None:
@@ -449,22 +519,27 @@ def read_note(root, note, *, revision=None):
     raise ValueError("Revision is not in this note's committed history")
 
 
+def _edit[T](value: T | _Keep, previous: T) -> T:
+    """Only omission retains the old value. None explicitly clears it."""
+    return previous if value is KEEP else cast(T, value)
+
+
 def save_note(
-    root,
-    note,
-    body,
+    root: str | Path,
+    note: str,
+    body: str | bytes,
     *,
-    expected,
-    format=KEEP,
-    title=KEEP,
-    author=KEEP,
-    agent=None,
-    reason=None,
-    entities=KEEP,
-    kind=KEEP,
-    derivation=KEEP,
-    navigation=KEEP,
-):
+    expected: str,
+    format: str | _Keep = KEEP,
+    title: str | None | _Keep = KEEP,
+    author: str | None | _Keep = KEEP,
+    agent: str | None = None,
+    reason: str | None = None,
+    entities: _Entities | _Keep = KEEP,
+    kind: str | None | _Keep = KEEP,
+    derivation: dict[str, Any] | None | _Keep = KEEP,
+    navigation: dict[str, Any] | None | _Keep = KEEP,
+) -> Note:
     """Save against an expected head; omitted state is preserved, None clears it.
 
     Agent/reason describe an actual commit. They do not create an audit-only
@@ -479,12 +554,13 @@ def save_note(
         previous = _history(root, note, registry)[-1]
         if previous['revision'] != expected:
             raise ValueError('Note head changed; reload before saving')
-        metadata = {
-            key: previous[key] if value is KEEP else value
-            for key, value in (('format', format), ('title', title), ('author', author))
+        metadata: dict[str, Any] = {
+            'format': _edit(format, previous['format']),
+            'title': _edit(title, previous['title']),
+            'author': _edit(author, previous['author']),
         }
         _metadata(**metadata, agent=agent, reason=reason)
-        selected_kind = previous['kind'] if kind is KEEP else kind
+        selected_kind = _edit(kind, previous['kind'])
         _kind(selected_kind)
         metadata.update(
             entities=previous['entities']
@@ -492,7 +568,7 @@ def save_note(
             else _canonical_entities(root, entities),
             kind=selected_kind,
         )
-        selected_navigation = previous.get('navigation') if navigation is KEEP else navigation
+        selected_navigation = _edit(navigation, previous.get('navigation'))
         if selected_navigation is not None:
             from knot.writing.navigation import validate_selection
 
@@ -504,7 +580,7 @@ def save_note(
             )
             metadata['navigation'] = selected_navigation
             metadata['derivation'] = previous.get('derivation')
-        selected_derivation = previous.get('derivation') if derivation is KEEP else derivation
+        selected_derivation = _edit(derivation, previous.get('derivation'))
         if selected_derivation is not None and previous.get('derivation') is None:
             raise ValueError('Create a separate curated note; preserve the original source')
         if selected_derivation is None and previous.get('derivation') is not None:
@@ -533,7 +609,7 @@ def save_note(
         )
 
 
-def _curated_metadata(derivation, title, author, agent):
+def _curated_metadata(derivation: object, title: object, author: object, agent: object) -> None:
     if derivation is None:
         return
     from knot.curating.provenance import validate_derivation
@@ -543,7 +619,7 @@ def _curated_metadata(derivation, title, author, agent):
         raise ValueError('Curated notes require a title, actual author and saving agent')
 
 
-def build_note_projection(root, store):
+def build_note_projection(root: str | Path, store: Store) -> bytes:
     """Rebuild verified current navigation and declared history in one dataset.
 
     The registry is read once. Immutable ancestors stay consistent even if a save
@@ -572,8 +648,8 @@ def build_note_projection(root, store):
             dataset.add(note, VOCAB + 'revision', revision, graph=HISTORY)
             dataset.add(revision, RDF_TYPE, VOCAB + 'NoteRevision', graph=HISTORY)
             dataset.add(revision, VOCAB + 'note', note, graph=HISTORY)
-            if saved.get('derivation'):
-                for pin in saved['derivation']['sources']:
+            if derivation := saved.get('derivation'):
+                for pin in derivation['sources']:
                     dataset.add(revision, DERIVED, pin['revision'], graph=HISTORY)
             if saved['parent'] is not None:
                 dataset.add(revision, VOCAB + 'previousRevision', saved['parent'], graph=HISTORY)

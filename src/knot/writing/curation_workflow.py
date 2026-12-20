@@ -1,13 +1,18 @@
 """Owner-local source selection for the shared, resumable note authoring workflow."""
 
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
 from pyoxigraph import NamedNode
 
 from knot.curating.provenance import _Sources
-from knot.graph.rdf import LABEL, META, VOCAB, values
+from knot.graph.rdf import LABEL, META, VOCAB, term_value, values
 from knot.writing.notes import REVISION, list_notes
 
 
-def source_choices(root):
+def source_choices(root: str | Path) -> list[dict[str, str]]:
     choices = [
         {
             'title': note['title'] or 'Untitled',
@@ -18,7 +23,7 @@ def source_choices(root):
     ]
     store = _Sources(root, None).store
     for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'snapshotPath'), None, META):
-        revision = quad.subject.value
+        revision = term_value(quad.subject)
         if revision.startswith(REVISION):
             continue
         labels = {
@@ -26,20 +31,20 @@ def source_choices(root):
             for ref in store.quads_for_pattern(
                 None, NamedNode(VOCAB + 'revision'), quad.subject, META
             )
-            for label in values(store, ref.subject.value, LABEL)
+            for label in values(store, term_value(ref.subject), LABEL)
         }
-        title = ' / '.join(sorted(labels)) or quad.object.value
+        title = ' / '.join(sorted(labels)) or term_value(quad.object)
         choices.append(
             {
                 'title': title,
                 'revision': revision,
-                'search': ' '.join([title, revision, quad.object.value]),
+                'search': ' '.join([title, revision, term_value(quad.object)]),
             }
         )
     return sorted(choices, key=lambda source: (source['title'].casefold(), source['revision']))
 
 
-def review_sources(root, derivation):
+def review_sources(root: str | Path, derivation: dict[str, Any]) -> list[str]:
     lines = [f'Derivation: {derivation["method"]}', f'Qualification: {derivation["qualification"]}']
     reader = _Sources(root, None)
     for pin in derivation['sources']:
@@ -54,21 +59,21 @@ def review_sources(root, derivation):
     return lines
 
 
-def select_sources(root, draft, path):
+def select_sources(root: str | Path, draft: dict[str, Any], path: Path) -> None:
     """Compatibility entry point for the terminal curation workflow."""
     from knot.interfaces.curation_cli import select_sources as run
 
     return run(root, draft, path)
 
 
-def prepare_curation(root, draft, path):
+def prepare_curation(root: str | Path, draft: dict[str, Any], path: Path) -> None:
     """Compatibility entry point for the terminal curation workflow."""
     from knot.interfaces.curation_cli import prepare_curation as run
 
     return run(root, draft, path)
 
 
-def edit_curation(root, draft, path):
+def edit_curation(root: str | Path, draft: dict[str, Any], path: Path) -> None:
     """Compatibility entry point for the terminal curation workflow."""
     from knot.interfaces.curation_cli import edit_curation as run
 

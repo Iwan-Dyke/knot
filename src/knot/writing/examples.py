@@ -1,5 +1,7 @@
 """Generate a public synthetic dataset through KNOT's existing authoring APIs."""
 
+from __future__ import annotations
+
 import argparse
 import sysconfig
 from pathlib import Path
@@ -9,7 +11,7 @@ from knot.curating.provenance import source_pin
 from knot.graph.knowledge import rebuild
 from knot.graph.rdf import VOCAB
 from knot.reviewing.writer import decide
-from knot.writing.notes import create_note, save_note
+from knot.writing.notes import Note, create_note, save_note
 from knot.writing.themes import add_themes
 
 EXAMPLES = Path(__file__).resolve().parents[3] / 'data-examples'
@@ -21,7 +23,7 @@ VOLUNTEERS = 'urn:knot:entity:00000000-0000-4000-8000-000000000203'
 DECISION = 'urn:knot:entity:00000000-0000-4000-8000-000000000204'
 
 
-def _declaration(body, identifier, label, kind):
+def _declaration(body: bytes, identifier: str, label: str, kind: str) -> dict[str, str | int]:
     return {
         'id': identifier,
         'label': label,
@@ -31,7 +33,9 @@ def _declaration(body, identifier, label, kind):
     }
 
 
-def _connected_examples(root, texts, themes, garden, reading):
+def _connected_examples(
+    root: Path, texts: dict[str, bytes], themes: list[dict[str, str]], garden: Note, reading: Note
+) -> dict[str, str]:
     trial = create_note(
         root,
         texts['trial'],
@@ -218,7 +222,7 @@ def _connected_examples(root, texts, themes, garden, reading):
     }
 
 
-def build_examples(destination):
+def build_examples(destination: str | Path) -> dict[str, str]:
     root = Path(destination).resolve()
     if root.exists() and any(root.iterdir()):
         raise ValueError('Example destination must be empty; existing data is never overwritten')
@@ -369,7 +373,7 @@ def build_examples(destination):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
     args = parser.parse_args()

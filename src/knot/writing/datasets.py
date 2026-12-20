@@ -1,5 +1,7 @@
 """Initialise or select local datasets, optionally cloned using the user's Git setup."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -14,7 +16,7 @@ from knot.shared.storage import atomic_json, managed_path, validate_dataset_path
 TRANSIENTS = ('drafts/', 'views/', '.local-runtime/', 'notes/.lock', 'reviews/.lock')
 
 
-def is_dataset(root):
+def is_dataset(root: str | Path) -> bool:
     root = Path(root).resolve()
     marker = managed_path(root, 'knot.json')
     if marker.exists():
@@ -26,7 +28,7 @@ def is_dataset(root):
     )
 
 
-def select(root):
+def select(root: str | Path) -> Path:
     root = validate_dataset_paths(Path(root).expanduser())
     if not root.is_dir() or not is_dataset(root):
         raise ValueError(
@@ -37,7 +39,7 @@ def select(root):
     return root
 
 
-def initialise(root):
+def initialise(root: str | Path) -> Path:
     root = validate_dataset_paths(Path(root).expanduser())
     if root.exists():
         if not root.is_dir():
@@ -69,7 +71,7 @@ def initialise(root):
     return root
 
 
-def clone(url, destination=None):
+def clone(url: str, destination: str | Path | None = None) -> Path:
     if not url or url.startswith('-') or '\n' in url or '\r' in url:
         raise ValueError('Supply a Git URL or local repository path')
     parsed = urlsplit(url)

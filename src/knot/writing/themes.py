@@ -1,12 +1,16 @@
 """Add topic definitions without replacing existing meanings or review decisions."""
 
+from __future__ import annotations
+
 import json
+from pathlib import Path
+from typing import Any
 
 from knot.shared.storage import atomic_json, managed_path
 from knot.shared.theme_definitions import validate_themes
 
 
-def read_catalogue(root):
+def read_catalogue(root: str | Path) -> dict[str, Any]:
     path = managed_path(root, 'organisation/catalogue.json')
     catalogue = (
         json.loads(path.read_bytes())
@@ -23,7 +27,7 @@ def read_catalogue(root):
     return catalogue
 
 
-def add_themes(root, definitions):
+def add_themes(root: str | Path, definitions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     validate_themes(definitions)
     catalogue = read_catalogue(root)
     existing = {theme['id']: theme for theme in catalogue['themes']}
