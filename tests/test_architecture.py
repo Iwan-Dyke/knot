@@ -141,7 +141,15 @@ class TestArchitecture:
             'inventory': {'storage': ['atomic_json', 'digest']},
             'knowledge': {'vocabulary': ['KINDS', 'TYPES', 'local_name']},
             'review': {'review_state': ['apply_reviews', 'fingerprint', 'inspect_assertion']},
-            'search': {'ranking': ['tokens', '_Question']},
+            'search': {
+                'ranking': ['tokens', '_Question'],
+                'retrieval_engine.sections': ['_sections'],
+                'retrieval_engine.packages': ['_packages'],
+            },
+            'quality': {
+                'diagnostics.reports': ['compare_reports'],
+                'diagnostics.names': ['name_warnings'],
+            },
             'retrieval': {
                 'response': ['serialise', '_measure', '_prune', '_quotation'],
                 'retrieval_context': ['lookup', '_prepare'],
@@ -197,7 +205,14 @@ class TestArchitecture:
             'retrieval_engine.service',
             'interfaces.mcp_server',
         }
-        for module in ('graph_retrieval', 'search', 'selection', 'source_selection'):
+        for module in (
+            'graph_retrieval',
+            'search',
+            'retrieval_engine.sections',
+            'retrieval_engine.packages',
+            'selection',
+            'source_selection',
+        ):
             tree = ast.parse(module_path(module).read_text())
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:

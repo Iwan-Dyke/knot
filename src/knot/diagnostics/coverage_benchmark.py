@@ -4,23 +4,28 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 
-from knot.diagnostics.benchmark import _assess, _distribution, _validate_labels
+from pyoxigraph import Store
+
+from knot.diagnostics.benchmark import Record, _assess, _distribution, _validate_labels
 from knot.evaluation import CoverageRequest, answer_question, answering, evaluate, explanations
 from knot.evaluation.snapshot import Snapshot, canonical_hash
 from knot.interfaces.access import AccessScope
 from knot.retrieval_engine.context import _prepare
 from knot.retrieval_engine.evidence import _Evidence
 from knot.retrieval_engine.policy import Policy
+from knot.retrieval_engine.response import Envelope
 from knot.retrieval_engine.service import retrieve
 from knot.shared.datasets import cli_data_root
 
 OUTCOMES = {'support_found', 'no_qualifying_support', 'unknown'}
 
 
-def _validate_answer(expected):
+def _validate_answer(expected: Record) -> None:
     status, route = expected['status'], expected['route']
     request, outcomes, answer = expected['request'], expected['outcomes'], expected['answer']
     if status not in {'answered', 'unknown', 'needs_selection', 'unsupported_question'}:
@@ -54,7 +59,7 @@ def _validate_answer(expected):
         raise ValueError('Exact answer labels apply only to answered decision explanations')
 
 
-def _validate(root, manifest):
+def _validate(root: Path, manifest: Record) -> None:
     if (
         type(manifest.get('version')) is not int
         or manifest['version'] not in (1, 2)
@@ -104,9 +109,9 @@ def _validate(root, manifest):
     _validate_labels(root, manifest)
 
 
-def _evidence_package(root, store, receipt):
+def _evidence_package(root: Path, store: Store, receipt: Record) -> Envelope:
     # Reuse the retrieval benchmark's independent source/locator checks for both routes.
-    package = {'passages': {}, 'sources': {}}
+    package: Envelope = {'passages': {}, 'sources': {}}
     reader = _Evidence(root, store)
     for source in receipt.get('sources', []):
         key = str(len(package['sources']))
@@ -139,7 +144,9 @@ def _evidence_package(root, store, receipt):
     return package
 
 
-def _score(root, store, question, method, result, max_chars):
+def _score(
+    root: Path, store: Store, question: Record, method: str, result: Record, max_chars: int
+) -> Record:
     size = len(json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
     receipt = result.get('evaluation', {}) if method == 'checked_question' else result
     if method == 'checked_answer':
@@ -216,8 +223,8 @@ def _score(root, store, question, method, result, max_chars):
     }
 
 
-def _summarise(cases):
-    summary = {}
+def _summarise(cases: list[Record]) -> dict[str, Record]:
+    summary: dict[str, Record] = {}
     names = (
         ('hybrid', 'checked_answer')
         if 'checked_answer' in cases[0]['methods']
@@ -263,7 +270,14 @@ def _summarise(cases):
     return summary
 
 
-def compare(root, manifest, *, runs=2, max_chars=24000, include_context=False):
+def compare(
+    root: str | Path,
+    manifest: Record,
+    *,
+    runs: int = 2,
+    max_chars: int = 24000,
+    include_context: bool = False,
+) -> Record:
     """Owner-only diagnostics; expected outcomes are supplied, never inferred from results."""
     if type(runs) is not int or not 1 <= runs <= 5:
         raise ValueError('runs must be between 1 and 5')
@@ -278,23 +292,20 @@ def compare(root, manifest, *, runs=2, max_chars=24000, include_context=False):
     scope = AccessScope.all()
     cases = []
     for question in manifest['questions']:
-        methods = {
-            'hybrid': lambda: retrieve(
-                root, question=question['question'], mode='hybrid', policy=policy, scope=scope
+        text = question['question']
+        methods: dict[str, Callable[[], Record]] = {
+            'hybrid': partial(
+                retrieve, root, question=text, mode='hybrid', policy=policy, scope=scope
             ),
         }
         if manifest['version'] == 2:
-            methods['checked_answer'] = lambda: answering.answer(
-                root, question['question'], scope=scope
-            )
+            methods['checked_answer'] = partial(answering.answer, root, text, scope=scope)
         else:
-            methods['checked_question'] = lambda: answer_question(
-                root, question['question'], scope=scope
-            )
+            methods['checked_question'] = partial(answer_question, root, text, scope=scope)
         if manifest['version'] == 1 and question['expected']['request'] is not None:
             request = CoverageRequest.from_dict(question['expected']['request'])
-            methods['structured_request'] = lambda: evaluate(root, request, scope=scope)
-        case = {
+            methods['structured_request'] = partial(evaluate, root, request, scope=scope)
+        case: Record = {
             'id': question['id'],
             'category': question['category'],
             'question': question['question'],
@@ -348,7 +359,7 @@ def compare(root, manifest, *, runs=2, max_chars=24000, include_context=False):
     }
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--questions', type=Path, required=True)
     parser.add_argument('--data-root', type=Path)

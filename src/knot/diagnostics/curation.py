@@ -1,10 +1,18 @@
 """Read-only curation prompts from frozen labels and captured retrieval responses."""
 
+from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path
 
-from knot.diagnostics.benchmark import _assess, _unique_judgements, _validate_labels
+from knot.diagnostics.benchmark import (
+    JudgementKey,
+    Record,
+    _assess,
+    _unique_judgements,
+    _validate_labels,
+)
 from knot.retrieval_engine.context import _prepare
 from knot.retrieval_engine.evidence import _Evidence
 from knot.shared.datasets import cli_data_root
@@ -12,11 +20,11 @@ from knot.shared.storage import digest
 from knot.writing.notes import list_notes
 
 
-def _key(label):
+def _key(label: Record) -> JudgementKey:
     return label['path'], label['sha256'], label['character_offset'], label['quote']
 
 
-def diagnose(root, manifest, responses):
+def diagnose(root: str | Path, manifest: Record, responses: list[Record]) -> Record:
     """Owner-local only: no writes, semantic approval, ranking changes or scoped fallback."""
     root = Path(root)
     _validate_labels(root, manifest)
@@ -25,7 +33,7 @@ def diagnose(root, manifest, responses):
     if len(ids) != len(set(ids)) or set(ids) != set(questions):
         raise ValueError('Supply exactly one captured response per frozen question')
     store = _prepare(root)[0]
-    spans = {}
+    spans: dict[JudgementKey, Record] = {}
     for row in sorted(responses, key=lambda r: r['id']):
         question = questions[row['id']]
         score = _assess(root, store, row['result'], question)
@@ -139,7 +147,7 @@ def diagnose(root, manifest, responses):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--questions', type=Path, required=True)
     parser.add_argument('--responses', type=Path, required=True)

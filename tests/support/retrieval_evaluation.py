@@ -1,5 +1,7 @@
 """Compare bounded retrieval mechanics on a frozen synthetic corpus."""
 
+from __future__ import annotations
+
 import argparse
 import importlib.metadata
 import json
@@ -11,18 +13,31 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
+from typing import TYPE_CHECKING
 
-from retrieval_fixture import QUESTIONS, make_fixture
+from pyoxigraph import Store
+from retrieval_fixture import QUESTIONS, Question, make_fixture
 
-from knot.inventory import digest
-from knot.rdf import DERIVED, values
-from knot.retrieval import Policy, _Evidence, _measure, _prepare, _retrieve, serialise
+from knot.graph.rdf import DERIVED, values
+from knot.retrieval_engine.context import _prepare
+from knot.retrieval_engine.evidence import _Evidence
+from knot.retrieval_engine.graph import _retrieve
+from knot.retrieval_engine.policy import Policy
+from knot.retrieval_engine.response import _measure, serialise
+from knot.shared.storage import digest
+
+if TYPE_CHECKING:
+    from knot.graph.knowledge import Record
+    from knot.retrieval_engine.response import Envelope
+
+type Documents = dict[str, dict[str, str]]
+
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 
 
-def distribution(samples):
+def distribution(samples: list[float]) -> dict[str, float]:
     ordered = sorted(samples)
     return {
         'min_ms': min(samples),
@@ -32,7 +47,7 @@ def distribution(samples):
     }
 
 
-def lexical_index(root, records, store):
+def lexical_index(root: Path, records: list[Record], store: Store) -> Documents:
     # Document search sees wording outside the graph's selected quotation.
     evidence = _Evidence(root, store)
     documents = {}
@@ -47,7 +62,7 @@ def lexical_index(root, records, store):
     return documents
 
 
-def ranked_documents(documents, query):
+def ranked_documents(documents: Documents, query: str) -> list[str]:
     tokens = set(re.findall(r'\w+', query.casefold()))
     ranked = []
     for path, document in documents.items():
@@ -58,8 +73,10 @@ def ranked_documents(documents, query):
     return [path for _, path in sorted(ranked)]
 
 
-def lexical(documents, query, policy, graph=None):
-    result = {
+def lexical(
+    documents: Documents, query: str, policy: Policy, graph: Envelope | None = None
+) -> Envelope:
+    result: Envelope = {
         'method': 'hybrid' if graph is not None else 'full_text',
         'query': query,
         'budget': {'max_chars': policy.max_chars, 'max_passages': policy.max_passages},
@@ -87,7 +104,7 @@ def lexical(documents, query, policy, graph=None):
     return result
 
 
-def assess(package, records, question):
+def assess(package: Envelope, records: list[Record], question: Question) -> Record:
     graph = package.get('graph', package if 'assertions' in package else None)
     selected = (
         {aid for aid, record in graph['assertions'].items() if record['role'] != 'association'}
@@ -114,7 +131,7 @@ def assess(package, records, question):
     }
 
 
-def evaluate(runs=5, *, include_context=False):
+def evaluate(runs: int = 5, *, include_context: bool = False) -> Record:
     if runs < 1:
         raise ValueError('runs must be positive')
     policy = Policy()
@@ -147,7 +164,7 @@ def evaluate(runs=5, *, include_context=False):
                     ),
                 ),
             }
-            case = {'question': question, 'methods': {}}
+            case: Record = {'question': question, 'methods': {}}
             for name, operation in methods.items():
                 samples = []
                 for _ in range(runs):
@@ -199,7 +216,7 @@ def evaluate(runs=5, *, include_context=False):
         }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runs', type=int, default=5)
     parser.add_argument('--output', type=Path)

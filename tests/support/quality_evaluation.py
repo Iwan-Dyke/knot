@@ -1,16 +1,38 @@
 """Observe candidate retention and packing with synthetic source judgements."""
 
+from __future__ import annotations
+
 import hashlib
 from pathlib import Path
 from time import perf_counter
+from typing import TYPE_CHECKING
+from unittest.mock import patch
 
-import knot.benchmark as benchmark
-import knot.search as search
-from knot.rdf import DERIVED, values
-from knot.retrieval import Policy, _Evidence
+from pyoxigraph import Store
+
+from knot.diagnostics import benchmark
+from knot.graph.rdf import DERIVED, values
+from knot.retrieval_engine import search
+from knot.retrieval_engine.evidence import _Evidence
+from knot.retrieval_engine.policy import Policy
+
+if TYPE_CHECKING:
+    from knot.graph.knowledge import Record
+    from knot.retrieval_engine.context import Prepared
+    from knot.retrieval_engine.evidence import Citation
+    from knot.retrieval_engine.packages import Candidate
+    from knot.retrieval_engine.response import Envelope
+
+    type _CitationCache = dict[str, list[tuple[str, Citation]]]
 
 
-def covered(store, candidate, reader, cache, labels):
+def covered(
+    store: Store,
+    candidate: Candidate,
+    reader: _Evidence,
+    cache: _CitationCache,
+    labels: list[Record],
+) -> set[int]:
     if candidate['channel'] == 'text':
         sources = [(candidate['quote'], candidate['citation'])]
     else:
@@ -40,31 +62,46 @@ def covered(store, candidate, reader, cache, labels):
     return hits
 
 
-def evaluate(root, manifest, *, runs=3, max_chars=12000):
+def evaluate(
+    root: str | Path, manifest: Record, *, runs: int = 3, max_chars: int = 12000
+) -> Record:
     root = Path(root)
     original_keep, original_retrieve = search._keep, benchmark._retrieve_ranked
-    diagnostics = {}
-    timings = {}
-    observed = []
+    diagnostics: dict[tuple[str, str], Record] = {}
+    timings: dict[tuple[str, str], list[float]] = {}
+    observed: list[tuple[Candidate, list[Candidate]]] = []
 
-    def observe(candidates, candidate, cap, result):
+    def observe(
+        candidates: list[Candidate], candidate: Candidate, cap: int, result: Envelope
+    ) -> None:
         observed.append((candidate, candidates))
         return original_keep(candidates, candidate, cap, result)
 
-    def retrieve(root, seed, question, policy, mode, limits, prepared):
+    def retrieve(
+        root: Path,
+        seed: str | None,
+        question: str,
+        policy: Policy,
+        mode: str,
+        limits: search.Limits,
+        prepared: Prepared,
+    ) -> Envelope:
         observed.clear()
         started = perf_counter()
         result = original_retrieve(root, seed, question, policy, mode, limits, prepared)
         timings.setdefault((question, mode), []).append((perf_counter() - started) * 1000)
         store = prepared[0]
-        reader, cache = _Evidence(root, store), {}
+        reader = _Evidence(root, store)
+        cache: _CitationCache = {}
         labels = next(q['judgements'] for q in manifest['questions'] if q['question'] == question)
         channels = {}
         for channel in ('graph', 'text'):
             candidates = [(c, retained) for c, retained in observed if c['channel'] == channel]
             ranked = sorted((c for c, _ in candidates), key=search._candidate_order)
             rank = {id(c): i + 1 for i, c in enumerate(ranked)}
-            positions = [{'generated': [], 'ranked': [], 'retained': []} for _ in labels]
+            positions: list[dict[str, list[int]]] = [
+                {'generated': [], 'ranked': [], 'retained': []} for _ in labels
+            ]
             for index, (candidate, retained) in enumerate(candidates, 1):
                 hits = covered(store, candidate, reader, cache, labels)
                 retained_ids = {id(c): i + 1 for i, c in enumerate(retained)}
@@ -77,11 +114,11 @@ def evaluate(root, manifest, *, runs=3, max_chars=12000):
         diagnostics[(question, mode)] = channels
         return result
 
-    search._keep, benchmark._retrieve_ranked = observe, retrieve
-    try:
+    with (
+        patch.object(search, '_keep', observe),
+        patch.object(benchmark, '_retrieve_ranked', retrieve),
+    ):
         report = benchmark.evaluate(root, manifest, runs=runs, policy=Policy(max_chars=max_chars))
-    finally:
-        search._keep, benchmark._retrieve_ranked = original_keep, original_retrieve
     for case in report['cases']:
         for mode, method in case['methods'].items():
             method['context_utilisation'] = method['characters'] / max_chars

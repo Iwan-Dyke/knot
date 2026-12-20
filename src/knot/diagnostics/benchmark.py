@@ -1,25 +1,34 @@
 """Compare retrieval modes against revision-specific source judgements."""
 
+from __future__ import annotations
+
 import argparse
 import importlib.metadata
 import json
 import math
 import platform
 import statistics
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from time import perf_counter
+from typing import Any
 
-from knot.retrieval_engine.context import _prepare
-from knot.retrieval_engine.evidence import _Evidence
+from pyoxigraph import Store
+
+from knot.retrieval_engine.context import Prepared, _prepare
+from knot.retrieval_engine.evidence import Citation, _Evidence
 from knot.retrieval_engine.graph import _retrieve
 from knot.retrieval_engine.policy import Policy
-from knot.retrieval_engine.response import _quotation, serialise
+from knot.retrieval_engine.response import Envelope, _quotation, serialise
 from knot.retrieval_engine.search import Limits, _retrieve_ranked
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import digest
 
+type Record = dict[str, Any]
+type JudgementKey = tuple[str, str, int, str]
 
-def _distribution(samples):
+
+def _distribution(samples: list[float]) -> dict[str, float]:
     ordered = sorted(samples)
     return {
         'min_ms': min(samples),
@@ -29,9 +38,9 @@ def _distribution(samples):
     }
 
 
-def _validate_labels(root, manifest):
+def _validate_labels(root: Path, manifest: Record) -> None:
     # Validate labels directly against source bytes, independently of graph paths.
-    reader = _Evidence(root, None)
+    reader = _Evidence(root, Store())
     ids = [q['id'] for q in manifest['questions']]
     if len(ids) != len(set(ids)) or not ids:
         raise ValueError('Question identifiers must be nonempty and unique')
@@ -51,7 +60,9 @@ def _validate_labels(root, manifest):
                 raise ValueError(f'Invalid source judgement: {question["id"]}')
 
 
-def _verified_spans(root, store, result):
+def _verified_spans(
+    root: str | Path, store: Store, result: Envelope
+) -> Iterator[tuple[Citation, str, int | None, str, str]]:
     """Verify only evidence actually serialized, never credit unreturned ancestors."""
     reader = _Evidence(root, store)
     assertion_sources = {
@@ -108,8 +119,8 @@ def _verified_spans(root, store, result):
             yield citation, exact, start, 'curated_provenance', source['passage']
 
 
-def _unique_judgements(question):
-    labels = {}
+def _unique_judgements(question: Record) -> dict[int, Record]:
+    labels: dict[JudgementKey, tuple[int, Record]] = {}
     for index, label in enumerate(question['judgements']):
         key = (label['path'], label['sha256'], label['character_offset'], label['quote'])
         if key in labels:
@@ -124,9 +135,10 @@ def _unique_judgements(question):
     return dict(labels.values())
 
 
-def _assess(root, store, result, question):
+def _assess(root: str | Path, store: Store, result: Envelope, question: Record) -> Record:
     covered, judged_passages, spans = set(), set(), set()
-    representations, checked = {}, 0
+    representations: dict[str, set[int]] = {}
+    checked = 0
     labels = _unique_judgements(question)
     for source, quote, offset, kind, passage in _verified_spans(root, store, result):
         checked += 1
@@ -169,7 +181,29 @@ def _assess(root, store, result, question):
     }
 
 
-def evaluate(root, manifest, *, runs=3, policy=None, include_context=False):
+def _methods(
+    root: Path, seed: str, question: str, policy: Policy, prepared: Prepared
+) -> dict[str, Callable[[], Envelope]]:
+    methods: dict[str, Callable[[], Envelope]] = {
+        'legacy_graph': lambda: _retrieve(root, seed, policy, *prepared)
+    }
+    for mode in ('graph', 'text', 'hybrid'):
+
+        def run_mode(mode: str = mode) -> Envelope:
+            return _retrieve_ranked(root, seed, question, policy, mode, Limits(), prepared)
+
+        methods[mode] = run_mode
+    return methods
+
+
+def evaluate(
+    root: str | Path,
+    manifest: Record,
+    *,
+    runs: int = 3,
+    policy: Policy | None = None,
+    include_context: bool = False,
+) -> Record:
     if type(runs) is not int or runs < 1:
         raise ValueError('runs must be a positive integer')
     root, policy = Path(root), policy or Policy(max_chars=12000)
@@ -193,12 +227,13 @@ def evaluate(root, manifest, *, runs=3, policy=None, include_context=False):
                 f'Choose one explicit seed for {question["id"]}; found {len(candidates)}'
             )
         seed = candidates[0]
-        methods = {'legacy_graph': lambda: _retrieve(root, seed, policy, *prepared)}
-        for mode in ('graph', 'text', 'hybrid'):
-            methods[mode] = lambda mode=mode: _retrieve_ranked(
-                root, seed, question['question'], policy, mode, Limits(), prepared
-            )
-        case = {'id': question['id'], 'question': question['question'], 'seed': seed, 'methods': {}}
+        methods = _methods(root, seed, question['question'], policy, prepared)
+        case: Record = {
+            'id': question['id'],
+            'question': question['question'],
+            'seed': seed,
+            'methods': {},
+        }
         for method, operation in methods.items():
             samples, previous = [], None
             for _ in range(runs):
@@ -260,7 +295,7 @@ def evaluate(root, manifest, *, runs=3, policy=None, include_context=False):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         '--questions',
