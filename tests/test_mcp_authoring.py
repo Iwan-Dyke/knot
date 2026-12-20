@@ -1,47 +1,40 @@
+from __future__ import annotations
+
+import importlib.util
 import json
 import os
-import tempfile
-import unittest
 from pathlib import Path
 from uuid import uuid4
 
-from test_mcp_server import HAS_MCP
+import pytest
 
 from knot.access import AccessScope
 from knot.notes import list_notes
 
+HAS_MCP = importlib.util.find_spec('mcp') is not None
 if HAS_MCP:
     from mcp import Client, StdioServerParameters
 
     from knot.mcp_server import create_server
 
 
-def setUpModule():
-    if HAS_MCP:
-        from knot.mcp_server import check_asyncio_support
-
-        check_asyncio_support()
-
-
-@unittest.skipUnless(HAS_MCP, 'MCP SDK is not installed')
-class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-
+@pytest.mark.usefixtures('mcp_runtime')
+@pytest.mark.skipif(not HAS_MCP, reason='MCP SDK is not installed')
+@pytest.mark.integration
+class TestMCPAuthoring:
     async def call(self, client, name, arguments, *, error=False):
         result = await client.call_tool(name, arguments)
-        self.assertEqual(bool(result.is_error), error, str(result.content))
+        assert bool(result.is_error) == error, str(result.content)
         return result.content[0].text if error else json.loads(result.content[0].text)
 
-    def test_write_mode_requires_whole_dataset_and_review_requires_write(self):
-        with self.assertRaises(ValueError):
-            create_server(self.root, AccessScope(), allow_write=True)
-        with self.assertRaises(ValueError):
-            create_server(self.root, AccessScope.all(), allow_review=True)
+    def test_write_mode_requires_whole_dataset_and_review_requires_write(self, tmp_path):
+        with pytest.raises(ValueError, match='whole-dataset grant'):
+            create_server(tmp_path, AccessScope(), allow_write=True)
+        with pytest.raises(ValueError, match='requires authoring permission'):
+            create_server(tmp_path, AccessScope.all(), allow_review=True)
 
-    async def test_create_read_update_and_retry_over_real_stdio(self):
+    @pytest.mark.asyncio
+    async def test_create_read_update_and_retry_over_real_stdio(self, tmp_path):
         project = Path.cwd()
         target = StdioServerParameters(
             command=str(project / '.venv/bin/python'),
@@ -49,7 +42,7 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                 '-m',
                 'knot.mcp_server',
                 '--data-root',
-                str(self.root),
+                str(tmp_path),
                 '--allow-all',
                 '--allow-write',
             ],
@@ -57,9 +50,9 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
         )
         async with Client(target, cache=None, read_timeout_seconds=10) as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
-            self.assertIn('knot_note_create', tools)
-            self.assertNotIn('knot_review_decide', tools)
-            self.assertFalse(tools['knot_note_create'].annotations.read_only_hint)
+            assert 'knot_note_create' in tools
+            assert 'knot_review_decide' not in tools
+            assert not tools['knot_note_create'].annotations.read_only_hint
             request = {
                 'note': 'urn:knot:note:' + str(uuid4()),
                 'body': 'A first thought.\n',
@@ -68,11 +61,11 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
             }
             first = await self.call(client, 'knot_note_create', request)
             again = await self.call(client, 'knot_note_create', request)
-            self.assertEqual(first['revision'], again['revision'])
-            self.assertEqual(len(list_notes(self.root)), 1)
+            assert first['revision'] == again['revision']
+            assert len(list_notes(tmp_path)) == 1
             read = await self.call(client, 'knot_note_read', {'note': first['note'], 'limit': 4})
-            self.assertEqual(read['body'], 'A fi')
-            self.assertEqual(read['next_offset'], 4)
+            assert read['body'] == 'A fi'
+            assert read['next_offset'] == 4
             saved = await self.call(
                 client,
                 'knot_note_update',
@@ -84,7 +77,7 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                     'metadata': {'kind': 'Thought'},
                 },
             )
-            self.assertNotEqual(saved['revision'], first['revision'])
+            assert saved['revision'] != first['revision']
             await self.call(
                 client,
                 'knot_note_update',
@@ -100,15 +93,16 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                 client, 'knot_note_create', {**request, 'body': 'Conflicting retry'}, error=True
             )
             history = await self.call(client, 'knot_note_history', {'note': first['note']})
-            self.assertEqual(len(history['items']), 2)
+            assert len(history['items']) == 2
 
-    async def test_navigation_entity_creation_retry_and_curated_provenance(self):
-        server = create_server(self.root, AccessScope.all(), allow_write=True, max_chars=2048)
+    @pytest.mark.asyncio
+    async def test_navigation_entity_creation_retry_and_curated_provenance(self, tmp_path):
+        server = create_server(tmp_path, AccessScope.all(), allow_write=True, max_chars=2048)
         async with Client(server, cache=None, read_timeout_seconds=10) as client:
-            self.assertIn('metadata.entities', client.instructions)
-            self.assertIn('metadata.navigation.declarations', client.instructions)
+            assert 'metadata.entities' in client.instructions
+            assert 'metadata.navigation.declarations' in client.instructions
             catalogue = await self.call(client, 'knot_catalogue', {})
-            self.assertIn('zero-based Unicode character offset', catalogue['workflow'])
+            assert 'zero-based Unicode character offset' in catalogue['workflow']
             ids = await self.call(client, 'knot_identifiers', {})
             request = {
                 'note': ids['note'],
@@ -132,9 +126,9 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
             }
             source = await self.call(client, 'knot_note_create', request)
             replay = await self.call(client, 'knot_note_create', request)
-            self.assertEqual(replay, source)
+            assert replay == source
             found = await self.call(client, 'knot_lookup', {'query': 'Test concept'})
-            self.assertIn(ids['entity'], [c['id'] for c in found['candidates']])
+            assert ids['entity'] in [c['id'] for c in found['candidates']]
             pin = await self.call(
                 client,
                 'knot_source_pin',
@@ -159,8 +153,8 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
             current = await self.call(client, 'knot_note_read', {'note': source['note']})
-            self.assertEqual(current['revision'], source['revision'])
-            self.assertNotEqual(curated['note'], source['note'])
+            assert current['revision'] == source['revision']
+            assert curated['note'] != source['note']
 
             new_ids = await self.call(client, 'knot_identifiers', {})
             body = 'λ. A second concept.'
@@ -189,16 +183,17 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                     },
                 },
             )
-            self.assertNotEqual(updated['revision'], saved['revision'])
-            self.assertEqual(updated['body_sha256'], saved['body_sha256'])
+            assert updated['revision'] != saved['revision']
+            assert updated['body_sha256'] == saved['body_sha256']
             current = await self.call(client, 'knot_note_read', {'note': saved['note']})
-            self.assertEqual(current['entities'], [ids['entity']])
-            self.assertEqual(current['navigation']['declarations'], [declaration])
+            assert current['entities'] == [ids['entity']]
+            assert current['navigation']['declarations'] == [declaration]
 
-    async def test_chunks_respect_wire_budget_and_reject_metadata_paths(self):
+    @pytest.mark.asyncio
+    async def test_chunks_respect_wire_budget_and_reject_metadata_paths(self, tmp_path):
         from knot.mcp_server import result_size
 
-        server = create_server(self.root, AccessScope.all(), allow_write=True, max_chars=2048)
+        server = create_server(tmp_path, AccessScope.all(), allow_write=True, max_chars=2048)
         async with Client(server, cache=None, read_timeout_seconds=10) as client:
             body = 'Quoted "text" \\ and λ\n' * 300
             note = await self.call(
@@ -218,13 +213,13 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                         'include_metadata': False,
                     },
                 )
-                self.assertFalse(result.is_error)
+                assert not result.is_error
                 result.meta = None
-                self.assertLessEqual(result_size(result), 2048)
+                assert result_size(result) <= 2048
                 chunk = json.loads(result.content[0].text)
                 chunks.append(chunk['body'])
                 offset = chunk['next_offset']
-            self.assertEqual(''.join(chunks), body)
+            assert ''.join(chunks) == body
             await self.call(
                 client,
                 'knot_note_create',
@@ -236,10 +231,11 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                 },
                 error=True,
             )
-            self.assertEqual(len(list_notes(self.root)), 1)
+            assert len(list_notes(tmp_path)) == 1
 
-    async def test_source_backed_relationship_review_and_scope_controls(self):
-        server = create_server(self.root, AccessScope.all(), allow_write=True, allow_review=True)
+    @pytest.mark.asyncio
+    async def test_source_backed_relationship_review_and_scope_controls(self, tmp_path):
+        server = create_server(tmp_path, AccessScope.all(), allow_write=True, allow_review=True)
         async with Client(server, cache=None, read_timeout_seconds=10) as client:
             note = await self.call(
                 client,
@@ -271,14 +267,14 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                 'sources': [pin],
             }
             checked = await self.call(client, 'knot_candidate_check', {'candidate': candidate})
-            self.assertFalse(checked['already_published'])
-            self.assertFalse((self.root / 'graph/additions.trig').exists())
+            assert not checked['already_published']
+            assert not (tmp_path / 'graph/additions.trig').exists()
             published = await self.call(client, 'knot_candidate_publish', {'candidate': candidate})
-            self.assertTrue(published['created'])
+            assert published['created']
             replay = await self.call(client, 'knot_candidate_publish', {'candidate': candidate})
-            self.assertFalse(replay['created'])
+            assert not replay['created']
             detail = await self.call(client, 'knot_assertion_read', {'assertion': candidate['id']})
-            self.assertEqual(detail['status'], 'Unreviewed')
+            assert detail['status'] == 'Unreviewed'
             await self.call(
                 client,
                 'knot_review_decide',
@@ -291,9 +287,9 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
             detail = await self.call(client, 'knot_assertion_read', {'assertion': candidate['id']})
-            self.assertEqual(detail['status'], 'Accepted')
+            assert detail['status'] == 'Accepted'
             listing = await self.call(client, 'knot_assertions', {'status': 'Accepted'})
-            self.assertEqual(listing['items'][0]['id'], candidate['id'])
+            assert listing['items'][0]['id'] == candidate['id']
             corrected = await self.call(
                 client,
                 'knot_review_decide',
@@ -316,14 +312,17 @@ class MCPAuthoringTests(unittest.IsolatedAsyncioTestCase):
             replacement = await self.call(
                 client, 'knot_assertion_read', {'assertion': corrected['replacement_id']}
             )
-            self.assertEqual(replacement['status'], 'Unreviewed')
+            assert replacement['status'] == 'Unreviewed'
             quality = await self.call(client, 'knot_quality', {})
-            self.assertEqual(quality['counts']['errors'], 0)
+            assert quality['counts']['errors'] == 0
 
-        reader = create_server(self.root, AccessScope())
+        reader = create_server(tmp_path, AccessScope())
         async with Client(reader, cache=None, read_timeout_seconds=10) as client:
-            self.assertEqual(
-                {t.name for t in (await client.list_tools()).tools},
-                {'knot_lookup', 'knot_retrieve', 'knot_evaluate', 'knot_explain', 'knot_answer'},
-            )
+            assert {t.name for t in (await client.list_tools()).tools} == {
+                'knot_lookup',
+                'knot_retrieve',
+                'knot_evaluate',
+                'knot_explain',
+                'knot_answer',
+            }
             await self.call(client, 'knot_note_create', {'body': 'Denied'}, error=True)

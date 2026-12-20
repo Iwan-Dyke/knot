@@ -1,16 +1,114 @@
 """Synthetic offline page for the optional Playwright interaction checks."""
 
+from __future__ import annotations
+
+import json
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 from pyvis.network import Network
 
-from knot.visualise import add_claim, add_themes, write_view
+from knot.graph.rdf import DERIVED, RDF_TYPE, VOCAB, Dataset
+from knot.presentation.visualise import add_claim, add_themes, write_view
+from knot.shared.storage import digest
 
 
-def write_note_fixture(path):
-    from knot.notes import create_note
-    from knot.visualise import main
+def write_account_fixture(root: str | Path) -> list[dict[str, Any]]:
+    """Use the real catalogue/export path in unit and optional browser checks."""
+    root = Path(root)
+    for directory in ('graph', 'sources', 'curation'):
+        (root / directory).mkdir(parents=True)
+    data, pins = Dataset(), []
+    for name, quote in (
+        ('first', 'Alex reported 18 events in the Orion rollout.'),
+        ('retelling', 'Alex reported 18 events in the Orion rollout.'),
+        ('count', '18 pipelines were reported; overlap with Orion events is unresolved.'),
+    ):
+        aid = 'urn:assertion:' + name
+        body = f'# {name}\n{quote}\n'
+        sha = digest(body.encode())
+        revision, evidence = 'urn:revision:' + sha, aid + ':evidence'
+        snapshot = f'sources/{name}.txt'
+        (root / snapshot).write_text(body)
+        literal = name == 'count'
+        data.add(
+            'urn:outcome:orion' if literal else 'urn:person:alex',
+            VOCAB + ('pipelineCount' if literal else 'reportedOutcome'),
+            18 if literal else 'urn:outcome:orion',
+            literal=literal,
+            graph=aid,
+        )
+        data.add(aid, RDF_TYPE, VOCAB + 'Assertion')
+        for key, value in (
+            ('reviewStatus', 'Unreviewed' if literal else 'Accepted'),
+            ('lifecycle', 'Active'),
+            ('origin', 'Explicit'),
+        ):
+            data.add(aid, VOCAB + key, VOCAB + value)
+        for key, value in (
+            ('subjectLabel', 'Orion rollout outcome' if literal else 'Alex'),
+            ('objectLabel', '18' if literal else 'Orion rollout outcome'),
+            ('rationale', 'Reported measurements retain their units and attribution.'),
+        ):
+            data.add(aid, VOCAB + key, value, literal=True)
+        data.add(aid, DERIVED, evidence)
+        data.add(evidence, VOCAB + 'revision', revision)
+        data.add(evidence, VOCAB + 'quote', quote, literal=True)
+        data.add(evidence, VOCAB + 'characterOffset', body.index(quote), literal=True)
+        data.add(revision, VOCAB + 'snapshotPath', snapshot, literal=True)
+        data.add(revision, VOCAB + 'sha256', sha, literal=True)
+        pins.append(
+            dict(
+                revision=revision,
+                sha256=sha,
+                text_sha256=sha,
+                quote=body,
+                character_offset=0,
+                start_line=1,
+            )
+        )
+    (root / 'graph/claims.trig').write_text(data.text())
+    groups = [
+        dict(
+            id='orion-retelling',
+            relationship='RepeatedAccount',
+            qualification='A retelling is not independent corroboration. '
+            '<img src=x onerror="window.accountInjected=true">',
+            reviewer='Reviewer </script><script>window.accountInjected=true</script>',
+            assertions=['urn:assertion:first', 'urn:assertion:retelling'],
+            sources=pins[:2],
+        ),
+        dict(
+            id='orion-counts',
+            relationship='OverlapUnresolved',
+            qualification='Events and pipelines may overlap; do not add their counts.',
+            reviewer='Test reviewer',
+            assertions=['urn:assertion:first', 'urn:assertion:count'],
+            sources=[pins[0], pins[2]],
+        ),
+    ]
+    (root / 'curation/evidence-accounts.json').write_text(
+        json.dumps(dict(schema_version=1, groups=groups))
+    )
+    return groups
+
+
+class Resources(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.external: list[str | None] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if tag in ('script', 'link') and key in ('src', 'href'):
+                self.external.append(value)
+
+
+def write_note_fixture(path: Path) -> None:
+    from knot.presentation.visualise import main
+    from knot.writing.notes import create_note
 
     root = path.parent / 'note-data'
     entity = 'urn:knot:entity:00000000-0000-4000-8000-000000000001'
@@ -61,7 +159,7 @@ def write_note_fixture(path):
     main()
 
 
-def write_fixture(path, *, visual_theme='matrix'):
+def write_fixture(path: Path, *, visual_theme: str = 'matrix') -> None:
     network = Network(directed=True, cdn_resources='in_line')
     entities = {
         'a': ('Alex', ['Person']),
@@ -133,7 +231,7 @@ def write_fixture(path, *, visual_theme='matrix'):
     )
     network.get_node('b')['aliases'] = ['Historical project heading']
     add_themes(network, records)
-    note = {
+    note: dict[str, Any] = {
         'id': 'note:plan',
         'revision': 'revision:plan',
         'title': 'Recovery remains a plan',

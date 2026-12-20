@@ -1,12 +1,14 @@
 """Scope-relative coverage must neither read nor describe denied evidence."""
 
+from __future__ import annotations
+
 import json
-import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-import test_evaluation as fixture
+import pytest
+from support import evaluation as fixture
 
 from knot.curating.provenance import source_pin
 from knot.evaluation import evaluate
@@ -18,11 +20,11 @@ from knot.shared.storage import digest
 from knot.writing.notes import create_note, save_note
 
 
-class EvaluationScopeTests(unittest.TestCase):
-    def setUp(self):
-        self.fixture = fixture.CoverageTests()
-        self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
+@pytest.mark.integration
+class TestEvaluationScope:
+    @pytest.fixture(autouse=True)
+    def prepare(self, coverage_data):
+        self.fixture = coverage_data
         self.root, self.request = self.fixture.root, self.fixture.request
 
     def scope(self, *revisions):
@@ -36,15 +38,13 @@ class EvaluationScopeTests(unittest.TestCase):
 
     def test_visible_support_and_no_global_absence(self):
         result = evaluate(self.root, self.request, scope=self.complete_scope())
-        self.assertEqual(self.fixture.states(result), ['support_found', 'unknown'])
-        self.assertIn('scope_limited', result['criteria'][1]['reasons'])
-        self.assertNotIn('input_files', result['manifest'])
-        self.assertIn('view_sha256', result['manifest'])
-        self.assertEqual(
-            result['assertions'][fixture.SUPPORT]['attributed_to'], ['Synthetic curator']
-        )
+        assert self.fixture.states(result) == ['support_found', 'unknown']
+        assert 'scope_limited' in result['criteria'][1]['reasons']
+        assert 'input_files' not in result['manifest']
+        assert 'view_sha256' in result['manifest']
+        assert result['assertions'][fixture.SUPPORT]['attributed_to'] == ['Synthetic curator']
         for review in result['assertions'][fixture.SUPPORT]['reviews']:
-            self.assertNotIn('previous', review)
+            assert 'previous' not in review
 
     def test_denied_sources_are_not_read_or_returned(self):
         original = Path.read_bytes
@@ -52,21 +52,21 @@ class EvaluationScopeTests(unittest.TestCase):
 
         def guarded(path):
             if path == forbidden:
-                self.fail('Denied body read')
+                pytest.fail('Denied body read')
             return original(path)
 
         with patch.object(Path, 'read_bytes', guarded):
             result = evaluate(self.root, self.request, scope=self.scope(fixture.REVISION))
-        self.assertEqual(self.fixture.states(result), ['unknown', 'unknown'])
+        assert self.fixture.states(result) == ['unknown', 'unknown']
         encoded = json.dumps(result)
-        self.assertNotIn(fixture.SUPPORT, encoded)
-        self.assertNotIn(forbidden.name, encoded)
-        self.assertNotIn('limited scope', encoded)
+        assert fixture.SUPPORT not in encoded
+        assert forbidden.name not in encoded
+        assert 'limited scope' not in encoded
 
     def test_empty_scope_has_no_global_metadata(self):
         result = evaluate(self.root, self.request, scope=AccessScope())
-        self.assertEqual(result['assertions'], {})
-        self.assertEqual(self.fixture.states(result), ['unknown', 'unknown'])
+        assert result['assertions'] == {}
+        assert self.fixture.states(result) == ['unknown', 'unknown']
         text = json.dumps(result)
         for secret in (
             'claims.trig',
@@ -74,7 +74,7 @@ class EvaluationScopeTests(unittest.TestCase):
             'Synthetic reviewer',
             'Review changes carefully.',
         ):
-            self.assertNotIn(secret, text)
+            assert secret not in text
 
     def test_hidden_changes_and_review_chain_do_not_change_receipt(self):
         scope = self.complete_scope()
@@ -90,21 +90,21 @@ class EvaluationScopeTests(unittest.TestCase):
         self.fixture.accept(aid)
         hidden = create_note(self.root, 'Secret native body', title='Secret title')
         save_note(self.root, hidden['note'], 'Secret successor', expected=hidden['revision'])
-        self.assertEqual(first, evaluate(self.root, self.request, scope=scope))
+        assert first == evaluate(self.root, self.request, scope=scope)
 
     def test_scope_revocation_recomputes_without_previous_witness(self):
         first = evaluate(self.root, self.request, scope=self.complete_scope())
         second = evaluate(self.root, self.request, scope=self.scope(fixture.REVISION))
-        self.assertNotIn(fixture.SUPPORT, second['assertions'])
-        self.assertNotEqual(first['receipt_sha256'], second['receipt_sha256'])
+        assert fixture.SUPPORT not in second['assertions']
+        assert first['receipt_sha256'] != second['receipt_sha256']
 
     def test_whole_dataset_scope_retains_bounded_absence(self):
         result = evaluate(self.root, self.request, scope=AccessScope.all())
-        self.assertEqual(self.fixture.states(result), ['support_found', 'no_qualifying_support'])
-        self.assertTrue(result['complete'])
+        assert self.fixture.states(result) == ['support_found', 'no_qualifying_support']
+        assert result['complete']
 
     def test_grant_hash_mismatch_fails(self):
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Source grant'):
             evaluate(
                 self.root,
                 self.request,
@@ -136,7 +136,7 @@ class EvaluationScopeTests(unittest.TestCase):
 
         with (
             patch.object(Evidence, 'citation', changing),
-            self.assertRaisesRegex(ValueError, 'Inputs changed'),
+            pytest.raises(ValueError, match='Inputs changed'),
         ):
             evaluate(self.root, self.request, scope=self.complete_scope())
 
@@ -173,14 +173,14 @@ class EvaluationScopeTests(unittest.TestCase):
 
         def guarded(path):
             if path in denied:
-                self.fail('Denied successor read')
+                pytest.fail('Denied successor read')
             return original(path)
 
         with patch.object(Path, 'read_bytes', guarded):
             second = evaluate(self.root, self.request, scope=scope)
-        self.assertEqual(first, second)
-        self.assertEqual(second['criteria'][1]['outcome'], 'support_found')
-        self.assertNotIn('Hidden title', json.dumps(second))
+        assert first == second
+        assert second['criteria'][1]['outcome'] == 'support_found'
+        assert 'Hidden title' not in json.dumps(second)
 
     def test_curated_witness_requires_all_ancestor_grants(self):
         f = self.fixture
@@ -223,18 +223,18 @@ class EvaluationScopeTests(unittest.TestCase):
 
         def guarded(path):
             if path in {self.root / parent['body_path'], self.root / derived['body_path']}:
-                self.fail('Body read without derivation closure')
+                pytest.fail('Body read without derivation closure')
             return original(path)
 
         with patch.object(Path, 'read_bytes', guarded):
             result = evaluate(self.root, self.request, scope=partial)
-        self.assertNotIn(aid, json.dumps(result))
+        assert aid not in json.dumps(result)
         allowed = AccessScope(
             revisions=partial.revisions + ((parent['revision'], parent['body_sha256']),)
         )
-        self.assertEqual(
-            evaluate(self.root, self.request, scope=allowed)['criteria'][1]['outcome'],
-            'support_found',
+        assert (
+            evaluate(self.root, self.request, scope=allowed)['criteria'][1]['outcome']
+            == 'support_found'
         )
 
     def test_hidden_qualification_withholds_witness_until_all_pins_are_granted(self):
@@ -281,26 +281,26 @@ class EvaluationScopeTests(unittest.TestCase):
 
         def guarded(path):
             if path == denied:
-                self.fail('Denied qualification source read')
+                pytest.fail('Denied qualification source read')
             return original(path)
 
         with patch.object(Path, 'read_bytes', guarded):
             partial = evaluate(self.root, self.request, scope=self.complete_scope())
-        self.assertNotIn(fixture.SUPPORT, json.dumps(partial))
-        self.assertNotIn('example-overlap', json.dumps(partial))
+        assert fixture.SUPPORT not in json.dumps(partial)
+        assert 'example-overlap' not in json.dumps(partial)
         full_scope = self.scope(
             fixture.REVISION, fixture.SUPPORT + ':revision', hidden + ':revision'
         )
         full = evaluate(self.root, self.request, scope=full_scope)
         premise = full['assertions'][fixture.SUPPORT]
-        self.assertEqual(full['criteria'][0]['outcome'], 'support_found')
-        self.assertIn('same work', premise['evidence_accounts'][0]['qualification'])
-        self.assertEqual(premise['evidence_account_sources'][1]['quote'], pins[1]['quote'])
+        assert full['criteria'][0]['outcome'] == 'support_found'
+        assert 'same work' in premise['evidence_accounts'][0]['qualification']
+        assert premise['evidence_account_sources'][1]['quote'] == pins[1]['quote']
         limited = evaluate(self.root, replace(self.request, max_sources=2), scope=full_scope)
-        self.assertIn('source_budget', limited['reasons'])
-        self.assertTrue(all(row['outcome'] == 'unknown' for row in limited['criteria']))
+        assert 'source_budget' in limited['reasons']
+        assert all(row['outcome'] == 'unknown' for row in limited['criteria'])
 
-    def test_unrelated_changes_do_not_promote_classified_thought_in_any_access_mode(self):
+    def test_unrelated_changes_do_not_promote_classified_thought_in_any_access_mode(self, subtests):
         store = load_store(self.root / 'graph', history=True, include_notes=False)
         organisation = build_organisation(
             store,
@@ -311,7 +311,7 @@ class EvaluationScopeTests(unittest.TestCase):
         )
         (self.root / 'graph/organisation.trig').write_bytes(organisation)
         scoped = evaluate(self.root, self.request, scope=self.complete_scope())
-        self.assertNotIn(fixture.SUPPORT, scoped['assertions'])
+        assert fixture.SUPPORT not in scoped['assertions']
         hidden = self.fixture.claim(
             'urn:example:hidden-kind',
             'urn:example:other',
@@ -321,12 +321,12 @@ class EvaluationScopeTests(unittest.TestCase):
         )
         self.fixture.save()
         self.fixture.accept(hidden)
-        self.assertEqual(scoped, evaluate(self.root, self.request, scope=self.complete_scope()))
+        assert scoped == evaluate(self.root, self.request, scope=self.complete_scope())
         for scope in (None, AccessScope.all()):
-            with self.subTest(scope=scope):
+            with subtests.test(scope=scope):
                 result = evaluate(self.root, self.request, scope=scope)
-                self.assertNotIn(fixture.SUPPORT, result['assertions'])
-                self.assertEqual(result['excluded_assertions'][fixture.SUPPORT]['kind'], 'Thought')
+                assert fixture.SUPPORT not in result['assertions']
+                assert result['excluded_assertions'][fixture.SUPPORT]['kind'] == 'Thought'
 
     def test_scoped_source_mutation_fails_before_returning_receipt(self):
         from knot.evaluation.snapshot import Evidence
@@ -340,9 +340,5 @@ class EvaluationScopeTests(unittest.TestCase):
             return result
 
         with patch.object(Evidence, 'citation', changing):
-            with self.assertRaisesRegex(ValueError, 'Inputs changed'):
+            with pytest.raises(ValueError, match='Inputs changed'):
                 evaluate(self.root, self.request, scope=self.complete_scope())
-
-
-if __name__ == '__main__':
-    unittest.main()

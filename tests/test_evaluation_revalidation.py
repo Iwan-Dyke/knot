@@ -1,14 +1,16 @@
 """Recompute saved receipts without trusting old evidence or access."""
 
+from __future__ import annotations
+
 import contextlib
 import copy
 import io
 import json
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import test_evaluation as fixture
+import pytest
+from support import evaluation as fixture
 
 from knot.evaluation import answer_question, evaluate
 from knot.evaluation.revalidation import revalidate
@@ -26,11 +28,11 @@ def reseal(value, field='receipt_sha256'):
     return value
 
 
-class TestRevalidate(unittest.TestCase):
-    def setUp(self):
-        self.f = fixture.CoverageTests()
-        self.f.setUp()
-        self.addCleanup(self.f.doCleanups)
+@pytest.mark.integration
+class TestRevalidate:
+    @pytest.fixture(autouse=True)
+    def prepare(self, coverage_data):
+        self.f = coverage_data
         self.root, self.request = self.f.root, self.f.request
 
     def scope(self, *revisions):
@@ -44,12 +46,12 @@ class TestRevalidate(unittest.TestCase):
         original = copy.deepcopy(saved)
         files = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         result = revalidate(self.root, saved)
-        self.assertEqual(result['status'], 'unchanged')
-        self.assertTrue(result['outcomes_unchanged'])
-        self.assertEqual(result['current'], saved)
-        self.assertEqual(result, revalidate(self.root, saved))
-        self.assertEqual(saved, original)
-        self.assertEqual(files, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
+        assert result['status'] == 'unchanged'
+        assert result['outcomes_unchanged']
+        assert result['current'] == saved
+        assert result == revalidate(self.root, saved)
+        assert saved == original
+        assert files == {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
     def test_newly_accepted_mapping_invalidates_a_previous_absence(self):
         saved = evaluate(self.root, self.request)
@@ -63,10 +65,10 @@ class TestRevalidate(unittest.TestCase):
         self.f.save()
         self.f.accept(aid)
         result = revalidate(self.root, saved)
-        self.assertEqual(result['status'], 'changed')
-        self.assertFalse(result['outcomes_unchanged'])
-        self.assertIn('outcomes_changed', result['reasons'])
-        self.assertEqual(self.f.states(result['current']), ['support_found', 'support_found'])
+        assert result['status'] == 'changed'
+        assert not result['outcomes_unchanged']
+        assert 'outcomes_changed' in result['reasons']
+        assert self.f.states(result['current']) == ['support_found', 'support_found']
 
     def test_rejected_mapping_is_not_restored_from_saved_evidence(self):
         saved = evaluate(self.root, self.request)
@@ -74,28 +76,28 @@ class TestRevalidate(unittest.TestCase):
             self.root, fixture.SUPPORT, 'reject', reviewer='Synthetic reviewer', reason='Withdrawn'
         )
         result = revalidate(self.root, saved)
-        self.assertEqual(result['status'], 'changed')
-        self.assertFalse(result['outcomes_unchanged'])
-        self.assertNotIn(fixture.SUPPORT, result['current']['assertions'])
+        assert result['status'] == 'changed'
+        assert not result['outcomes_unchanged']
+        assert fixture.SUPPORT not in result['current']['assertions']
 
     def test_implementation_change_is_distinct_from_unchanged_outcomes(self):
         saved = evaluate(self.root, self.request)
         changed = {**implementation(), 'code_sha256': '0' * 64}
         with patch('knot.evaluation.snapshot.implementation', return_value=changed):
             result = revalidate(self.root, saved)
-        self.assertEqual(result['status'], 'changed')
-        self.assertTrue(result['outcomes_unchanged'])
-        self.assertIn('implementation_changed', result['reasons'])
+        assert result['status'] == 'changed'
+        assert result['outcomes_unchanged']
+        assert 'implementation_changed' in result['reasons']
 
     def test_tampered_hash_and_unsupported_rule_stop_before_execution(self):
         saved = evaluate(self.root, self.request)
         saved['criteria'][0]['outcome'] = 'unknown'
         with patch('knot.evaluation.revalidation.evaluate') as run:
-            with self.assertRaises(ValueError):
+            with pytest.raises(ValueError, match='receipt hash'):
                 revalidate(self.root, saved)
             saved['request']['version'] = 'unsupported'
             reseal(saved)
-            with self.assertRaises(ValueError):
+            with pytest.raises(ValueError, match='rule or version'):
                 revalidate(self.root, saved)
             run.assert_not_called()
 
@@ -104,9 +106,9 @@ class TestRevalidate(unittest.TestCase):
         saved['criteria'][1]['outcome'] = 'support_found'
         reseal(saved)
         result = revalidate(self.root, saved)
-        self.assertEqual(result['status'], 'changed')
-        self.assertFalse(result['outcomes_unchanged'])
-        self.assertEqual(result['current']['criteria'][1]['outcome'], 'no_qualifying_support')
+        assert result['status'] == 'changed'
+        assert not result['outcomes_unchanged']
+        assert result['current']['criteria'][1]['outcome'] == 'no_qualifying_support'
 
     def test_saved_paths_are_never_followed_or_echoed(self):
         saved = evaluate(self.root, self.request)
@@ -115,13 +117,13 @@ class TestRevalidate(unittest.TestCase):
         original = Path.read_bytes
 
         def guarded(path):
-            self.assertNotIn('never-read-private', str(path))
+            assert 'never-read-private' not in str(path)
             return original(path)
 
         with patch.object(Path, 'read_bytes', guarded):
             result = revalidate(self.root, saved)
-        self.assertEqual(result['status'], 'changed')
-        self.assertNotIn('never-read-private', json.dumps(result))
+        assert result['status'] == 'changed'
+        assert 'never-read-private' not in json.dumps(result)
 
     def test_revoked_grant_does_not_read_or_republish_old_witness(self):
         saved = evaluate(self.root, self.request)
@@ -129,15 +131,15 @@ class TestRevalidate(unittest.TestCase):
         original = Path.read_bytes
 
         def guarded(path):
-            self.assertNotEqual(path, self.root / denied)
+            assert path != self.root / denied
             return original(path)
 
         with patch.object(Path, 'read_bytes', guarded):
             result = revalidate(self.root, saved, scope=self.scope(fixture.REVISION))
-        self.assertEqual(result['status'], 'changed')
-        self.assertEqual(self.f.states(result['current']), ['unknown', 'unknown'])
-        self.assertNotIn('limited scope', json.dumps(result))
-        self.assertNotIn(fixture.SUPPORT, result['current']['assertions'])
+        assert result['status'] == 'changed'
+        assert self.f.states(result['current']) == ['unknown', 'unknown']
+        assert 'limited scope' not in json.dumps(result)
+        assert fixture.SUPPORT not in result['current']['assertions']
 
     def test_hidden_changes_do_not_change_scoped_revalidation(self):
         scope = self.scope(fixture.REVISION, fixture.SUPPORT + ':revision')
@@ -152,7 +154,7 @@ class TestRevalidate(unittest.TestCase):
         )
         self.f.save()
         self.f.accept(aid)
-        self.assertEqual(before, revalidate(self.root, saved, scope=scope))
+        assert before == revalidate(self.root, saved, scope=scope)
 
     def test_question_names_are_resolved_again_and_ambiguity_abstains(self):
         self.f.data.add(fixture.PROJECT, LABEL, 'Falcon', literal=True)
@@ -160,19 +162,19 @@ class TestRevalidate(unittest.TestCase):
         self.f.save()
         question = 'Does project "Falcon" have reviewed support for criterion "Safe changes"?'
         saved = answer_question(self.root, question)
-        self.assertEqual(revalidate(self.root, saved)['status'], 'unchanged')
+        assert revalidate(self.root, saved)['status'] == 'unchanged'
         self.f.data.add(fixture.CRITERIA[1], LABEL, 'Safe changes', literal=True)
         self.f.save()
         result = revalidate(self.root, saved)
-        self.assertEqual(result['status'], 'not_comparable')
-        self.assertIsNone(result['outcomes_unchanged'])
-        self.assertEqual(result['current']['status'], 'needs_selection')
-        self.assertNotIn('evaluation', result['current'])
+        assert result['status'] == 'not_comparable'
+        assert result['outcomes_unchanged'] is None
+        assert result['current']['status'] == 'needs_selection'
+        assert 'evaluation' not in result['current']
 
     def test_corrupt_current_source_fails_without_reusing_saved_result(self):
         saved = evaluate(self.root, self.request)
         (self.root / 'sources/framework.txt').write_text('Changed bytes')
-        with self.assertRaisesRegex(ValueError, 'ChangedFile'):
+        with pytest.raises(ValueError, match='ChangedFile'):
             revalidate(self.root, saved)
 
     def test_cli_revalidates_and_text_retains_the_complete_report(self):
@@ -195,9 +197,9 @@ class TestRevalidate(unittest.TestCase):
                 )
             text = output.getvalue()
             result = json.loads(text[text.index('{') :])
-            self.assertEqual(result['status'], 'unchanged')
-            self.assertEqual(result['current'], saved)
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            assert result['status'] == 'unchanged'
+            assert result['current'] == saved
+        with contextlib.redirect_stderr(io.StringIO()), pytest.raises(SystemExit):
             main(['--data-root', str(self.root), 'evaluate', str(path), '--revalidate', str(path)])
 
     def test_question_wrapper_and_nested_receipt_must_agree(self):
@@ -210,6 +212,6 @@ class TestRevalidate(unittest.TestCase):
         saved['request'] = {**saved['request'], 'subject': 'urn:example:other'}
         reseal(saved, 'answer_sha256')
         with patch('knot.evaluation.revalidation.answer_question') as run:
-            with self.assertRaises(ValueError):
+            with pytest.raises(ValueError, match='request disagree'):
                 revalidate(self.root, saved)
             run.assert_not_called()

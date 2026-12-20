@@ -1,9 +1,9 @@
+from __future__ import annotations
+
 import json
-import tempfile
-import unittest
-from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
 from pyoxigraph import NamedNode
 
 from knot.access import AccessScope
@@ -17,11 +17,11 @@ from knot.retrieval import Policy, _prepare, lookup, retrieve
 from knot.review import decide, fingerprint, inspect_assertion
 
 
-class SemanticIntegrityTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+@pytest.mark.integration
+class TestSemanticIntegrity:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         (self.root / 'sources').mkdir()
         self.text = '* Workflow model\nThe workshop agreed to separate the two workflows.\n'
         with ZipFile(self.root / 'sources/accounts.zip', 'w') as archive:
@@ -63,17 +63,17 @@ class SemanticIntegrityTests(unittest.TestCase):
         self.bind()
         result = retrieve(self.root, self.canonical, Policy(max_chars=16000))
         receipt = next(iter(result['identities'].values()))
-        self.assertEqual(receipt['reviewer'], 'Test curator')
-        self.assertEqual(receipt['time'], '2026-11-05T12:00:00Z')
+        assert receipt['reviewer'] == 'Test curator'
+        assert receipt['time'] == '2026-11-05T12:00:00Z'
 
-    def test_invalid_identity_review_attribution_does_not_publish_generated_output(self):
+    def test_invalid_identity_review_attribution_does_not_publish_generated_output(self, subtests):
         graph = self.root / 'graph/knowledge.trig'
         original = graph.read_bytes()
         for reviewer, time in (('', '2026-11-05'), ('Reviewer', None)):
-            with self.subTest(reviewer=reviewer, time=time):
-                with self.assertRaisesRegex(ValueError, 'Invalid identity review'):
+            with subtests.test(reviewer=reviewer, time=time):
+                with pytest.raises(ValueError, match='Invalid identity review'):
                     self.bind(reviewer=reviewer, time=time)
-                self.assertEqual(graph.read_bytes(), original)
+                assert graph.read_bytes() == original
 
     def test_identity_projection_preserves_assertions_reviews_and_native_manifest(self):
         decide(
@@ -90,29 +90,27 @@ class SemanticIntegrityTests(unittest.TestCase):
         }
         self.bind()
         history = load_store(self.root / 'graph', history=True, include_notes=False)
-        self.assertEqual(fingerprint(history, self.aid), original_fingerprint)
-        self.assertEqual(inspect_assertion(history, self.aid)['status'], 'Accepted')
+        assert fingerprint(history, self.aid) == original_fingerprint
+        assert inspect_assertion(history, self.aid)['status'] == 'Accepted'
         original = next(history.quads_for_pattern(None, None, None, NamedNode(self.aid)))
-        self.assertEqual(original.subject.value, self.source_entity)
+        assert original.subject.value == self.source_entity
         projected = load_store(self.root / 'graph', include_notes=False)
-        self.assertEqual(
-            next(projected.quads_for_pattern(None, None, None, NamedNode(self.aid))).subject.value,
-            self.canonical,
+        assert (
+            next(projected.quads_for_pattern(None, None, None, NamedNode(self.aid))).subject.value
+            == self.canonical
         )
         prepared, _, _, _ = _prepare(self.root)
         header = json.loads(one(prepared, note['revision'], VOCAB + 'noteMetadata').value)
-        self.assertEqual(header['navigation_entities'], [self.canonical])
-        self.assertEqual(read_note(self.root, note['note'])['entities'], [self.source_entity])
-        self.assertTrue(all(path.read_bytes() == body for path, body in immutable.items()))
+        assert header['navigation_entities'] == [self.canonical]
+        assert read_note(self.root, note['note'])['entities'] == [self.source_entity]
+        assert all(path.read_bytes() == body for path, body in immutable.items())
 
     def test_unreviewed_identity_does_not_project_or_expose_denied_sources(self):
         self.bind(status='unreviewed')
         store = load_store(self.root / 'graph', include_notes=False)
-        self.assertFalse(identity_bindings(store))
-        self.assertEqual(
-            lookup(self.root, 'Workflow model')['candidates'][0]['id'], self.source_entity
-        )
-        self.assertFalse(lookup(self.root, 'Workflow model', scope=AccessScope())['candidates'])
+        assert not identity_bindings(store)
+        assert lookup(self.root, 'Workflow model')['candidates'][0]['id'] == self.source_entity
+        assert not lookup(self.root, 'Workflow model', scope=AccessScope())['candidates']
 
     def test_actor_free_correction_keeps_history_without_inventing_actor_or_acceptance(self):
         decide(self.root, self.aid, 'accept', reviewer='Reviewer', reason='Previous source review.')
@@ -138,22 +136,19 @@ class SemanticIntegrityTests(unittest.TestCase):
         (self.root / 'organisation/catalogue.json').write_text(json.dumps({'themes': []}))
         rebuild(self.root)
         current = retrieve(self.root, self.source_entity, Policy(max_chars=16000))
-        self.assertNotIn(self.aid, current['assertions'])
+        assert self.aid not in current['assertions']
         claim = current['assertions'][event['replacement_id']]
-        self.assertEqual(claim['predicate'], VOCAB + 'decisionAbout')
-        self.assertEqual(claim['status'], 'Unreviewed')
-        self.assertEqual(claim['origin'], 'Inferred')
-        self.assertFalse(any('person' in eid for eid in current['entities']))
-        self.assertFalse(
-            retrieve(self.root, self.source_entity, Policy(max_chars=16000, accepted_only=True))[
-                'assertions'
-            ]
-        )
+        assert claim['predicate'] == VOCAB + 'decisionAbout'
+        assert claim['status'] == 'Unreviewed'
+        assert claim['origin'] == 'Inferred'
+        assert not any('person' in eid for eid in current['entities'])
+        assert not retrieve(
+            self.root, self.source_entity, Policy(max_chars=16000, accepted_only=True)
+        )['assertions']
         history = load_store(self.root / 'graph', history=True, include_notes=False)
-        self.assertEqual(fingerprint(history, self.aid), old_fingerprint)
-        self.assertEqual(inspect_assertion(history, self.aid)['lifecycle'], 'Superseded')
-        self.assertEqual(inspect_assertion(history, self.aid)['status'], 'Accepted')
-        self.assertEqual(
-            values(history, self.aid, 'http://www.w3.org/ns/prov#wasDerivedFrom'),
-            values(history, event['replacement_id'], 'http://www.w3.org/ns/prov#wasDerivedFrom'),
+        assert fingerprint(history, self.aid) == old_fingerprint
+        assert inspect_assertion(history, self.aid)['lifecycle'] == 'Superseded'
+        assert inspect_assertion(history, self.aid)['status'] == 'Accepted'
+        assert values(history, self.aid, 'http://www.w3.org/ns/prov#wasDerivedFrom') == values(
+            history, event['replacement_id'], 'http://www.w3.org/ns/prov#wasDerivedFrom'
         )

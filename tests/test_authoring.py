@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 import json
 import subprocess
 import sys
-import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from knot.authoring import new_draft, publish_draft
 from knot.inventory import atomic_json
@@ -12,7 +14,8 @@ from knot.notes import list_notes
 from knot.retrieval import lookup
 
 
-class AuthoringTests(unittest.TestCase):
+@pytest.mark.integration
+class TestAuthoring:
     def test_defer_saves_note_and_pinned_agent_task_without_running_an_agent(self):
         answers = '\n\n\nA thought\n/done\n' + '2\ny\n'
         result = subprocess.run(
@@ -21,23 +24,22 @@ class AuthoringTests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        assert result.returncode == 0, result.stderr
         saved = json.loads(result.stdout)
-        self.assertEqual(len(list_notes(self.root)), 1)
-        self.assertEqual(saved['assertions'], [])
+        assert len(list_notes(self.root)) == 1
+        assert saved['assertions'] == []
         task = Path(saved['agent_task']).read_text()
-        self.assertIn(saved['note'], task)
-        self.assertIn(saved['revision'], task)
-        self.assertIn(saved['body_sha256'], task)
-        self.assertIn('Unreviewed', task)
-        self.assertIn('--entity', task)
-        self.assertIn('navigation.declarations', task)
-        self.assertFalse((self.root / 'graph/additions.trig').exists())
+        assert saved['note'] in task
+        assert saved['revision'] in task
+        assert saved['body_sha256'] in task
+        assert 'Unreviewed' in task
+        assert '--entity' in task
+        assert 'navigation.declarations' in task
+        assert not (self.root / 'graph/additions.trig').exists()
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
 
     def draft(self):
         eid = 'urn:knot:entity:00000000-0000-4000-8000-000000000001'
@@ -83,27 +85,27 @@ class AuthoringTests(unittest.TestCase):
     def test_publication_is_resumable_without_duplicate_note_or_assertion(self):
         path = self.draft()
         with patch('knot.authoring.publish_candidate', side_effect=OSError('Interrupted')):
-            with self.assertRaises(OSError):
+            with pytest.raises(OSError, match='Interrupted'):
                 publish_draft(self.root, path)
-        self.assertEqual(len(list_notes(self.root)), 1)
+        assert len(list_notes(self.root)) == 1
         saved = publish_draft(self.root, path)
         before = (self.root / 'graph/additions.trig').read_bytes()
         again = publish_draft(self.root, path)
-        self.assertEqual(saved['note'], again['note'])
-        self.assertEqual(len(list_notes(self.root)), 1)
-        self.assertFalse(again['assertions'][0]['created'])
-        self.assertEqual((self.root / 'graph/additions.trig').read_bytes(), before)
-        self.assertTrue(lookup(self.root, 'Learning')['candidates'])
-        self.assertIn(b'Unreviewed', before)
+        assert saved['note'] == again['note']
+        assert len(list_notes(self.root)) == 1
+        assert not again['assertions'][0]['created']
+        assert (self.root / 'graph/additions.trig').read_bytes() == before
+        assert lookup(self.root, 'Learning')['candidates']
+        assert b'Unreviewed' in before
 
     def test_bad_quote_fails_before_note_is_saved(self):
         path = self.draft()
         draft = json.loads(path.read_bytes())
         draft['relationships'][0]['quote'] = 'An invented claim'
         atomic_json(path, draft)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='match exact note text'):
             publish_draft(self.root, path)
-        self.assertEqual(list_notes(self.root), [])
+        assert list_notes(self.root) == []
 
     def test_relationships_inherit_themes_and_are_filterable_after_publish(self):
         from knot.knowledge import entries
@@ -120,15 +122,15 @@ class AuthoringTests(unittest.TestCase):
         atomic_json(path, draft)
         publish_draft(self.root, path)
         records = entries(load_store(self.root / 'graph'), themes=['learning'], kind='Thought')
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]['status'], 'Unreviewed')
-        self.assertEqual(records[0]['themes'][0]['status'], 'Unreviewed')
+        assert len(records) == 1
+        assert records[0]['status'] == 'Unreviewed'
+        assert records[0]['themes'][0]['status'] == 'Unreviewed'
 
     def test_resume_cannot_switch_dataset(self):
         path = self.draft()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='different dataset'):
             publish_draft(self.root / 'other', path)
-        self.assertFalse((self.root / 'other/notes').exists())
+        assert not (self.root / 'other/notes').exists()
 
     def test_resume_picker_selects_by_title_and_can_cancel(self):
         directory = self.root / 'drafts'
@@ -146,16 +148,16 @@ class AuthoringTests(unittest.TestCase):
             atomic_json(directory / f'{name}.json', draft)
         command = [sys.executable, '-m', 'knot.note_cli', '--data-root', str(self.root), 'resume']
         result = subprocess.run(command, input='99\n1\n10\n', text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('First thought', result.stderr)
-        self.assertIn('Second thought', result.stderr)
-        self.assertIn('Use the displayed number', result.stderr)
-        self.assertEqual(Path(json.loads(result.stdout)['draft']).name, 'Second thought.json')
+        assert result.returncode == 0, result.stderr
+        assert 'First thought' in result.stderr
+        assert 'Second thought' in result.stderr
+        assert 'Use the displayed number' in result.stderr
+        assert Path(json.loads(result.stdout)['draft']).name == 'Second thought.json'
         before = {p.name: p.read_bytes() for p in directory.iterdir()}
         result = subprocess.run(command, input='\n', text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(before, {p.name: p.read_bytes() for p in directory.iterdir()})
-        self.assertEqual(list_notes(self.root), [])
+        assert result.returncode == 0, result.stderr
+        assert before == {p.name: p.read_bytes() for p in directory.iterdir()}
+        assert list_notes(self.root) == []
 
     def test_resume_without_drafts_is_helpful(self):
         result = subprocess.run(
@@ -164,8 +166,8 @@ class AuthoringTests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('No drafts found', result.stderr)
+        assert result.returncode == 0, result.stderr
+        assert 'No drafts found' in result.stderr
 
     def test_skipping_organisation_opens_menu_without_guided_prompts(self):
         result = subprocess.run(
@@ -174,10 +176,10 @@ class AuthoringTests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn('Find a related note by title or text:', result.stderr)
-        self.assertFalse(json.loads(result.stdout)['published'])
-        self.assertNotIn('knot view', result.stderr)
+        assert result.returncode == 0, result.stderr
+        assert 'Find a related note by title or text:' not in result.stderr
+        assert not json.loads(result.stdout)['published']
+        assert 'knot view' not in result.stderr
 
     def test_skipping_themes_preserves_selection_and_review_is_readable(self):
         (self.root / 'organisation').mkdir()
@@ -191,15 +193,15 @@ class AuthoringTests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        assert result.returncode == 0, result.stderr
         draft = json.loads(Path(json.loads(result.stdout)['draft']).read_text())
-        self.assertEqual(
-            draft['metadata']['navigation']['themes'], [{'id': 'learning', 'label': 'Learning'}]
-        )
+        assert draft['metadata']['navigation']['themes'] == [
+            {'id': 'learning', 'label': 'Learning'}
+        ]
         review = result.stderr.split('Review your note')[-1]
-        self.assertIn('Themes: Learning', review)
-        self.assertIn('First paragraph.\n\nSecond paragraph.', review)
-        self.assertNotIn('"metadata":', review)
+        assert 'Themes: Learning' in review
+        assert 'First paragraph.\n\nSecond paragraph.' in review
+        assert '"metadata":' not in review
 
     def test_full_cli_can_review_save_and_resume(self):
         answers = '\n\n\nA thought\n/done\n' + '3\n9\ny\n'
@@ -209,10 +211,10 @@ class AuthoringTests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('knot view', result.stderr)
+        assert result.returncode == 0, result.stderr
+        assert 'knot view' in result.stderr
         saved = json.loads(result.stdout)
-        self.assertEqual(len(list_notes(self.root)), 1)
+        assert len(list_notes(self.root)) == 1
         result = subprocess.run(
             [
                 sys.executable,
@@ -227,9 +229,9 @@ class AuthoringTests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['note'], saved['note'])
-        self.assertIn('knot view', result.stderr)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)['note'] == saved['note']
+        assert 'knot view' in result.stderr
 
     def test_guided_cli_selects_theme_link_and_creates_entity(self):
         from knot.knowledge import TYPES
@@ -252,8 +254,8 @@ class AuthoringTests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        assert result.returncode == 0, result.stderr
         saved = read_note(self.root, json.loads(result.stdout)['note'])
-        self.assertEqual(saved['navigation']['themes'][0]['id'], 'learning')
-        self.assertEqual(saved['navigation']['links'][0]['note'], target['note'])
-        self.assertEqual(saved['navigation']['declarations'][0]['type'], 'Concept')
+        assert saved['navigation']['themes'][0]['id'] == 'learning'
+        assert saved['navigation']['links'][0]['note'] == target['note']
+        assert saved['navigation']['declarations'][0]['type'] == 'Concept'

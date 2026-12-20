@@ -1,9 +1,10 @@
+from __future__ import annotations
+
 import copy
-import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pyoxigraph import Store
 
 from knot.inventory import digest
@@ -12,11 +13,11 @@ from knot.provenance import MAX_DERIVATION_DEPTH, source_pin, validate_derivatio
 from knot.rdf import VOCAB, Dataset
 
 
-class ProvenanceTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+@pytest.mark.integration
+class TestProvenance:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
 
     def source(self, text='First line.\nλ🙂 Exact evidence.\n', *, transcription=False):
         self.root.joinpath('sources').mkdir(exist_ok=True)
@@ -41,16 +42,16 @@ class ProvenanceTests(unittest.TestCase):
         revision, text = self.source()
         quote = 'λ🙂 Exact evidence.'
         pin = source_pin(self.root, revision, quote, text.index(quote))
-        self.assertEqual(pin['quote'], quote)
-        self.assertEqual(pin['character_offset'], 12)
-        self.assertEqual(pin['start_line'], 2)
-        self.assertEqual(pin['sha256'], digest(text.encode()))
-        self.assertEqual(pin['text_sha256'], pin['sha256'])
+        assert pin['quote'] == quote
+        assert pin['character_offset'] == 12
+        assert pin['start_line'] == 2
+        assert pin['sha256'] == digest(text.encode())
+        assert pin['text_sha256'] == pin['sha256']
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         validate_sources(self.root, [pin])
-        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
+        assert before == {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
-    def test_structure_rejects_unknown_fields_bad_hashes_and_boolean_offsets(self):
+    def test_structure_rejects_unknown_fields_bad_hashes_and_boolean_offsets(self, subtests):
         revision, text = self.source()
         pin = source_pin(self.root, revision, 'Exact evidence.', text.index('Exact'))
         derivation = {
@@ -61,31 +62,31 @@ class ProvenanceTests(unittest.TestCase):
         validate_derivation(None)
         validate_derivation(derivation)
         invalid = [
-            {},
-            {**derivation, 'method': 'verified_fact'},
-            {**derivation, 'qualification': ' '},
-            {**derivation, 'extra': 'ignored'},
-            {**derivation, 'sources': []},
-            {**derivation, 'sources': 'not a list'},
+            ({}, 'derivation metadata'),
+            ({**derivation, 'method': 'verified_fact'}, 'derivation method'),
+            ({**derivation, 'qualification': ' '}, 'explicit qualification'),
+            ({**derivation, 'extra': 'ignored'}, 'derivation metadata'),
+            ({**derivation, 'sources': []}, 'list of source pins'),
+            ({**derivation, 'sources': 'not a list'}, 'list of source pins'),
         ]
-        for field, value in (
-            ('revision', 'relative'),
-            ('sha256', 'f' * 63),
-            ('text_sha256', None),
-            ('quote', ''),
-            ('character_offset', True),
-            ('character_offset', -1),
-            ('start_line', 0),
-            ('start_line', 1.0),
-            ('ignored', 'value'),
+        for field, value, reason in (
+            ('revision', 'relative', 'IRI'),
+            ('sha256', 'f' * 63, 'SHA-256'),
+            ('text_sha256', None, 'SHA-256'),
+            ('quote', '', 'nonempty quotation'),
+            ('character_offset', True, 'Unicode offsets'),
+            ('character_offset', -1, 'Unicode offsets'),
+            ('start_line', 0, 'one-based lines'),
+            ('start_line', 1.0, 'one-based lines'),
+            ('ignored', 'value', 'source fields'),
         ):
-            invalid.append({**derivation, 'sources': [{**pin, field: value}]})
+            invalid.append(({**derivation, 'sources': [{**pin, field: value}]}, reason))
         with patch.object(Path, 'read_bytes', side_effect=AssertionError('Structural check read')):
-            for value in invalid:
-                with self.subTest(value=value), self.assertRaises(ValueError):
+            for value, reason in invalid:
+                with subtests.test(value=value), pytest.raises(ValueError, match=reason):
                     validate_derivation(value)
 
-    def test_rejects_paraphrase_wrong_offset_wrong_line_and_wrong_hash(self):
+    def test_rejects_paraphrase_wrong_offset_wrong_line_and_wrong_hash(self, subtests):
         revision, text = self.source()
         pin = source_pin(self.root, revision, 'Exact evidence.', text.index('Exact'))
         for field, value in (
@@ -95,22 +96,22 @@ class ProvenanceTests(unittest.TestCase):
             ('sha256', '0' * 64),
             ('text_sha256', '0' * 64),
         ):
-            with self.subTest(field=field), self.assertRaises(ValueError):
+            with subtests.test(field=field), pytest.raises(ValueError, match='Provenance'):
                 validate_sources(self.root, [{**pin, field: value}])
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='exact source offset'):
             source_pin(self.root, revision, 'A clear paraphrase.', 0)
 
     def test_snapshot_and_transcription_hashes_are_independently_pinned(self):
         revision, text = self.source(transcription=True)
         pin = source_pin(self.root, revision, 'Exact evidence.', text.index('Exact'))
-        self.assertNotEqual(pin['sha256'], pin['text_sha256'])
+        assert pin['sha256'] != pin['text_sha256']
         validate_sources(self.root, [pin])
         self.root.joinpath('sources/transcription.md').write_text('Changed transcription.')
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='ChangedFile'):
             validate_sources(self.root, [pin])
         self.root.joinpath('sources/transcription.md').write_bytes(text.encode())
         self.root.joinpath('sources/original.rmdoc').write_bytes(b'Changed source')
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='ChangedFile'):
             validate_sources(self.root, [pin])
 
     def test_native_historical_revision_survives_a_new_head(self):
@@ -119,15 +120,15 @@ class ProvenanceTests(unittest.TestCase):
         )
         latest = save_note(self.root, first['note'], 'New version.', expected=first['revision'])
         pin = source_pin(self.root, first['revision'], 'Exact evidence.', 12)
-        self.assertEqual(pin['sha256'], first['body_sha256'])
-        self.assertNotEqual(pin['sha256'], latest['body_sha256'])
-        self.assertEqual(pin['start_line'], 2)
+        assert pin['sha256'] == first['body_sha256']
+        assert pin['sha256'] != latest['body_sha256']
+        assert pin['start_line'] == 2
         validate_sources(self.root, [pin])
 
     def test_unpublished_native_revision_is_not_a_source(self):
         note = create_note(self.root, 'Exact evidence.')
         unknown = 'urn:knot:note-revision:' + '0' * 64
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Unavailable note revision'):
             source_pin(self.root, unknown, note['body'], 0)
 
     def test_supplied_store_is_an_access_boundary_and_is_not_expanded(self):
@@ -135,16 +136,16 @@ class ProvenanceTests(unittest.TestCase):
         pin = source_pin(self.root, note['revision'], note['body'], 0)
         allowed = Store()
         with patch('knot.note_sources.add_note_sources', side_effect=AssertionError('Denied read')):
-            with self.assertRaises(ValueError):
+            with pytest.raises(ValueError, match='Unavailable native provenance source'):
                 validate_sources(self.root, [pin], store=allowed)
-        self.assertEqual(len(allowed), 0)
+        assert len(allowed) == 0
 
     def test_multiple_spans_from_one_source_do_not_require_duplicate_revisions(self):
         revision, text = self.source()
         first = source_pin(self.root, revision, 'First line.', 0)
         second = source_pin(self.root, revision, 'Exact evidence.', text.index('Exact'))
         validate_sources(self.root, [first, second])
-        self.assertEqual(first['revision'], second['revision'])
+        assert first['revision'] == second['revision']
 
     def test_nested_derivation_checks_the_original_and_detects_cycles(self):
         revision, text = self.source()
@@ -174,15 +175,13 @@ class ProvenanceTests(unittest.TestCase):
         from knot.retrieval import _Evidence
 
         with patch.object(_Evidence, 'revision', side_effect=lambda key, **kwargs: answers[key]):
-            self.assertEqual(
-                validate_sources(self.root, [derived], store=Store()), [source['sha256']]
-            )
+            assert validate_sources(self.root, [derived], store=Store()) == [source['sha256']]
             answers[revision][1]['sha256'] = '0' * 64
-            with self.assertRaises(ValueError):
+            with pytest.raises(ValueError, match='source hash'):
                 validate_sources(self.root, [derived], store=Store())
             answers[revision][1]['sha256'] = source['sha256']
             derivation['sources'] = [copy.deepcopy(derived)]
-            with self.assertRaisesRegex(ValueError, 'Cycl'):
+            with pytest.raises(ValueError, match='Cycl'):
                 validate_sources(self.root, [derived], store=Store())
 
     def test_retrieval_reader_shares_revision_budget_and_does_not_read_excess_sources(self):
@@ -201,10 +200,10 @@ class ProvenanceTests(unittest.TestCase):
             return original(path)
 
         with patch.object(Path, 'read_bytes', guarded):
-            with self.assertRaisesRegex(ValueError, 'SourceRevisionBudget'):
+            with pytest.raises(ValueError, match='SourceRevisionBudget'):
                 validate_sources(self.root, pins, reader=reader)
-        self.assertEqual(len(reader.attempted), 2)
-        self.assertNotIn(notes[-1]['revision'], reader.cache)
+        assert len(reader.attempted) == 2
+        assert notes[-1]['revision'] not in reader.cache
 
     def test_shared_reader_reuses_verified_source_bytes_and_returns_leaf_accounts(self):
         from knot.retrieval import _Evidence, _prepare
@@ -216,9 +215,9 @@ class ProvenanceTests(unittest.TestCase):
         first = validate_sources(self.root, [pin], reader=reader)
         with patch.object(Path, 'read_bytes', side_effect=AssertionError('Verified source reread')):
             second = validate_sources(self.root, [pin, pin], reader=reader)
-        self.assertEqual(first, [note['body_sha256']])
-        self.assertEqual(first, second)
-        with self.assertRaisesRegex(ValueError, 'eligible store'):
+        assert first == [note['body_sha256']]
+        assert first == second
+        with pytest.raises(ValueError, match='eligible store'):
             validate_sources(self.root, [pin], store=Store(), reader=reader)
 
     def test_deep_derivation_fails_explicitly_before_python_recursion_limit(self):
@@ -248,14 +247,12 @@ class ProvenanceTests(unittest.TestCase):
             pins.append(pin)
             previous = pin
         with patch.object(_Evidence, 'revision', side_effect=lambda key, **kwargs: answers[key]):
-            self.assertEqual(
-                validate_sources(self.root, [pins[-2]], store=Store()), [pins[0]['sha256']]
-            )
-            with self.assertRaisesRegex(ValueError, 'maximum depth'):
+            assert validate_sources(self.root, [pins[-2]], store=Store()) == [pins[0]['sha256']]
+            with pytest.raises(ValueError, match='maximum depth'):
                 validate_sources(self.root, [pin], store=Store())
             # Ascending inputs cache each ancestor before its descendants. The
             # same depth bound must hold regardless of this traversal order.
-            with self.assertRaisesRegex(ValueError, 'maximum depth'):
+            with pytest.raises(ValueError, match='maximum depth'):
                 validate_sources(self.root, pins, store=Store())
 
     def test_scoped_closure_uses_the_same_input_edge_boundary(self):
@@ -287,10 +284,6 @@ class ProvenanceTests(unittest.TestCase):
                 side_effect=lambda root, note, rev, **kw: saved[rev],
             ),
         ):
-            self.assertEqual(curated_scope(self.root, boundary), boundary)
-            with self.assertRaisesRegex(ValueError, '32 input edges'):
+            assert curated_scope(self.root, boundary) == boundary
+            with pytest.raises(ValueError, match='32 input edges'):
                 curated_scope(self.root, beyond)
-
-
-if __name__ == '__main__':
-    unittest.main()

@@ -1,11 +1,11 @@
+from __future__ import annotations
+
 import io
 import json
-import tempfile
-import unittest
 from html.parser import HTMLParser
-from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pyoxigraph import NamedNode, RdfFormat
 from pyvis.network import Network
 from retrieval_fixture import SEED, WORK, make_fixture
@@ -36,11 +36,11 @@ class EmbeddedNotes(HTMLParser):
             self.body += data
 
 
-class CuratedViewerTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+@pytest.mark.integration
+class TestCuratedViewer:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         make_fixture(self.root)
         self.original = create_note(
             self.root,
@@ -75,17 +75,17 @@ class CuratedViewerTests(unittest.TestCase):
     def test_shared_note_is_embedded_once_with_readable_body_and_original_evidence(self):
         saved = self.note()
         result = self.export(SEED, WORK)
-        self.assertEqual(set(result['notes']), {saved['note']})
-        self.assertEqual(result['entities'], {SEED: [saved['note']], WORK: [saved['note']]})
+        assert set(result['notes']) == {saved['note']}
+        assert result['entities'] == {SEED: [saved['note']], WORK: [saved['note']]}
         note = result['notes'][saved['note']]
-        self.assertEqual(note['body'], saved['body'])
-        self.assertEqual(note['revision'], saved['revision'])
-        self.assertEqual(note['author'], 'Codex')
-        self.assertEqual(note['qualification'], self.derivation['qualification'])
-        self.assertEqual(note['sources'][0]['quote'], self.original['body'])
-        self.assertEqual(note['sources'][0]['snapshot'], self.original['body_path'])
-        self.assertEqual(note['sources'][0]['revision'], self.original['revision'])
-        self.assertEqual(note['sources'][0]['start_line'], 1)
+        assert note['body'] == saved['body']
+        assert note['revision'] == saved['revision']
+        assert note['author'] == 'Codex'
+        assert note['qualification'] == self.derivation['qualification']
+        assert note['sources'][0]['quote'] == self.original['body']
+        assert note['sources'][0]['snapshot'] == self.original['body_path']
+        assert note['sources'][0]['revision'] == self.original['revision']
+        assert note['sources'][0]['start_line'] == 1
 
     def test_only_current_curated_heads_are_exported(self):
         first = self.note()
@@ -97,14 +97,14 @@ class CuratedViewerTests(unittest.TestCase):
             agent='Codex',
         )
         note = self.export(SEED)['notes'][first['note']]
-        self.assertEqual(note['revision'], latest['revision'])
-        self.assertEqual(note['body'], latest['body'])
+        assert note['revision'] == latest['revision']
+        assert note['body'] == latest['body']
 
     def test_unassociated_notes_and_entities_outside_export_are_not_added(self):
         self.note(entities=[])
         self.note(entities=[WORK])
         result = self.export(SEED)
-        self.assertEqual(result, {'notes': {}, 'entities': {}})
+        assert result == {'notes': {}, 'entities': {}}
 
     def test_same_label_does_not_create_a_note_association(self):
         data = Dataset()
@@ -112,7 +112,7 @@ class CuratedViewerTests(unittest.TestCase):
         (self.root / 'graph/other.trig').write_text(data.text())
         self.note(entities=[SEED])
         result = self.export('urn:project:unrelated')
-        self.assertFalse(result['notes'])
+        assert not result['notes']
 
     def test_accepted_identity_projection_is_used_for_associations(self):
         saved = self.note(entities=[SEED])
@@ -133,12 +133,12 @@ class CuratedViewerTests(unittest.TestCase):
         data.add(saved['revision'], VOCAB + 'noteMetadata', json.dumps(header), literal=True)
         store.load(input=data.text().encode(), format=RdfFormat.TRIG)
         result = curated_notes(self.root, store, [SEED, WORK])
-        self.assertEqual(result['entities'], {WORK: [saved['note']]})
+        assert result['entities'] == {WORK: [saved['note']]}
 
     def test_corrupt_original_is_not_presented_as_verified_curated_context(self):
         self.note()
         (self.root / self.original['body_path']).write_text('Changed original')
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='ChangedFile'):
             self.export(SEED)
 
     def test_note_json_preserves_hostile_text_without_creating_html(self):
@@ -151,9 +151,9 @@ class CuratedViewerTests(unittest.TestCase):
         write_view(network, output, notes=payload)
         parser = EmbeddedNotes()
         parser.feed(output.read_text())
-        self.assertEqual(json.loads(parser.body)['notes'][saved['note']]['body'], body)
-        self.assertNotIn('</script>', parser.body)
-        self.assertIn('window.injected=true', parser.body)
+        assert json.loads(parser.body)['notes'][saved['note']]['body'] == body
+        assert '</script>' not in parser.body
+        assert 'window.injected=true' in parser.body
 
     def test_note_links_connect_free_writing_to_an_associated_entity(self):
         target = self.note()
@@ -177,22 +177,22 @@ class CuratedViewerTests(unittest.TestCase):
         network = Network(directed=True)
         add_note_navigation(network, payload, {})
         by_id = {n['id']: n for n in network.nodes}
-        self.assertEqual(by_id[first['note']]['role'], 'note')
-        self.assertIn(isolated['note'], by_id)
-        self.assertEqual(payload['notes'][first['note']]['body'], first['body'])
+        assert by_id[first['note']]['role'] == 'note'
+        assert isolated['note'] in by_id
+        assert payload['notes'][first['note']]['body'] == first['body']
         links = [e for e in network.edges if e['from'] == first['note']]
-        self.assertEqual(len(links), 1)
-        self.assertEqual(links[0]['to'], target['note'])
-        self.assertEqual(links[0]['detail']['rationale'], 'Offers a possible answer, not proof.')
-        self.assertNotIn('status', links[0])
-        self.assertTrue(any(e['from'] == target['note'] and e['to'] == SEED for e in network.edges))
-        self.assertFalse(any(e['from'] == first['note'] and e['to'] == SEED for e in network.edges))
+        assert len(links) == 1
+        assert links[0]['to'] == target['note']
+        assert links[0]['detail']['rationale'] == 'Offers a possible answer, not proof.'
+        assert 'status' not in links[0]
+        assert any(e['from'] == target['note'] and e['to'] == SEED for e in network.edges)
+        assert not any(e['from'] == first['note'] and e['to'] == SEED for e in network.edges)
 
         focused = Network(directed=True)
         included = add_note_navigation(focused, payload, {}, focus=target['title'])
-        self.assertIn(first['note'], included)
-        self.assertIn(target['note'], included)
-        self.assertNotIn(isolated['note'], included)
+        assert first['note'] in included
+        assert target['note'] in included
+        assert isolated['note'] not in included
 
     def test_note_only_dataset_exports_without_claims(self):
         root = self.root / 'only-notes'
@@ -207,9 +207,9 @@ class CuratedViewerTests(unittest.TestCase):
         ):
             main()
         network = export.call_args.args[0]
-        self.assertEqual([n['id'] for n in network.nodes], [note['note']])
-        self.assertEqual(network.edges, [])
-        self.assertIn('Free writing survives without triples.', output.read_text())
+        assert [n['id'] for n in network.nodes] == [note['note']]
+        assert network.edges == []
+        assert 'Free writing survives without triples.' in output.read_text()
 
     def test_accepted_only_export_does_not_promote_note_links(self):
         self.note()
@@ -231,9 +231,5 @@ class CuratedViewerTests(unittest.TestCase):
         ):
             main()
         network = export.call_args.args[0]
-        self.assertFalse(any(e.get('navigation') for e in network.edges))
-        self.assertFalse(any(n.get('role') == 'note' for n in network.nodes))
-
-
-if __name__ == '__main__':
-    unittest.main()
+        assert not any(e.get('navigation') for e in network.edges)
+        assert not any(n.get('role') == 'note' for n in network.nodes)

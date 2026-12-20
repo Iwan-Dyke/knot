@@ -4,8 +4,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,11 +17,10 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.integration
-class VisualThemeCommandTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+class TestVisualThemeCommand:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.base = tmp_path
         self.config = self.base / 'settings/config.json'
         self.env = {
             **os.environ,
@@ -41,31 +38,31 @@ class VisualThemeCommandTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(result.returncode == 0, ok, result.stderr)
-        self.assertNotIn('Traceback', result.stderr)
+        assert (result.returncode == 0) == ok, result.stderr
+        assert 'Traceback' not in result.stderr
         return result
 
     def test_selection_before_dataset_setup_survives_dataset_switches_and_overrides(self):
         listed = json.loads(self.cli('theme', 'list').stdout)
-        self.assertEqual(listed['selected'], 'matrix')
-        self.assertEqual(listed['themes'], ['matrix', 'midnight', 'paper'])
-        self.assertFalse(self.config.exists())
+        assert listed['selected'] == 'matrix'
+        assert listed['themes'] == ['matrix', 'midnight', 'paper']
+        assert not self.config.exists()
         self.cli('theme', 'use', 'paper')
         self.cli('list', ok=False)
         for name in ('one', 'two'):
             self.cli('dataset', 'init', self.base / name)
             config = json.loads(self.config.read_text())
-            self.assertEqual(config['visual_theme'], 'paper')
-            self.assertEqual(config['data_root'], str(self.base / name))
+            assert config['visual_theme'] == 'paper'
+            assert config['data_root'] == str(self.base / name)
         create_note(self.base / 'two', 'A synthetic thought.')
         output = self.base / 'view.html'
         self.cli('view', '--no-open', '--output', output)
-        self.assertIn('--background: #faf8f3;', output.read_text())
+        assert '--background: #faf8f3;' in output.read_text()
         self.cli('view', '--no-open', '--visual-theme', 'midnight', '--output', output)
-        self.assertIn('--background: #111827;', output.read_text())
-        self.assertEqual(json.loads(self.config.read_text())['visual_theme'], 'paper')
+        assert '--background: #111827;' in output.read_text()
+        assert json.loads(self.config.read_text())['visual_theme'] == 'paper'
         self.cli('theme', 'use', 'matrix')
-        self.assertEqual(json.loads(self.cli('theme', 'show').stdout)['selected'], 'matrix')
+        assert json.loads(self.cli('theme', 'show').stdout)['selected'] == 'matrix'
 
     def test_dropped_css_is_discovered_and_used_for_page_and_canvas(self):
         folder = self.config.parent / 'themes'
@@ -77,10 +74,10 @@ class VisualThemeCommandTests(unittest.TestCase):
                 --accepted: #abcdef; --font-graph: serif; }
         """)
         listed = json.loads(self.cli('theme', 'list').stdout)
-        self.assertEqual(Path(listed['directory']), folder)
-        self.assertIn('ocean', listed['themes'])
+        assert Path(listed['directory']) == folder
+        assert 'ocean' in listed['themes']
         self.cli('theme', 'use', 'ocean')
-        self.assertEqual(json.loads(self.config.read_text())['visual_theme'], 'ocean')
+        assert json.loads(self.config.read_text())['visual_theme'] == 'ocean'
         network = Network(directed=True, cdn_resources='in_line')
         add_claim(
             network,
@@ -99,10 +96,10 @@ class VisualThemeCommandTests(unittest.TestCase):
             from knot.presentation.styles import selected_theme
 
             write_view(network, self.base / 'view.html', visual_theme=selected_theme())
-        self.assertEqual(network.bgcolor, '#123456')
-        self.assertEqual(network.get_node('a')['color']['background'], '#345678')
-        self.assertEqual(network.get_node('a')['font']['face'], 'serif')
-        self.assertEqual(network.edges[0]['color'], '#abcdef')
+        assert network.bgcolor == '#123456'
+        assert network.get_node('a')['color']['background'] == '#345678'
+        assert network.get_node('a')['font']['face'] == 'serif'
+        assert network.edges[0]['color'] == '#abcdef'
 
     def test_external_theme_path_is_saved_absolute_and_invalid_choice_preserves_config(self):
         path = self.base / 'external.json'
@@ -112,15 +109,13 @@ class VisualThemeCommandTests(unittest.TestCase):
             )
         )
         self.cli('theme', 'use', 'external.json')
-        self.assertEqual(json.loads(self.config.read_text())['visual_theme'], str(path))
+        assert json.loads(self.config.read_text())['visual_theme'] == str(path)
         outside = self.base / 'elsewhere'
         outside.mkdir()
-        self.assertEqual(
-            json.loads(self.cli('theme', 'show', cwd=outside).stdout)['selected'], str(path)
-        )
+        assert json.loads(self.cli('theme', 'show', cwd=outside).stdout)['selected'] == str(path)
         before = self.config.read_bytes()
         self.cli('theme', 'use', 'does-not-exist', ok=False)
-        self.assertEqual(self.config.read_bytes(), before)
+        assert self.config.read_bytes() == before
         path.unlink()
         self.cli('theme', 'show', ok=False)
         self.cli('theme', 'use', 'matrix')
@@ -130,15 +125,15 @@ class VisualThemeCommandTests(unittest.TestCase):
         before = self.config.read_bytes()
         self.cli('theme', 'create', 'personal', '--from', 'midnight')
         path = self.config.parent / 'themes/personal.css'
-        self.assertIn('--background: #111827;', path.read_text())
-        self.assertEqual(self.config.read_bytes(), before)
+        assert '--background: #111827;' in path.read_text()
+        assert self.config.read_bytes() == before
         original = path.read_bytes()
         self.cli('theme', 'create', 'personal', ok=False)
         self.cli('theme', 'create', '../escape', ok=False)
         self.cli('theme', 'create', 'matrix', ok=False)
-        self.assertEqual(path.read_bytes(), original)
+        assert path.read_bytes() == original
         self.cli('theme', 'use', 'personal')
-        self.assertEqual(json.loads(self.config.read_text())['visual_theme'], 'personal')
+        assert json.loads(self.config.read_text())['visual_theme'] == 'personal'
 
     def test_builtin_names_are_reserved_and_css_wins_over_json_in_user_folder(self):
         folder = self.config.parent / 'themes'
@@ -157,14 +152,12 @@ class VisualThemeCommandTests(unittest.TestCase):
         with patch.dict(os.environ, self.env):
             from knot.presentation.styles import load_theme
 
-            self.assertEqual(load_theme('matrix')['colors']['background'], '#020a02')
-            self.assertEqual(load_theme('custom')['colors']['background'], '#123456')
+            assert load_theme('matrix')['colors']['background'] == '#020a02'
+            assert load_theme('custom')['colors']['background'] == '#123456'
         self.cli('theme', 'use', folder / 'matrix.css')
-        self.assertEqual(
-            json.loads(self.config.read_text())['visual_theme'], str(folder / 'matrix.css')
-        )
+        assert json.loads(self.config.read_text())['visual_theme'] == str(folder / 'matrix.css')
 
-    def test_invalid_css_and_corrupt_config_do_not_replace_settings(self):
+    def test_invalid_css_and_corrupt_config_do_not_replace_settings(self, subtests):
         self.cli('theme', 'use', 'paper')
         before = self.config.read_bytes()
         path = self.base / 'invalid.css'
@@ -178,10 +171,10 @@ class VisualThemeCommandTests(unittest.TestCase):
             ':root { --accent: #123456; --accent: #abcdef; }',
             ':root { --accent: #123456; } </style><script>alert(1)</script>',
         ):
-            with self.subTest(css=css):
+            with subtests.test(css=css):
                 path.write_text(css)
                 self.cli('theme', 'use', path, ok=False)
-                self.assertEqual(self.config.read_bytes(), before)
+                assert self.config.read_bytes() == before
         self.config.write_text('{broken')
         self.cli('theme', 'use', 'matrix', ok=False)
-        self.assertEqual(self.config.read_text(), '{broken')
+        assert self.config.read_text() == '{broken'

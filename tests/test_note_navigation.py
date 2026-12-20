@@ -1,18 +1,19 @@
+from __future__ import annotations
+
 import json
-import tempfile
-import unittest
-from pathlib import Path
+
+import pytest
 
 from knot.notes import create_note, read_note, save_note
 from knot.query import load_store
 from knot.retrieval import lookup
 
 
-class NavigationTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+@pytest.mark.integration
+class TestNavigation:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         (self.root / 'organisation').mkdir()
         (self.root / 'organisation/catalogue.json').write_text(
             json.dumps({'themes': [{'id': 'learning', 'label': 'Learning', 'keywords': []}]})
@@ -21,7 +22,7 @@ class NavigationTests(unittest.TestCase):
     def test_add_first_link_to_note_without_navigation(self):
         first = create_note(self.root, 'Original writing', title='Original')
         target = create_note(self.root, 'Related writing')
-        self.assertNotIn('navigation', first)
+        assert 'navigation' not in first
         nav = {
             'themes': [],
             'links': [{'note': target['note'], 'reason': 'Related idea'}],
@@ -35,10 +36,10 @@ class NavigationTests(unittest.TestCase):
             navigation=nav,
             agent='Test',
         )
-        self.assertEqual(saved['navigation'], nav)
-        self.assertEqual(saved['body_sha256'], first['body_sha256'])
-        self.assertEqual(saved['parent'], first['revision'])
-        self.assertEqual(read_note(self.root, first['note'], revision=first['revision']), first)
+        assert saved['navigation'] == nav
+        assert saved['body_sha256'] == first['body_sha256']
+        assert saved['parent'] == first['revision']
+        assert read_note(self.root, first['note'], revision=first['revision']) == first
         again = save_note(
             self.root,
             first['note'],
@@ -47,7 +48,7 @@ class NavigationTests(unittest.TestCase):
             navigation=nav,
             agent='Test',
         )
-        self.assertEqual(again['revision'], saved['revision'])
+        assert again['revision'] == saved['revision']
 
     def test_navigation_survives_edits_and_projects_real_links(self):
         target = create_note(self.root, 'Earlier thought', title='Earlier')
@@ -60,17 +61,16 @@ class NavigationTests(unittest.TestCase):
         second = save_note(
             self.root, first['note'], 'New thinking revised', expected=first['revision']
         )
-        self.assertEqual(second['navigation'], navigation)
-        self.assertEqual(
-            read_note(self.root, first['note'], revision=first['revision'])['body'], 'New thinking'
+        assert second['navigation'] == navigation
+        assert (
+            read_note(self.root, first['note'], revision=first['revision'])['body']
+            == 'New thinking'
         )
         store = load_store(self.root / 'graph')
-        self.assertTrue(
-            bool(
-                store.query(
-                    f'ASK {{ GRAPH <urn:knot:notes> {{ <{first["note"]}> '
-                    f'<urn:knot:vocab:linkedNote> <{target["note"]}> }} }}'
-                )
+        assert bool(
+            store.query(
+                f'ASK {{ GRAPH <urn:knot:notes> {{ <{first["note"]}> '
+                f'<urn:knot:vocab:linkedNote> <{target["note"]}> }} }}'
             )
         )
         cleared = save_note(
@@ -80,7 +80,7 @@ class NavigationTests(unittest.TestCase):
             expected=second['revision'],
             navigation={'themes': [], 'links': [], 'declarations': []},
         )
-        self.assertEqual(cleared['navigation']['themes'], [])
+        assert cleared['navigation']['themes'] == []
 
     def test_first_link_preserves_curated_derivation(self):
         from knot.provenance import source_pin
@@ -112,10 +112,10 @@ class NavigationTests(unittest.TestCase):
             navigation=nav,
             agent='Test',
         )
-        self.assertEqual(saved['derivation'], first['derivation'])
-        self.assertEqual(saved['body_sha256'], first['body_sha256'])
-        self.assertEqual(saved['schema_version'], 4)
-        self.assertEqual(read_note(self.root, source['note'])['revision'], source['revision'])
+        assert saved['derivation'] == first['derivation']
+        assert saved['body_sha256'] == first['body_sha256']
+        assert saved['schema_version'] == 4
+        assert read_note(self.root, source['note'])['revision'] == source['revision']
 
     def test_declared_entities_are_searchable_and_reusable(self):
         eid = 'urn:knot:entity:00000000-0000-4000-8000-000000000001'
@@ -131,13 +131,13 @@ class NavigationTests(unittest.TestCase):
             'Test concept is useful.',
             navigation={'themes': [], 'links': [], 'declarations': [declared]},
         )
-        self.assertIn(eid, [c['id'] for c in lookup(self.root, 'Test concept')['candidates']])
+        assert eid in [c['id'] for c in lookup(self.root, 'Test concept')['candidates']]
         second = create_note(self.root, 'Another thought', entities=[eid])
-        self.assertEqual(second['entities'], [eid])
-        self.assertEqual(first['schema_version'], 4)
+        assert second['entities'] == [eid]
+        assert first['schema_version'] == 4
 
     def test_invalid_navigation_writes_nothing(self):
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='existing theme'):
             create_note(
                 self.root,
                 'Text',
@@ -147,4 +147,4 @@ class NavigationTests(unittest.TestCase):
                     'declarations': [],
                 },
             )
-        self.assertFalse((self.root / 'notes').exists())
+        assert not (self.root / 'notes').exists()

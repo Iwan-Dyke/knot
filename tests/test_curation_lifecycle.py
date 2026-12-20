@@ -1,8 +1,8 @@
-import copy
-import tempfile
-import unittest
-from pathlib import Path
+from __future__ import annotations
 
+import copy
+
+import pytest
 from pyoxigraph import NamedNode
 
 from knot.curation import prepare_candidate, publish_candidate
@@ -14,11 +14,11 @@ from knot.retrieval import Policy, retrieve
 from knot.review import decide, fingerprint, inspect_assertion, read_events
 
 
-class CurationLifecycleTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+@pytest.mark.integration
+class TestCurationLifecycle:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         self.policy = Policy(max_chars=40000, max_passages=8)
 
     def files(self):
@@ -79,7 +79,7 @@ class CurationLifecycleTests(unittest.TestCase):
             qualification='A reported proposal, not evidence of implementation.',
             kind='Idea',
         )
-        self.assertEqual(self.assertions(), set())
+        assert self.assertions() == set()
         candidate = self.candidate(
             'engineering-plan',
             'proposed',
@@ -89,14 +89,12 @@ class CurationLifecycleTests(unittest.TestCase):
         )
         publish_candidate(self.root, candidate)
         response = retrieve(self.root, candidate['subject']['id'], self.policy)
-        self.assertEqual(response['assertions'][candidate['id']]['status'], 'Unreviewed')
-        self.assertEqual(response['assertions'][candidate['id']]['predicate'], VOCAB + 'proposed')
-        self.assertFalse(
-            retrieve(self.root, candidate['subject']['id'], Policy(accepted_only=True))[
-                'assertions'
-            ]
-        )
-        self.assertEqual(read_events(self.root), [])
+        assert response['assertions'][candidate['id']]['status'] == 'Unreviewed'
+        assert response['assertions'][candidate['id']]['predicate'] == VOCAB + 'proposed'
+        assert not retrieve(self.root, candidate['subject']['id'], Policy(accepted_only=True))[
+            'assertions'
+        ]
+        assert read_events(self.root) == []
         before = fingerprint(load_store(self.root / 'graph', history=True), candidate['id'])
         decide(
             self.root,
@@ -108,19 +106,17 @@ class CurationLifecycleTests(unittest.TestCase):
         accepted = retrieve(
             self.root, candidate['subject']['id'], Policy(accepted_only=True, max_chars=40000)
         )
-        self.assertEqual(accepted['assertions'][candidate['id']]['status'], 'Accepted')
-        self.assertEqual(accepted['assertions'][candidate['id']]['origin'], 'Explicit')
-        self.assertEqual(
-            fingerprint(load_store(self.root / 'graph', history=True), candidate['id']), before
-        )
+        assert accepted['assertions'][candidate['id']]['status'] == 'Accepted'
+        assert accepted['assertions'][candidate['id']]['origin'] == 'Explicit'
+        assert fingerprint(load_store(self.root / 'graph', history=True), candidate['id']) == before
         note_result = retrieve(self.root, curated['note'], self.policy)
         citation = next(iter(note_result['sources'].values()))
-        self.assertEqual(citation['native_note']['author'], 'Codex')
-        self.assertEqual(citation['native_note']['derivation'], curated['derivation'])
-        self.assertEqual(citation['representation'], 'CuratedKnowledge')
-        self.assertEqual((self.root / source['body_path']).read_bytes(), original)
-        self.assertEqual(read_note(self.root, source['note']), source)
-        self.assertEqual(len(note_history(self.root, source['note'])), 1)
+        assert citation['native_note']['author'] == 'Codex'
+        assert citation['native_note']['derivation'] == curated['derivation']
+        assert citation['representation'] == 'CuratedKnowledge'
+        assert (self.root / source['body_path']).read_bytes() == original
+        assert read_note(self.root, source['note']) == source
+        assert len(note_history(self.root, source['note'])) == 1
 
     def test_leadership_feedback_stays_an_attributed_report_after_review(self):
         source = create_note(
@@ -153,19 +149,17 @@ class CurationLifecycleTests(unittest.TestCase):
             reason='The representation faithfully preserves the attributed feedback.',
         )
         result = retrieve(self.root, candidate['subject']['id'], self.policy)
-        self.assertEqual(set(result['assertions']), {candidate['id']})
-        self.assertEqual(
-            result['assertions'][candidate['id']]['predicate'], VOCAB + 'reportedOutcome'
+        assert set(result['assertions']) == {candidate['id']}
+        assert result['assertions'][candidate['id']]['predicate'] == VOCAB + 'reportedOutcome'
+        assert any(
+            source['independence'] == 'DerivedAccount' for source in result['sources'].values()
         )
-        self.assertTrue(
-            any(source['independence'] == 'DerivedAccount' for source in result['sources'].values())
-        )
-        self.assertEqual(
-            {source['native_note']['author'] for source in result['sources'].values()},
-            {'Alex Morgan', 'Codex'},
-        )
-        self.assertIn(source['body'], result['passages'].values())
-        self.assertIn(curated['body'], result['passages'].values())
+        assert {source['native_note']['author'] for source in result['sources'].values()} == {
+            'Alex Morgan',
+            'Codex',
+        }
+        assert source['body'] in result['passages'].values()
+        assert curated['body'] in result['passages'].values()
 
     def test_reading_curation_does_not_invent_personal_application(self):
         source = create_note(
@@ -183,14 +177,12 @@ class CurationLifecycleTests(unittest.TestCase):
             kind='Thought',
         )
         result = retrieve(self.root, curated['note'], self.policy)
-        self.assertEqual(self.assertions(), set())
-        self.assertEqual(result['assertions'], {})
-        self.assertEqual(curated['entities'], [])
-        self.assertIn(curated['body'], result['passages'].values())
-        self.assertTrue(
-            all(context['claim_review'] is None for context in result['source_context'].values())
-        )
-        self.assertFalse((self.root / 'graph/additions.trig').exists())
+        assert self.assertions() == set()
+        assert result['assertions'] == {}
+        assert curated['entities'] == []
+        assert curated['body'] in result['passages'].values()
+        assert all(context['claim_review'] is None for context in result['source_context'].values())
+        assert not (self.root / 'graph/additions.trig').exists()
 
     def test_unlinked_reflection_is_retrievable_without_manufactured_entities(self):
         source = create_note(
@@ -199,13 +191,13 @@ class CurationLifecycleTests(unittest.TestCase):
             author='Owner',
             kind='Thought',
         )
-        self.assertIsNone(source['title'])
-        self.assertEqual(source['entities'], [])
-        self.assertEqual(self.assertions(), set())
+        assert source['title'] is None
+        assert source['entities'] == []
+        assert self.assertions() == set()
         result = retrieve(self.root, source['note'], self.policy)
-        self.assertEqual(result['assertions'], {})
-        self.assertIn(source['body'], result['passages'].values())
-        self.assertEqual(read_events(self.root), [])
+        assert result['assertions'] == {}
+        assert source['body'] in result['passages'].values()
+        assert read_events(self.root) == []
 
     def test_source_revision_and_two_restatements_retain_one_leaf_account(self):
         source = create_note(
@@ -238,17 +230,17 @@ class CurationLifecycleTests(unittest.TestCase):
             object=('migration-outcome', 'Reported Aurora outcome of 7 sensor calibrations'),
         )
         prepared = prepare_candidate(self.root, candidate)
-        self.assertEqual(prepared['source_accounts'], [source['body_sha256']])
+        assert prepared['source_accounts'] == [source['body_sha256']]
         receipt = publish_candidate(self.root, candidate)
-        self.assertEqual(receipt['source_accounts'], [source['body_sha256']])
+        assert receipt['source_accounts'] == [source['body_sha256']]
         result = retrieve(self.root, candidate['subject']['id'], self.policy)
-        self.assertEqual(len(result['sources']), 4)
+        assert len(result['sources']) == 4
         derived = [s for s in result['sources'].values() if s['independence'] == 'DerivedAccount']
-        self.assertEqual(len(derived), 2)
-        self.assertTrue(all(s['source_accounts'] == [source['body_sha256']] for s in derived))
-        self.assertEqual(
-            inspect_assertion(load_store(self.root / 'graph'), candidate['id'])['status'],
-            'Unreviewed',
+        assert len(derived) == 2
+        assert all(s['source_accounts'] == [source['body_sha256']] for s in derived)
+        assert (
+            inspect_assertion(load_store(self.root / 'graph'), candidate['id'])['status']
+            == 'Unreviewed'
         )
 
     def test_invalid_provenance_prevents_curation_or_candidate_publication(self):
@@ -263,7 +255,7 @@ class CurationLifecycleTests(unittest.TestCase):
         original = self.files()
         bad_pin = copy.deepcopy(candidate['sources'][0])
         bad_pin['quote'] = 'Implementation succeeded.'
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='exact source offset'):
             create_note(
                 self.root,
                 'Implementation succeeded.',
@@ -276,12 +268,8 @@ class CurationLifecycleTests(unittest.TestCase):
                     'sources': [bad_pin],
                 },
             )
-        self.assertEqual(self.files(), original)
-        with self.assertRaises(ValueError):
+        assert self.files() == original
+        with pytest.raises(ValueError, match='exact source offset'):
             publish_candidate(self.root, {**candidate, 'sources': [bad_pin]})
-        self.assertEqual(self.files(), original)
-        self.assertEqual(read_events(self.root), [])
-
-
-if __name__ == '__main__':
-    unittest.main()
+        assert self.files() == original
+        assert read_events(self.root) == []

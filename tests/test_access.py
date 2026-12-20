@@ -1,8 +1,8 @@
-import json
-import tempfile
-import unittest
-from pathlib import Path
+from __future__ import annotations
 
+import json
+
+import pytest
 from retrieval_fixture import CLAIM, ROUTE, SEED, make_fixture
 
 from knot.access import AccessScope
@@ -13,11 +13,11 @@ from knot.retrieval import Policy, lookup, retrieve, serialise
 from knot.review import decide
 
 
-class AccessTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+@pytest.mark.integration
+class TestAccess:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         self.dataset = make_fixture(self.root)
         store = load_store(self.root / 'graph')
         self.pins = {}
@@ -29,18 +29,16 @@ class AccessTests(unittest.TestCase):
         self.policy = Policy(max_chars=30000)
 
     def test_default_denies_and_whole_dataset_requires_explicit_grant(self):
-        self.assertFalse(lookup(self.root, 'Orion', scope=AccessScope())['candidates'])
-        self.assertEqual(
-            lookup(self.root, 'Orion', scope=AccessScope.all()), lookup(self.root, 'Orion')
-        )
-        with self.assertRaisesRegex(ValueError, 'canonical IRI'):
+        assert not lookup(self.root, 'Orion', scope=AccessScope())['candidates']
+        assert lookup(self.root, 'Orion', scope=AccessScope.all()) == lookup(self.root, 'Orion')
+        with pytest.raises(ValueError, match='canonical IRI'):
             retrieve(self.root, SEED, self.policy, scope=AccessScope())
 
     def test_scope_filters_before_traversal_ranking_and_source_scanning(self):
         result = retrieve(self.root, SEED, self.policy, scope=self.scope)
-        self.assertEqual(set(result['assertions']), {ROUTE, CLAIM})
-        self.assertEqual(result['omissions']['hubs'], 0)
-        self.assertFalse(result['omissions']['further_unknown'])
+        assert set(result['assertions']) == {ROUTE, CLAIM}
+        assert result['omissions']['hubs'] == 0
+        assert not result['omissions']['further_unknown']
         ranked = retrieve(
             self.root,
             SEED,
@@ -49,10 +47,10 @@ class AccessTests(unittest.TestCase):
             mode='hybrid',
             scope=self.scope,
         )
-        self.assertTrue(all(s['revision'] in self.pins for s in ranked['sources'].values()))
-        self.assertEqual(ranked['usage']['source_revisions'], 2)
-        self.assertNotIn('unlinked.md', serialise(ranked))
-        self.assertEqual(ranked['assertions'][CLAIM]['kind'], 'Thought')
+        assert all(s['revision'] in self.pins for s in ranked['sources'].values())
+        assert ranked['usage']['source_revisions'] == 2
+        assert 'unlinked.md' not in serialise(ranked)
+        assert ranked['assertions'][CLAIM]['kind'] == 'Thought'
 
     def test_hidden_alias_and_entity_ids_do_not_leak_through_shared_canonical_node(self):
         self.dataset.add('urn:mention:hidden', LABEL, 'Secret project nickname', literal=True)
@@ -60,43 +58,43 @@ class AccessTests(unittest.TestCase):
         self.dataset.add('urn:mapping:hidden', VOCAB + 'entity', SEED)
         self.dataset.add('urn:mapping:hidden', VOCAB + 'reviewStatus', VOCAB + 'Accepted')
         (self.root / 'graph/claims.trig').write_text(self.dataset.text())
-        self.assertTrue(lookup(self.root, 'Secret project nickname')['candidates'])
-        self.assertFalse(
-            lookup(self.root, 'Secret project nickname', scope=self.scope)['candidates']
-        )
+        assert lookup(self.root, 'Secret project nickname')['candidates']
+        assert not lookup(self.root, 'Secret project nickname', scope=self.scope)['candidates']
         response = serialise(retrieve(self.root, SEED, self.policy, scope=self.scope))
-        self.assertNotIn('Secret', response)
-        self.assertNotIn('urn:mapping:hidden', response)
-        self.assertNotIn('urn:project:other', response)
+        assert 'Secret' not in response
+        assert 'urn:mapping:hidden' not in response
+        assert 'urn:project:other' not in response
 
     def test_mixed_evidence_assertion_is_excluded_instead_of_partially_redacted(self):
         self.dataset.add(CLAIM, DERIVED, 'urn:assertion:unlinked:evidence')
         (self.root / 'graph/claims.trig').write_text(self.dataset.text())
         result = retrieve(self.root, SEED, self.policy, scope=self.scope)
-        self.assertNotIn(CLAIM, result['assertions'])
-        self.assertNotIn('unlinked.md', serialise(result))
+        assert CLAIM not in result['assertions']
+        assert 'unlinked.md' not in serialise(result)
 
     def test_review_replay_still_controls_accepted_only_paths(self):
-        self.assertFalse(
-            retrieve(self.root, SEED, self.policy, scope=self.scope)['assertions'][ROUTE]['status']
+        assert (
+            not retrieve(self.root, SEED, self.policy, scope=self.scope)['assertions'][ROUTE][
+                'status'
+            ]
             == 'Accepted'
         )
         decide(self.root, ROUTE, 'accept', reviewer='Test', reason='Checked')
         result = retrieve(
             self.root, SEED, Policy(max_chars=30000, accepted_only=True), scope=self.scope
         )
-        self.assertIn(CLAIM, result['assertions'])
+        assert CLAIM in result['assertions']
         decide(self.root, ROUTE, 'reject', reviewer='Test', reason='Withdrawn')
-        self.assertFalse(lookup(self.root, SEED, scope=self.scope)['candidates'])
+        assert not lookup(self.root, SEED, scope=self.scope)['candidates']
 
     def test_scope_schema_and_hash_pins_fail_closed(self):
         path = self.root / 'scope.json'
         path.write_text(json.dumps({'revisions': self.pins}))
-        self.assertEqual(AccessScope.from_file(path), self.scope)
-        with self.assertRaises(ValueError):
+        assert AccessScope.from_file(path) == self.scope
+        with pytest.raises(ValueError, match='Source grant'):
             AccessScope(revisions=((next(iter(self.pins)), '0' * 64),)).apply(*self.prepared())
         path.write_text('{"themes": ["shared"]}')
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='revisions object'):
             AccessScope.from_file(path)
 
     def test_granted_source_only_record_does_not_include_a_denied_document_revision(self):
@@ -122,11 +120,9 @@ class AccessTests(unittest.TestCase):
             mode='hybrid',
             scope=scope,
         )
-        self.assertTrue(
-            any(s['snapshot'] == 'sources/granted.md' for s in result['sources'].values())
-        )
-        self.assertNotIn('unlinked.md', serialise(result))
-        self.assertNotIn(other, serialise(result))
+        assert any(s['snapshot'] == 'sources/granted.md' for s in result['sources'].values())
+        assert 'unlinked.md' not in serialise(result)
+        assert other not in serialise(result)
 
     def test_hidden_neighbours_do_not_change_visible_degree_counts(self):
         ranked = retrieve(
@@ -154,8 +150,8 @@ class AccessTests(unittest.TestCase):
                 self.dataset.add(aid, VOCAB + key, 'Hidden', literal=True)
         (self.root / 'graph/claims.trig').write_text(self.dataset.text())
         result = retrieve(self.root, SEED, self.policy, scope=self.scope)
-        self.assertFalse(result['omissions']['limits'])
-        self.assertEqual(set(result['assertions']), {ROUTE, CLAIM})
+        assert not result['omissions']['limits']
+        assert set(result['assertions']) == {ROUTE, CLAIM}
         after = retrieve(
             self.root,
             SEED,
@@ -167,13 +163,9 @@ class AccessTests(unittest.TestCase):
         # Editing the dataset invalidates the global classification fingerprint;
         # compare the scoped ranking and evidence, independent of that status.
         for key in ('ranking', 'matches', 'passages', 'paths', 'source_context', 'omissions'):
-            self.assertEqual(ranked[key], after[key])
+            assert ranked[key] == after[key]
 
     def prepared(self):
         from knot.retrieval import _prepare
 
         return _prepare(self.root)
-
-
-if __name__ == '__main__':
-    unittest.main()

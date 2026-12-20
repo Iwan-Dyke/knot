@@ -1,10 +1,10 @@
+from __future__ import annotations
+
 import copy
 import json
-import tempfile
-import unittest
-from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pyoxigraph import Literal, NamedNode, Quad
 
 from knot.access import AccessScope
@@ -20,11 +20,11 @@ from knot.search import _packages
 FIRST, SECOND, OTHER = 'urn:assertion:first', 'urn:assertion:second', 'urn:assertion:other'
 
 
-class EvidenceAccountTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+@pytest.mark.integration
+class TestEvidenceAccount:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         (self.root / 'graph').mkdir()
         (self.root / 'sources').mkdir()
         data = Dataset()
@@ -81,10 +81,10 @@ class EvidenceAccountTests(unittest.TestCase):
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps({'schema_version': 1, 'groups': groups or [self.group]}))
 
-    def test_graph_and_hybrid_retrieval_preserve_account_qualification_and_scope(self):
+    def test_graph_and_hybrid_retrieval_preserve_account_qualification_and_scope(self, subtests):
         self.write_groups()
         for mode in ('graph', 'text', 'hybrid'):
-            with self.subTest(mode=mode):
+            with subtests.test(mode=mode):
                 kwargs = {'question': 'Alex used Orion'} if mode != 'graph' else {}
                 result = retrieve(
                     self.root, 'urn:person:alex', Policy(max_chars=30000), mode=mode, **kwargs
@@ -94,14 +94,12 @@ class EvidenceAccountTests(unittest.TestCase):
                     *result.get('source_context', {}).values(),
                 ]
                 qualified = [a for a in contexts if a.get('evidence_accounts')]
-                self.assertTrue(qualified)
-                self.assertTrue(
-                    all(
-                        a['evidence_accounts'][0]['relationship'] == 'RepeatedAccount'
-                        for a in qualified
-                    )
+                assert qualified
+                assert all(
+                    a['evidence_accounts'][0]['relationship'] == 'RepeatedAccount'
+                    for a in qualified
                 )
-                self.assertNotIn('_evidence_account_spans', json.dumps(result))
+                assert '_evidence_account_spans' not in json.dumps(result)
         pin = self.pins[FIRST]
         scoped = retrieve(
             self.root,
@@ -109,8 +107,8 @@ class EvidenceAccountTests(unittest.TestCase):
             Policy(max_chars=30000),
             scope=AccessScope(revisions=((pin['revision'], pin['sha256']),)),
         )
-        self.assertEqual(set(scoped['assertions']), {FIRST})
-        self.assertNotIn('evidence_accounts', scoped['assertions'][FIRST])
+        assert set(scoped['assertions']) == {FIRST}
+        assert 'evidence_accounts' not in scoped['assertions'][FIRST]
 
     def source_packages(self, records, spans):
         reader = _Evidence(self.root, self.store)
@@ -152,15 +150,17 @@ class EvidenceAccountTests(unittest.TestCase):
         packages = self.source_packages(records, spans)
         for index, package in enumerate(packages):
             context = next(iter(package['envelope']['source_context'].values()))
-            self.assertIsNone(context['claim_review'])
-            self.assertEqual(bool(context.get('evidence_accounts')), index < 2)
+            assert context['claim_review'] is None
+            assert bool(context.get('evidence_accounts')) == (index < 2)
             if index < 2:
-                self.assertEqual(context['evidence_accounts'][0]['id'], self.group['id'])
-                self.assertEqual(len(context['evidence_accounts']), 1)
-                self.assertEqual(
-                    set(context['evidence_accounts'][0]),
-                    {'id', 'relationship', 'qualification', 'reviewer'},
-                )
+                assert context['evidence_accounts'][0]['id'] == self.group['id']
+                assert len(context['evidence_accounts']) == 1
+                assert set(context['evidence_accounts'][0]) == {
+                    'id',
+                    'relationship',
+                    'qualification',
+                    'reviewer',
+                }
 
         first = self.pins[FIRST]
         with patch('knot.evidence_accounts.validate_sources') as check:
@@ -173,50 +173,41 @@ class EvidenceAccountTests(unittest.TestCase):
             check.assert_not_called()
         for package in self.source_packages(scoped, spans):
             context = next(iter(package['envelope']['source_context'].values()))
-            self.assertNotIn('evidence_accounts', context)
+            assert 'evidence_accounts' not in context
 
     def test_explicit_groups_annotate_without_merging_or_changing_review(self):
         self.write_groups()
         before = copy.deepcopy(self.records)
         fingerprints = {r['id']: fingerprint(self.store, r['id']) for r in before}
         result = annotate_accounts(self.root, self.store, self.records)
-        self.assertEqual(self.records, before)
-        self.assertEqual(len(result), len(before))
+        assert self.records == before
+        assert len(result) == len(before)
         for row in result:
-            self.assertEqual(fingerprint(self.store, row['id']), fingerprints[row['id']])
+            assert fingerprint(self.store, row['id']) == fingerprints[row['id']]
             saved = next(r for r in before if r['id'] == row['id'])
-            self.assertEqual(
-                {
-                    k: v
-                    for k, v in row.items()
-                    if k not in ('evidence_accounts', '_evidence_account_spans')
-                },
-                saved,
-            )
+            assert {
+                k: v
+                for k, v in row.items()
+                if k not in ('evidence_accounts', '_evidence_account_spans')
+            } == saved
             if row['id'] == OTHER:
-                self.assertNotIn('evidence_accounts', row)
+                assert 'evidence_accounts' not in row
             else:
-                self.assertEqual(
-                    row['evidence_accounts'],
-                    [
-                        {
-                            k: self.group[k]
-                            for k in ('id', 'relationship', 'qualification', 'reviewer')
-                        }
-                    ],
-                )
-                self.assertNotIn('assertions', row['evidence_accounts'][0])
+                assert row['evidence_accounts'] == [
+                    {k: self.group[k] for k in ('id', 'relationship', 'qualification', 'reviewer')}
+                ]
+                assert 'assertions' not in row['evidence_accounts'][0]
 
     def test_absent_catalogue_does_not_group_coincidentally_equal_quotes(self):
         result = annotate_accounts(self.root, self.store, self.records)
-        self.assertEqual(result, self.records)
-        self.assertIsNot(result, self.records)
-        self.assertTrue(all(a is not b for a, b in zip(result, self.records)))
+        assert result == self.records
+        assert result is not self.records
+        assert all(a is not b for a, b in zip(result, self.records))
 
     def test_changed_source_pin_is_rejected(self):
         self.group['sources'][0] = {**self.pins[FIRST], 'quote': 'Unsupported quotation'}
         self.write_groups()
-        with self.assertRaisesRegex(ValueError, 'quotation'):
+        with pytest.raises(ValueError, match='quotation'):
             annotate_accounts(self.root, self.store, self.records)
 
     def test_pin_must_cover_the_actual_citation_occurrence(self):
@@ -230,7 +221,7 @@ class EvidenceAccountTests(unittest.TestCase):
             'start_line': 3,
         }
         self.write_groups()
-        with self.assertRaisesRegex(ValueError, 'citation'):
+        with pytest.raises(ValueError, match='citation'):
             annotate_accounts(self.root, self.store, self.records)
 
     def test_repeated_quote_without_a_locator_cannot_establish_account_coverage(self):
@@ -248,7 +239,7 @@ class EvidenceAccountTests(unittest.TestCase):
         ):
             self.store.remove(quad)
         self.write_groups()
-        with self.assertRaisesRegex(ValueError, 'citation'):
+        with pytest.raises(ValueError, match='citation'):
             annotate_accounts(self.root, self.store, self.records)
 
     def test_unique_quote_without_a_locator_can_establish_account_coverage(self):
@@ -262,9 +253,9 @@ class EvidenceAccountTests(unittest.TestCase):
         self.write_groups()
         result = annotate_accounts(self.root, self.store, self.records)
         record = next(row for row in result if row['id'] == FIRST)
-        self.assertEqual(record['evidence_accounts'][0]['id'], self.group['id'])
+        assert record['evidence_accounts'][0]['id'] == self.group['id']
 
-    def test_partial_or_wrong_hash_grants_hide_whole_annotation_without_reads(self):
+    def test_partial_or_wrong_hash_grants_hide_whole_annotation_without_reads(self, subtests):
         self.write_groups()
         first = self.pins[FIRST]
         scopes = [
@@ -273,13 +264,13 @@ class EvidenceAccountTests(unittest.TestCase):
         ]
         for scope in scopes:
             with (
-                self.subTest(scope=scope),
+                subtests.test(scope=scope),
                 patch('knot.evidence_accounts.validate_sources') as check,
             ):
                 with patch('knot.retrieval._Evidence.revision', side_effect=AssertionError('read')):
-                    self.assertEqual(
-                        annotate_accounts(self.root, self.store, self.records, scope=scope),
-                        self.records,
+                    assert (
+                        annotate_accounts(self.root, self.store, self.records, scope=scope)
+                        == self.records
                     )
                 check.assert_not_called()
 
@@ -290,18 +281,16 @@ class EvidenceAccountTests(unittest.TestCase):
             revisions=tuple((p['revision'], p['sha256']) for p in self.pins.values())
         )
         with patch('knot.evidence_accounts.validate_sources') as check:
-            self.assertEqual(
-                annotate_accounts(self.root, self.store, visible, scope=scope), visible
-            )
+            assert annotate_accounts(self.root, self.store, visible, scope=scope) == visible
             check.assert_not_called()
 
     def test_reannotation_drops_context_when_grants_are_withdrawn(self):
         self.write_groups()
         annotated = annotate_accounts(self.root, self.store, self.records)
-        self.assertTrue(any('evidence_accounts' in row for row in annotated))
+        assert any('evidence_accounts' in row for row in annotated)
         with patch('knot.evidence_accounts.validate_sources') as check:
             result = annotate_accounts(self.root, self.store, annotated, scope=AccessScope())
-            self.assertEqual(result, self.records)
+            assert result == self.records
             check.assert_not_called()
 
     def test_granted_pins_can_annotate_visible_member_without_exposing_hidden_members(self):
@@ -313,21 +302,17 @@ class EvidenceAccountTests(unittest.TestCase):
             revisions=tuple((p['revision'], p['sha256']) for p in self.group['sources'])
         )
         result = annotate_accounts(self.root, self.store, visible, scope=scope)
-        self.assertIn('evidence_accounts', result[0])
-        self.assertNotIn(SECOND, json.dumps(result))
+        assert 'evidence_accounts' in result[0]
+        assert SECOND not in json.dumps(result)
 
-    def test_owner_rejects_unknown_members_and_duplicate_groups(self):
+    def test_owner_rejects_unknown_members_and_duplicate_groups(self, subtests):
         for groups, error in (
             ([{**self.group, 'assertions': [FIRST, 'urn:assertion:missing']}], 'Unknown'),
             ([self.group, self.group], 'Duplicate'),
             ([{**self.group, 'assertions': [FIRST, FIRST]}], 'unique'),
             ([{**self.group, 'relationship': 'IndependentCorroboration'}], 'relationship'),
         ):
-            with self.subTest(error=error):
+            with subtests.test(error=error):
                 self.write_groups(groups)
-                with self.assertRaisesRegex(ValueError, error):
+                with pytest.raises(ValueError, match=error):
                     annotate_accounts(self.root, self.store, self.records)
-
-
-if __name__ == '__main__':
-    unittest.main()

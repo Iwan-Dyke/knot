@@ -1,11 +1,14 @@
+from __future__ import annotations
+
 import copy
-import unittest
+
+import pytest
 
 from knot.retrieval_engine.response import _measure, serialise
 from knot.retrieval_engine.wire import compact, expand
 
 
-class CompactResponseTests(unittest.TestCase):
+class TestCompactResponse:
     def test_evidence_view_omits_only_diagnostics_and_preserves_input(self):
         from knot.retrieval_engine.wire import evidence_view
 
@@ -20,16 +23,16 @@ class CompactResponseTests(unittest.TestCase):
         result['usage'].update(source_revisions=64, passages=3)
         before = copy.deepcopy(result)
         view = evidence_view(result)
-        self.assertEqual(result, before)
+        assert result == before
         for key in ('sources', 'passages', 'assertions', 'source_context', 'policy', 'omissions'):
-            self.assertEqual(view[key], result[key])
-        self.assertNotIn('ranking', view)
-        self.assertNotIn('selection', view)
-        self.assertNotIn('ranking', view['matches'][0])
-        self.assertNotIn('source_revisions', view['usage'])
-        self.assertEqual(view['usage']['passages'], 3)
-        self.assertEqual(evidence_view(view), view)
-        self.assertEqual(expand(compact(view)), view)
+            assert view[key] == result[key]
+        assert 'ranking' not in view
+        assert 'selection' not in view
+        assert 'ranking' not in view['matches'][0]
+        assert 'source_revisions' not in view['usage']
+        assert view['usage']['passages'] == 3
+        assert evidence_view(view) == view
+        assert expand(compact(view)) == view
 
     def fixture(self):
         pin = {
@@ -69,12 +72,12 @@ class CompactResponseTests(unittest.TestCase):
         result = self.fixture()
         before = copy.deepcopy(result)
         encoded = compact(result)
-        self.assertLess(len(serialise(encoded)), len(serialise(result)))
-        self.assertEqual(encoded['format'], 'shared-provenance-v1')
-        self.assertEqual(expand(encoded), result)
-        self.assertEqual(result, before)
-        self.assertEqual(encoded['usage']['characters'], len(serialise(encoded)))
-        self.assertEqual(encoded['usage']['utf8_bytes'], len(serialise(encoded).encode()))
+        assert len(serialise(encoded)) < len(serialise(result))
+        assert encoded['format'] == 'shared-provenance-v1'
+        assert expand(encoded) == result
+        assert result == before
+        assert encoded['usage']['characters'] == len(serialise(encoded))
+        assert encoded['usage']['utf8_bytes'] == len(serialise(encoded).encode())
 
     def test_same_revision_different_currentness_does_not_merge_metadata(self):
         result = self.fixture()
@@ -82,21 +85,21 @@ class CompactResponseTests(unittest.TestCase):
         result['passages']['p1'] = 'λ😀 Qualification: no demonstrated outcome.'
         _measure(result)
         encoded = compact(result)
-        self.assertEqual(len(encoded['source_metadata']), 2)
-        self.assertEqual(expand(encoded), result)
+        assert len(encoded['source_metadata']) == 2
+        assert expand(encoded) == result
 
     def test_falls_back_when_factoring_costs_more_and_is_idempotent(self):
         result = {'sources': {}, 'usage': {'characters': 0, 'utf8_bytes': 0}}
         _measure(result)
-        self.assertEqual(compact(result), result)
+        assert compact(result) == result
         result = compact(self.fixture())
-        self.assertEqual(compact(result), result)
-        self.assertEqual(expand(expand(result)), expand(result))
+        assert compact(result) == result
+        assert expand(expand(result)) == expand(result)
 
     def test_unknown_format_or_missing_reference_is_rejected(self):
         result = compact(self.fixture())
         del result['source_metadata']['r1']
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='shared provenance reference'):
             expand(result)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Unknown evidence response format'):
             expand({'format': 'future'})

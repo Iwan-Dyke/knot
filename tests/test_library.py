@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import tempfile
-import unittest
 from html import escape
 from pathlib import Path
 from unittest.mock import patch
@@ -16,11 +14,11 @@ from knot.writing.notes import create_note, save_note
 from knot.writing.themes import add_themes
 
 
-class LibraryTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name) / 'data'
+@pytest.mark.integration
+class TestLibrary:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path, request):
+        self.root = tmp_path / 'data'
         # Storage/projection tests do not require the optional converter. Its real
         # sandbox and output are exercised separately below and in browser tests.
         renderer = patch(
@@ -28,7 +26,7 @@ class LibraryTests(unittest.TestCase):
             side_effect=lambda body, format: '<pre>' + escape(body) + '</pre>',
         )
         renderer.start()
-        self.addCleanup(renderer.stop)
+        request.addfinalizer(renderer.stop)
 
     def snapshot(self):
         from knot.presentation.library import build_snapshot
@@ -66,14 +64,14 @@ class LibraryTests(unittest.TestCase):
         )
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         snapshot = self.snapshot()
-        self.assertEqual(set(snapshot['notes']), {isolated['note'], linked['note']})
-        self.assertEqual(snapshot['notes'][isolated['note']]['title'], 'Untitled note')
-        self.assertEqual(len(snapshot['notes'][linked['note']]['navigation']['themes']), 2)
-        self.assertEqual(len(snapshot['relations']), 1)
-        self.assertEqual(snapshot['relations'][0]['to'], isolated['note'])
-        self.assertEqual(snapshot['relations'][0]['kind'], 'link')
-        self.assertEqual(snapshot['bodies'][linked['body_sha256']]['text'], linked['body'])
-        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
+        assert set(snapshot['notes']) == {isolated['note'], linked['note']}
+        assert snapshot['notes'][isolated['note']]['title'] == 'Untitled note'
+        assert len(snapshot['notes'][linked['note']]['navigation']['themes']) == 2
+        assert len(snapshot['relations']) == 1
+        assert snapshot['relations'][0]['to'] == isolated['note']
+        assert snapshot['relations'][0]['kind'] == 'link'
+        assert snapshot['bodies'][linked['body_sha256']]['text'] == linked['body']
+        assert before == {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
     def test_history_embeds_current_and_cited_bodies_and_preserves_authors(self):
         old = create_note(self.root, 'Original evidence.', title='Account', author='Source author')
@@ -94,28 +92,28 @@ class LibraryTests(unittest.TestCase):
             },
         )
         snapshot = self.snapshot()
-        self.assertEqual(snapshot['notes'][old['note']]['revision'], current['revision'])
-        self.assertEqual(snapshot['notes'][curated['note']]['author'], 'Curator')
-        self.assertEqual(snapshot['sources'][old['revision']]['author'], 'Source author')
-        self.assertIn(old['body_sha256'], snapshot['bodies'])
-        self.assertNotIn(middle['body_sha256'], snapshot['bodies'])
-        self.assertEqual(len(snapshot['notes'][old['note']]['history']), 3)
+        assert snapshot['notes'][old['note']]['revision'] == current['revision']
+        assert snapshot['notes'][curated['note']]['author'] == 'Curator'
+        assert snapshot['sources'][old['revision']]['author'] == 'Source author'
+        assert old['body_sha256'] in snapshot['bodies']
+        assert middle['body_sha256'] not in snapshot['bodies']
+        assert len(snapshot['notes'][old['note']]['history']) == 3
 
-    def test_failed_or_concurrent_export_preserves_previous_artifact(self):
+    def test_failed_or_concurrent_export_preserves_previous_artifact(self, tmp_path):
         from knot.presentation.library import export_library
 
         create_note(self.root, 'Saved text.')
-        output = Path(self.temp.name) / 'library.html'
+        output = tmp_path / 'library.html'
         output.write_text('Previous valid export')
         with patch('knot.presentation.library.input_signature', side_effect=['before', 'after']):
-            with self.assertRaisesRegex(ValueError, 'changed'):
+            with pytest.raises(ValueError, match='changed'):
                 export_library(self.root, output)
-        self.assertEqual(output.read_text(), 'Previous valid export')
+        assert output.read_text() == 'Previous valid export'
 
     def test_corrupt_evidence_blocks_export(self):
         note = create_note(self.root, 'Evidence.')
         (self.root / note['body_path']).write_text('Tampered')
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='evidence hash'):
             self.snapshot()
 
     def test_associated_entity_uses_verified_preferred_name_without_claims(self):
@@ -159,21 +157,21 @@ class LibraryTests(unittest.TestCase):
             )
         )
         snapshot = self.snapshot()
-        self.assertEqual(snapshot['entities'][entity]['title'], 'Specific project name')
-        self.assertIn('Old heading', snapshot['entities'][entity]['aliases'])
+        assert snapshot['entities'][entity]['title'] == 'Specific project name'
+        assert 'Old heading' in snapshot['entities'][entity]['aliases']
 
     def test_examples_supply_verified_claims_history_and_no_source_mutations(self):
         build_examples = self.example_builder()
         ids = build_examples(self.root)
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         snapshot = self.snapshot()
-        self.assertGreaterEqual(len(snapshot['claims']), 8)
-        self.assertGreaterEqual(len(snapshot['notes']), 8)
-        self.assertGreaterEqual(len(snapshot['entities']), 6)
+        assert len(snapshot['claims']) >= 8
+        assert len(snapshot['notes']) >= 8
+        assert len(snapshot['entities']) >= 6
         predicates = {c['predicate'].rsplit(':', 1)[-1] for c in snapshot['claims'].values()}
-        self.assertTrue({'dependsOn', 'decisionAbout', 'workedOn', 'madeDecision'} <= predicates)
+        assert {'dependsOn', 'decisionAbout', 'workedOn', 'madeDecision'} <= predicates
         isolated = ids['isolated']
-        self.assertFalse(any(isolated in (r['from'], r['to']) for r in snapshot['relations']))
+        assert not any(isolated in (r['from'], r['to']) for r in snapshot['relations'])
         reached = {ids['project']}
         while True:
             expanded = reached | {
@@ -185,15 +183,13 @@ class LibraryTests(unittest.TestCase):
             if expanded == reached:
                 break
             reached = expanded
-        self.assertEqual(reached, (set(snapshot['notes']) | set(snapshot['entities'])) - {isolated})
-        self.assertEqual(
-            {c['status'] for c in snapshot['claims'].values()}, {'Accepted', 'Unreviewed'}
-        )
-        self.assertIn('urn:knot:assertion:example-suggestion', snapshot['historical_claims'])
-        self.assertNotIn('urn:knot:assertion:example-suggestion', snapshot['claims'])
-        self.assertIn(ids['cited_revision'], snapshot['sources'])
-        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
-        with self.assertRaisesRegex(ValueError, 'empty'):
+        assert reached == (set(snapshot['notes']) | set(snapshot['entities'])) - {isolated}
+        assert {c['status'] for c in snapshot['claims'].values()} == {'Accepted', 'Unreviewed'}
+        assert 'urn:knot:assertion:example-suggestion' in snapshot['historical_claims']
+        assert 'urn:knot:assertion:example-suggestion' not in snapshot['claims']
+        assert ids['cited_revision'] in snapshot['sources']
+        assert before == {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        with pytest.raises(ValueError, match='empty'):
             build_examples(self.root)
 
     def test_reviewed_identity_has_one_entity_and_retains_historical_endpoints(self):
@@ -208,55 +204,53 @@ class LibraryTests(unittest.TestCase):
         (self.root / 'graph/identity.trig').write_text(mapping.text())
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         snapshot = self.snapshot()
-        self.assertIn(canonical, snapshot['entities'])
-        self.assertIn(ids['concept'], snapshot['entities'])
-        self.assertNotIn(ids['project'], snapshot['entities'])
-        self.assertEqual(snapshot['notes'][ids['garden']]['entities'], [canonical])
+        assert canonical in snapshot['entities']
+        assert ids['concept'] in snapshot['entities']
+        assert ids['project'] not in snapshot['entities']
+        assert snapshot['notes'][ids['garden']]['entities'] == [canonical]
         historical = snapshot['historical_claims']['urn:knot:assertion:example-suggestion']
-        self.assertEqual(historical['subject'], ids['project'])
-        self.assertEqual(historical['display_subject'], canonical)
-        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
+        assert historical['subject'] == ids['project']
+        assert historical['display_subject'] == canonical
+        assert before == {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
-    def test_export_is_self_contained_and_does_not_bootstrap_a_network(self):
+    def test_export_is_self_contained_and_does_not_bootstrap_a_network(self, tmp_path):
         from knot.presentation.library import export_library
 
         note = create_note(
             self.root,
             '</script><script>window.injected=true</script> KNOT_NOTICES KNOT_DATA /* GRAPH_FILTERS */',
         )
-        output = Path(self.temp.name) / 'library.html'
+        output = tmp_path / 'library.html'
         snapshot = export_library(self.root, output)
         html = output.read_text()
         payload = html.split('<script id="library-data" type="application/json">')[1].split(
             '</script>'
         )[0]
-        self.assertEqual(json.loads(payload)['notes'][note['note']]['revision'], note['revision'])
-        self.assertNotIn('</script>', payload)
-        self.assertEqual(json.loads(payload)['bodies'][note['body_sha256']]['text'], note['body'])
-        self.assertIn('Content-Security-Policy', html)
-        self.assertNotIn('<script src=', html)
-        self.assertEqual(
-            snapshot['manifest']['boundary'], 'owner-local; all included content is disclosed'
-        )
+        assert json.loads(payload)['notes'][note['note']]['revision'] == note['revision']
+        assert '</script>' not in payload
+        assert json.loads(payload)['bodies'][note['body_sha256']]['text'] == note['body']
+        assert 'Content-Security-Policy' in html
+        assert '<script src=' not in html
+        assert snapshot['manifest']['boundary'] == 'owner-local; all included content is disclosed'
 
-    def test_initial_record_is_verified_export_metadata(self):
+    def test_initial_record_is_verified_export_metadata(self, tmp_path):
         from knot.presentation.library import export_library
 
         note = create_note(self.root, 'A synthetic starting record.')
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
-        output = Path(self.temp.name) / 'library.html'
+        output = tmp_path / 'library.html'
         model = export_library(self.root, output, initial_record=note['note'])
-        self.assertEqual(model['initial_record'], note['note'])
+        assert model['initial_record'] == note['note']
         html = output.read_bytes()
-        with self.assertRaisesRegex(ValueError, 'Initial record'):
+        with pytest.raises(ValueError, match='Initial record'):
             export_library(self.root, output, initial_record='urn:example:missing')
-        self.assertEqual(output.read_bytes(), html)
-        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
+        assert output.read_bytes() == html
+        assert before == {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
 
-class LibraryRuntimeTests(unittest.TestCase):
+class TestLibraryRuntime:
     @pytest.mark.integration
-    @unittest.skipUnless(shutil.which('node'), 'Library model checks require Node.js')
+    @pytest.mark.skipif(not shutil.which('node'), reason='Library model checks require Node.js')
     def test_library_navigation_and_focused_graph_model(self):
         subprocess.run(
             ['node', str(Path(__file__).resolve().parents[1] / 'scripts/test_library.cjs')],
@@ -269,45 +263,42 @@ class LibraryRuntimeTests(unittest.TestCase):
         from knot.presentation.markup import render_markup
 
         with patch('knot.presentation.markup.shutil.which', return_value=None):
-            with self.assertRaisesRegex(ValueError, 'Install Pandoc separately'):
+            with pytest.raises(ValueError, match='Install Pandoc separately'):
                 render_markup('Example note', 'markdown')
 
 
 @pytest.mark.integration
-@unittest.skipUnless(shutil.which('pandoc'), 'Pandoc is needed for rich rendering integration')
-class MarkupTests(unittest.TestCase):
-    def test_markdown_and_org_render_readably(self):
+@pytest.mark.skipif(
+    not shutil.which('pandoc'), reason='Pandoc is needed for rich rendering integration'
+)
+class TestMarkup:
+    def test_markdown_and_org_render_readably(self, subtests):
         from knot.presentation.markup import render_markup
 
         for fmt, body in [
             ('markdown', '# Heading\n\n**Strong**\n\n- One\n- Two'),
             ('org', '* Heading\n\n*Strong*\n\n- One\n- Two'),
         ]:
-            with self.subTest(format=fmt):
+            with subtests.test(format=fmt):
                 html = render_markup(body, fmt)
-                self.assertIn('<h1', html)
-                self.assertIn('<strong>Strong</strong>', html)
-                self.assertIn('<li>', html)
+                assert '<h1' in html
+                assert '<strong>Strong</strong>' in html
+                assert '<li>' in html
 
     def test_hostile_markup_cannot_embed_resources_or_executable_html(self):
         from knot.presentation.markup import render_markup
 
         body = '<script>alert(1)</script>\n\n![image](https://example.invalid/pixel)\n\n[bad](javascript:alert%281%29)\n\n[good](https://example.org)'
         html = render_markup(body, 'markdown')
-        self.assertNotIn('<script', html)
-        self.assertNotIn('<img', html)
-        self.assertNotIn('href="javascript:', html)
-        self.assertIn('href="https://example.org"', html)
+        assert '<script' not in html
+        assert '<img' not in html
+        assert 'href="javascript:' not in html
+        assert 'href="https://example.org"' in html
 
-    def test_org_includes_cannot_read_files(self):
+    def test_org_includes_cannot_read_files(self, tmp_path):
         from knot.presentation.markup import render_markup
 
-        with tempfile.TemporaryDirectory() as temp:
-            secret = Path(temp) / 'secret.txt'
-            secret.write_text('UNIQUE_FILE_CONTENT_NOT_AUTHORISED')
-            html = render_markup(f'* Heading\n#+INCLUDE: "{secret}"\n', 'org')
-            self.assertNotIn('UNIQUE_FILE_CONTENT_NOT_AUTHORISED', html)
-
-
-if __name__ == '__main__':
-    unittest.main()
+        secret = tmp_path / 'secret.txt'
+        secret.write_text('UNIQUE_FILE_CONTENT_NOT_AUTHORISED')
+        html = render_markup(f'* Heading\n#+INCLUDE: "{secret}"\n', 'org')
+        assert 'UNIQUE_FILE_CONTENT_NOT_AUTHORISED' not in html

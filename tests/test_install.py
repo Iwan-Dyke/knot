@@ -5,8 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
-import unittest
 from pathlib import Path
 
 import pytest
@@ -71,134 +69,129 @@ class TestContributorCommands:
 
 
 @pytest.mark.integration
-class InstallTests(unittest.TestCase):
-    def test_knowledge_recipe_preserves_literal_arguments_and_paths_with_spaces(self):
+class TestInstall:
+    def test_knowledge_recipe_preserves_literal_arguments_and_paths_with_spaces(self, tmp_path):
         project = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / 'dataset with spaces'
-            create_note(root, 'Synthetic note for task-runner argument handling.')
-            marker = Path(directory) / 'unexpected-command'
+        root = tmp_path / 'dataset with spaces'
+        create_note(root, 'Synthetic note for task-runner argument handling.')
+        marker = tmp_path / 'unexpected-command'
+        result = subprocess.run(
+            [
+                'just',
+                'knowledge',
+                'show',
+                '--data-root',
+                str(root),
+                '--theme',
+                f'$(touch {marker})',
+            ],
+            cwd=project,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert not marker.exists(), 'A literal argument executed as shell code'
+        assert result.returncode == 1, result.stderr
+        assert f"Unknown theme: ['urn:knot:theme:$(touch {marker})']" in result.stderr
+        assert result.stdout == ''
+
+    def test_installed_capture_resume_link_push_refresh_from_another_directory(self, tmp_path):
+        project = Path(__file__).resolve().parents[1]
+        outside = tmp_path
+        checkout = outside / 'checkout with spaces'
+        checkout.mkdir()
+        shutil.copytree(
+            project / 'src', checkout / 'src', ignore=shutil.ignore_patterns('__pycache__')
+        )
+        for name in ('knot', 'install.sh', '.gitignore'):
+            shutil.copy2(project / name, checkout / name)
+        # This fixture exercises the legacy private repository with tracked data.
+        ignore = checkout / '.gitignore'
+        ignore.write_text(ignore.read_text().replace('/data/\n', ''))
+        (checkout / '.venv').symlink_to(project / '.venv', target_is_directory=True)
+        root = checkout / 'data'
+        target = create_note(root, 'Earlier thinking.', title='Earlier note')
+
+        def run(*args, body=None):
             result = subprocess.run(
-                [
-                    'just',
-                    'knowledge',
-                    'show',
-                    '--data-root',
-                    str(root),
-                    '--theme',
-                    f'$(touch {marker})',
-                ],
-                cwd=project,
-                capture_output=True,
+                args,
+                cwd=outside,
+                input=body,
                 text=True,
+                capture_output=True,
                 timeout=30,
+                env={**os.environ, 'KNOT_DATA_ROOT': str(root)},
             )
-            self.assertFalse(marker.exists(), 'A literal argument executed as shell code')
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn(f"Unknown theme: ['urn:knot:theme:$(touch {marker})']", result.stderr)
-            self.assertEqual(result.stdout, '')
+            assert result.returncode == 0, result.stderr
+            return result.stdout
 
-    def test_installed_capture_resume_link_push_refresh_from_another_directory(self):
-        project = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as directory:
-            outside = Path(directory)
-            checkout = outside / 'checkout with spaces'
-            checkout.mkdir()
-            shutil.copytree(
-                project / 'src', checkout / 'src', ignore=shutil.ignore_patterns('__pycache__')
+        def git(*args):
+            return run('git', '-C', str(checkout), *args).strip()
+
+        git('init', '-b', 'main')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.invalid')
+        git('add', '.')
+        git('commit', '-m', 'Synthetic baseline')
+        remote = outside / 'remote.git'
+        git('init', '--bare', str(remote))
+        git('remote', 'add', 'origin', str(remote))
+        git('push', '-u', 'origin', 'main')
+        run('bash', str(checkout / 'install.sh'), '--bin-dir', str(outside / 'bin'))
+        command = str(outside / 'bin/knot')
+        run(command, 'refresh')
+        draft = json.loads(
+            run(
+                command,
+                'add',
+                body='My reflection\nWriter\nThought\nA personal thought.\n\nAn open question.\n/done\n'
+                '3\n2\nEarlier\n1\nExtends my earlier thinking.\n10\n',
             )
-            for name in ('knot', 'install.sh', '.gitignore'):
-                shutil.copy2(project / name, checkout / name)
-            # This fixture exercises the legacy private repository with tracked data.
-            ignore = checkout / '.gitignore'
-            ignore.write_text(ignore.read_text().replace('/data/\n', ''))
-            (checkout / '.venv').symlink_to(project / '.venv', target_is_directory=True)
-            root = checkout / 'data'
-            target = create_note(root, 'Earlier thinking.', title='Earlier note')
+        )
+        assert not draft['published']
+        saved = json.loads(run(command, 'resume', body='1\n9\ny\n'))
+        note = read_note(root, saved['note'])
+        assert note['body'] == 'A personal thought.\n\nAn open question.\n'
+        assert note['navigation']['links'] == [
+            {'note': target['note'], 'reason': 'Extends my earlier thinking.'}
+        ]
+        backlinks = json.loads(run(command, 'list', '--linked-to', target['note']))
+        assert [n['note'] for n in backlinks] == [saved['note']]
+        run(command, 'push', body='Capture a connected reflection\n')
+        run(command, 'refresh')
+        assert git('status', '--porcelain') == ''
+        assert git('rev-parse', 'HEAD') == git('rev-parse', '@{upstream}')
+        assert 'data/drafts/' not in git('ls-files', 'data')
+        assert (
+            run('git', '--git-dir', str(remote), 'show', f'main:data/{note["body_path"]}')
+            == note['body']
+        )
 
-            def run(*args, body=None):
-                result = subprocess.run(
-                    args,
-                    cwd=outside,
-                    input=body,
-                    text=True,
-                    capture_output=True,
-                    timeout=30,
-                    env={**os.environ, 'KNOT_DATA_ROOT': str(root)},
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                return result.stdout
-
-            def git(*args):
-                return run('git', '-C', str(checkout), *args).strip()
-
-            git('init', '-b', 'main')
-            git('config', 'user.name', 'Test')
-            git('config', 'user.email', 'test@example.invalid')
-            git('add', '.')
-            git('commit', '-m', 'Synthetic baseline')
-            remote = outside / 'remote.git'
-            git('init', '--bare', str(remote))
-            git('remote', 'add', 'origin', str(remote))
-            git('push', '-u', 'origin', 'main')
-            run('bash', str(checkout / 'install.sh'), '--bin-dir', str(outside / 'bin'))
-            command = str(outside / 'bin/knot')
-            run(command, 'refresh')
-            draft = json.loads(
-                run(
-                    command,
-                    'add',
-                    body='My reflection\nWriter\nThought\nA personal thought.\n\nAn open question.\n/done\n'
-                    '3\n2\nEarlier\n1\nExtends my earlier thinking.\n10\n',
-                )
-            )
-            self.assertFalse(draft['published'])
-            saved = json.loads(run(command, 'resume', body='1\n9\ny\n'))
-            note = read_note(root, saved['note'])
-            self.assertEqual(note['body'], 'A personal thought.\n\nAn open question.\n')
-            self.assertEqual(
-                note['navigation']['links'],
-                [{'note': target['note'], 'reason': 'Extends my earlier thinking.'}],
-            )
-            backlinks = json.loads(run(command, 'list', '--linked-to', target['note']))
-            self.assertEqual([n['note'] for n in backlinks], [saved['note']])
-            run(command, 'push', body='Capture a connected reflection\n')
-            run(command, 'refresh')
-            self.assertEqual(git('status', '--porcelain'), '')
-            self.assertEqual(git('rev-parse', 'HEAD'), git('rev-parse', '@{upstream}'))
-            self.assertNotIn('data/drafts/', git('ls-files', 'data'))
-            self.assertEqual(
-                run('git', '--git-dir', str(remote), 'show', f'main:data/{note["body_path"]}'),
-                note['body'],
-            )
-
-    def test_install_rerun_and_launch_from_another_directory(self):
+    def test_install_rerun_and_launch_from_another_directory(self, tmp_path):
         root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as directory:
-            destination = Path(directory) / 'bin with spaces'
-            for _ in range(2):
-                result = subprocess.run(
-                    ['bash', str(root / 'install.sh'), '--bin-dir', str(destination)],
-                    cwd=directory,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
+        destination = tmp_path / 'bin with spaces'
+        for _ in range(2):
             result = subprocess.run(
-                [str(destination / 'knot'), '--help'], cwd=directory, capture_output=True, text=True
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('agent-task', result.stdout)
-
-    def test_existing_unrelated_command_is_preserved(self):
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / 'knot'
-            target.write_text('Unrelated command\n')
-            result = subprocess.run(
-                ['bash', str(root / 'install.sh'), '--bin-dir', directory],
+                ['bash', str(root / 'install.sh'), '--bin-dir', str(destination)],
+                cwd=tmp_path,
                 capture_output=True,
                 text=True,
             )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(target.read_text(), 'Unrelated command\n')
+            assert result.returncode == 0, result.stderr
+        result = subprocess.run(
+            [str(destination / 'knot'), '--help'], cwd=tmp_path, capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert 'agent-task' in result.stdout
+
+    def test_existing_unrelated_command_is_preserved(self, tmp_path):
+        root = Path(__file__).resolve().parents[1]
+        target = tmp_path / 'knot'
+        target.write_text('Unrelated command\n')
+        result = subprocess.run(
+            ['bash', str(root / 'install.sh'), '--bin-dir', str(tmp_path)],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode != 0
+        assert target.read_text() == 'Unrelated command\n'

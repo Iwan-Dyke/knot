@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 import json
-import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from knot.access import AccessScope
 from knot.notes import create_note, note_history, read_note, save_note
@@ -10,11 +12,11 @@ from knot.rdf import DERIVED, RDF_TYPE, VOCAB, Dataset
 from knot.retrieval import Policy, _prepare, lookup, retrieve, serialise
 
 
-class CuratedNoteTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+@pytest.mark.integration
+class TestCuratedNote:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         self.source = create_note(
             self.root, 'λ🙂 Please record that delivery remains a plan.\r\n', author='Owner'
         )
@@ -54,17 +56,17 @@ class CuratedNoteTests(unittest.TestCase):
     def test_curated_revision_preserves_original_and_pins_exact_quotation(self):
         original = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         saved = self.curated()
-        self.assertEqual(saved['schema_version'], 3)
-        self.assertEqual(saved['derivation'], self.derivation)
-        self.assertEqual(read_note(self.root, self.source['note']), self.source)
-        self.assertEqual(len(note_history(self.root, self.source['note'])), 1)
+        assert saved['schema_version'] == 3
+        assert saved['derivation'] == self.derivation
+        assert read_note(self.root, self.source['note']) == self.source
+        assert len(note_history(self.root, self.source['note'])) == 1
         for path, content in original.items():
             if path.name != 'registry.json':
-                self.assertEqual(path.read_bytes(), content)
-        self.assertNotEqual(saved['note'], self.source['note'])
-        self.assertFalse((self.root / 'reviews').exists())
+                assert path.read_bytes() == content
+        assert saved['note'] != self.source['note']
+        assert not (self.root / 'reviews').exists()
 
-    def test_invalid_pin_does_not_publish_or_write_note(self):
+    def test_invalid_pin_does_not_publish_or_write_note(self, subtests):
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         for field, value in [
             ('quote', 'Completion occurred.'),
@@ -74,11 +76,9 @@ class CuratedNoteTests(unittest.TestCase):
         ]:
             derived = json.loads(json.dumps(self.derivation))
             derived['sources'][0][field] = value
-            with self.subTest(field=field), self.assertRaises(ValueError):
+            with subtests.test(field=field), pytest.raises(ValueError, match='Provenance'):
                 self.curated(derivation=derived)
-            self.assertEqual(
-                before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
-            )
+            assert before == {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
     def test_edit_preserves_derivation_and_requires_existing_head(self):
         saved = self.curated()
@@ -89,13 +89,13 @@ class CuratedNoteTests(unittest.TestCase):
             expected=saved['revision'],
             agent='Codex',
         )
-        self.assertEqual(updated['derivation'], self.derivation)
-        self.assertEqual(len(note_history(self.root, saved['note'])), 2)
-        with self.assertRaisesRegex(ValueError, 'head changed'):
+        assert updated['derivation'] == self.derivation
+        assert len(note_history(self.root, saved['note'])) == 2
+        with pytest.raises(ValueError, match='head changed'):
             save_note(self.root, saved['note'], 'Stale', expected=saved['revision'])
 
     def test_original_cannot_be_silently_converted_to_curated_note(self):
-        with self.assertRaisesRegex(ValueError, 'separate'):
+        with pytest.raises(ValueError, match='separate'):
             save_note(
                 self.root,
                 self.source['note'],
@@ -122,7 +122,7 @@ class CuratedNoteTests(unittest.TestCase):
 
         with patch.object(Path, 'read_bytes', guarded):
             result = lookup(self.root, 'Delivery', scope=self.scope(saved))
-            self.assertFalse(result['candidates'])
+            assert not result['candidates']
             response = retrieve(
                 self.root,
                 None,
@@ -131,8 +131,8 @@ class CuratedNoteTests(unittest.TestCase):
                 mode='text',
                 scope=self.scope(saved),
             )
-            self.assertNotIn(saved['note'], serialise(response))
-            self.assertNotIn(self.source['revision'], serialise(response))
+            assert saved['note'] not in serialise(response)
+            assert self.source['revision'] not in serialise(response)
 
     def test_full_grants_show_authorship_qualification_and_original_pins(self):
         saved = self.curated()
@@ -140,25 +140,25 @@ class CuratedNoteTests(unittest.TestCase):
             self.root, saved['note'], Policy(max_chars=24000), scope=self.scope(saved, self.source)
         )
         source = next(s for s in response['sources'].values() if s['revision'] == saved['revision'])
-        self.assertEqual(source['native_note']['author'], 'Codex')
-        self.assertEqual(source['native_note']['derivation'], self.derivation)
-        self.assertEqual(source['representation'], 'CuratedKnowledge')
-        self.assertEqual(source['independence'], 'DerivedAccount')
+        assert source['native_note']['author'] == 'Codex'
+        assert source['native_note']['derivation'] == self.derivation
+        assert source['representation'] == 'CuratedKnowledge'
+        assert source['independence'] == 'DerivedAccount'
 
     def test_changed_original_invalidates_curated_evidence(self):
         saved = self.curated()
         (self.root / self.source['body_path']).write_bytes(b'Changed source')
         response = retrieve(self.root, saved['note'], Policy(max_chars=24000))
-        self.assertFalse(response['sources'])
-        self.assertGreater(response['omissions']['invalid_citations'], 0)
+        assert not response['sources']
+        assert response['omissions']['invalid_citations'] > 0
 
     def test_default_budget_fits_curated_provenance_and_explicit_small_budget_is_strict(self):
         saved = self.curated()
         result = retrieve(self.root, saved['note'])
-        self.assertTrue(result['sources'])
-        self.assertLessEqual(len(serialise(result)), Policy().max_chars)
+        assert result['sources']
+        assert len(serialise(result)) <= Policy().max_chars
         small = retrieve(self.root, saved['note'], Policy(max_chars=4000))
-        self.assertLessEqual(len(serialise(small)), 4000)
+        assert len(serialise(small)) <= 4000
 
     def test_transitive_source_grants_are_required(self):
         first = self.curated()
@@ -177,14 +177,10 @@ class CuratedNoteTests(unittest.TestCase):
             ],
         }
         second = self.curated(derivation=derivative)
-        self.assertFalse(
-            lookup(self.root, second['note'], scope=self.scope(first, second))['candidates']
-        )
-        self.assertTrue(
-            lookup(self.root, second['note'], scope=self.scope(self.source, first, second))[
-                'candidates'
-            ]
-        )
+        assert not lookup(self.root, second['note'], scope=self.scope(first, second))['candidates']
+        assert lookup(self.root, second['note'], scope=self.scope(self.source, first, second))[
+            'candidates'
+        ]
 
     def test_graph_claim_citing_derivative_requires_original_grant(self):
         saved = self.curated()
@@ -214,11 +210,7 @@ class CuratedNoteTests(unittest.TestCase):
         (self.root / 'graph').mkdir()
         (self.root / 'graph/additions.trig').write_text(data.text())
         denied = _prepare(self.root, scope=self.scope(saved))
-        self.assertFalse(denied[2])
-        self.assertFalse(denied[3])
+        assert not denied[2]
+        assert not denied[3]
         allowed = _prepare(self.root, scope=self.scope(saved, self.source))
-        self.assertEqual([record['id'] for record in allowed[2]], [assertion])
-
-
-if __name__ == '__main__':
-    unittest.main()
+        assert [record['id'] for record in allowed[2]] == [assertion]

@@ -23,7 +23,7 @@ async function main() {
     'import sys\nfrom pathlib import Path\nfrom viewer_fixture import write_note_fixture\nwrite_note_fixture(Path(sys.argv[1]))', notesFile],
     {cwd:root, env:{...process.env, PYTHONPATH:[path.join(root, 'src'),path.join(root, 'tests')].join(path.delimiter)}});
   execFileSync(path.join(root, '.venv/bin/python'), ['-c',
-    'import sys\nfrom pathlib import Path\nfrom test_visualise import write_account_fixture\n'
+    'import sys\nfrom pathlib import Path\nfrom viewer_fixture import write_account_fixture\n'
     + 'from knot.visualise import main\nroot = Path(sys.argv[1])\nwrite_account_fixture(root)\n'
     + 'sys.argv = ["visualise", "--graph", str(root / "graph"), "--output", sys.argv[2]]\nmain()',
     path.join(output, 'accounts'), accountsFile],

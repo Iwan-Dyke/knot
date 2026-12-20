@@ -1,7 +1,6 @@
-import tempfile
-import unittest
-from pathlib import Path
+from __future__ import annotations
 
+import pytest
 from retrieval_fixture import CLAIM, ROUTE, SEED, make_fixture
 
 from knot.access import AccessScope
@@ -15,11 +14,11 @@ from knot.review import decide
 from knot.search import Limits
 
 
-class DiscoveryTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+@pytest.mark.integration
+class TestDiscovery:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         self.dataset = make_fixture(self.root)
         self.policy = Policy(max_chars=24000)
 
@@ -46,8 +45,8 @@ class DiscoveryTests(unittest.TestCase):
             mode='text',
             limits=Limits(max_source_revisions=1),
         )
-        self.assertIn(revision, {s['revision'] for s in result['sources'].values()})
-        self.assertLessEqual(result['usage']['source_revisions'], 1)
+        assert revision in {s['revision'] for s in result['sources'].values()}
+        assert result['usage']['source_revisions'] <= 1
 
     def test_question_discovers_graph_subjects_and_unassociated_native_notes(self):
         note = create_note(self.root, '# Reflection\nA constraint limits useful throughput.\n')
@@ -57,17 +56,19 @@ class DiscoveryTests(unittest.TestCase):
             max_chars=7000,
         )
         ids = {c['id'] for c in result['candidates']}
-        self.assertIn(SEED, ids)
-        self.assertIn(note['note'], ids)
-        self.assertEqual(
-            {o['id'] for o in result['objectives']}, {'relationships', 'context', 'qualifications'}
-        )
-        self.assertLessEqual(len(serialise(result)), 7000)
+        assert SEED in ids
+        assert note['note'] in ids
+        assert {o['id'] for o in result['objectives']} == {
+            'relationships',
+            'context',
+            'qualifications',
+        }
+        assert len(serialise(result)) <= 7000
         compact = discover(
             self.root, 'What constraint and missing survey feed affected useful work?'
         )
-        self.assertLessEqual(len(serialise(compact)), 4000)
-        self.assertEqual(len(serialise(result)), result['usage']['characters'])
+        assert len(serialise(compact)) <= 4000
+        assert len(serialise(result)) == result['usage']['characters']
 
     def test_sources_without_assertions_are_selectable_and_stay_source_only(self):
         revision = self.source(
@@ -82,9 +83,9 @@ class DiscoveryTests(unittest.TestCase):
         evidence = gather(
             self.root, [unit], 'Read the selected account and its limitations.', self.policy
         )
-        self.assertFalse(evidence['assertions'])
-        self.assertIn('calibration is uncertain', ' '.join(evidence['passages'].values()))
-        self.assertTrue(all(c['claim_review'] is None for c in evidence['source_context'].values()))
+        assert not evidence['assertions']
+        assert 'calibration is uncertain' in ' '.join(evidence['passages'].values())
+        assert all(c['claim_review'] is None for c in evidence['source_context'].values())
 
     def test_multiple_selected_subjects_share_budget_and_deduplicate_packages(self):
         note = create_note(self.root, '# Reading\nThe survey constraint remains uncertain.\n')
@@ -94,11 +95,11 @@ class DiscoveryTests(unittest.TestCase):
             'What survey constraint remains uncertain?',
             self.policy,
         )
-        self.assertIn(CLAIM, result['assertions'])
-        self.assertEqual(len(result['subjects']), 2)
-        self.assertLessEqual(len(serialise(result)), self.policy.max_chars)
+        assert CLAIM in result['assertions']
+        assert len(result['subjects']) == 2
+        assert len(serialise(result)) <= self.policy.max_chars
         handles = [m['handle'] for m in result['matches']]
-        self.assertEqual(len(handles), len(set(handles)))
+        assert len(handles) == len(set(handles))
         again = gather(
             self.root,
             [SEED, note['note']],
@@ -106,7 +107,7 @@ class DiscoveryTests(unittest.TestCase):
             self.policy,
             exclude=handles,
         )
-        self.assertFalse(set(handles) & {m['handle'] for m in again['matches']})
+        assert not set(handles) & {m['handle'] for m in again['matches']}
 
     def test_denied_notes_cannot_influence_discovery_or_sampling(self):
         visible = create_note(
@@ -124,22 +125,22 @@ class DiscoveryTests(unittest.TestCase):
         manifest = self.root / 'notes/revisions' / (hidden['revision'].rsplit(':', 1)[1] + '.json')
         manifest.write_text('corrupt denied manifest')
         after = discover(self.root, 'What constraint limits throughput?', scope=scope)
-        self.assertEqual(serialise(before), serialise(after))
-        self.assertNotIn('Hidden', serialise(after))
+        assert serialise(before) == serialise(after)
+        assert 'Hidden' not in serialise(after)
 
     def test_review_replay_and_accepted_only_do_not_promote_original_text(self):
         decide(self.root, ROUTE, 'reject', reviewer='Test', reason='Wrong association')
         found = discover(self.root, 'What survey feed is missing?', accepted_only=True)
         for c in found['candidates']:
-            self.assertTrue(all(s == 'Accepted' for s in c['review_statuses']))
+            assert all(s == 'Accepted' for s in c['review_statuses'])
         result = gather(
             self.root,
             [SEED],
             'What survey feed is missing?',
             Policy(max_chars=12000, accepted_only=True),
         )
-        self.assertNotIn(ROUTE, result['assertions'])
-        self.assertFalse(result['source_context'])
+        assert ROUTE not in result['assertions']
+        assert not result['source_context']
 
     def test_discovery_references_verify_exact_source_locations(self):
         result = discover(self.root, 'What survey feed is missing?')
@@ -148,8 +149,8 @@ class DiscoveryTests(unittest.TestCase):
             text, citation = reader.revision(source['revision'])
             loc = source['locator']
             quote = text[loc['character_offset'] : loc['character_offset'] + loc['length']]
-            self.assertEqual(digest(quote.encode()), source['quote_sha256'])
-            self.assertEqual(citation['text_sha256'], source['text_sha256'])
+            assert digest(quote.encode()) == source['quote_sha256']
+            assert citation['text_sha256'] == source['text_sha256']
 
     def test_history_and_invalid_bounds_are_explicit(self):
         first = create_note(self.root, 'Earlier hypothesis about a constraint.')
@@ -161,13 +162,13 @@ class DiscoveryTests(unittest.TestCase):
         )
         found = discover(self.root, 'What constraint changed?')
         revisions = {s['revision'] for s in found['sources'].values()}
-        self.assertNotIn(first['revision'], revisions)
-        self.assertIn(latest['revision'], revisions)
-        with self.assertRaises(ValueError):
+        assert first['revision'] not in revisions
+        assert latest['revision'] in revisions
+        with pytest.raises(ValueError, match='canonical IRI'):
             gather(self.root, ['unknown'], 'What changed?', self.policy)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='exclusion handles'):
             gather(self.root, [SEED] * 5, 'What changed?', self.policy)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Budget too small'):
             discover(self.root, 'What changed?', max_chars=10)
 
     def test_shared_work_limits_do_not_multiply_with_selected_subjects(self):
@@ -179,11 +180,11 @@ class DiscoveryTests(unittest.TestCase):
             Policy(max_chars=16000, max_expanded=1),
             limits=Limits(max_source_revisions=1, max_source_sections=1, max_candidates=1),
         )
-        self.assertLessEqual(result['usage']['expanded'], 1)
-        self.assertLessEqual(result['usage']['source_revisions'], 1)
-        self.assertLessEqual(result['usage']['revision_reads'], 1)
-        self.assertLessEqual(result['usage']['candidates'], 1)
-        self.assertEqual(result['omissions']['limits']['subjects'], 1)
+        assert result['usage']['expanded'] <= 1
+        assert result['usage']['source_revisions'] <= 1
+        assert result['usage']['revision_reads'] <= 1
+        assert result['usage']['candidates'] <= 1
+        assert result['omissions']['limits']['subjects'] == 1
 
     def test_sampling_is_byte_bounded_and_cannot_read_outside_dataset(self):
         revision = self.source('sample', 'A large sample.\n' * 5000)
@@ -195,8 +196,8 @@ class DiscoveryTests(unittest.TestCase):
         reader = _Evidence(self.root, _prepare(self.root)[0])
         for size in (1, 3, 8, 8192):
             _, used = reader.preview(revision, size)
-            self.assertLessEqual(used, size)
-        with self.assertRaisesRegex(ValueError, 'UnsafePath'):
+            assert used <= size
+        with pytest.raises(ValueError, match='UnsafePath'):
             reader.preview('urn:revision:unsafe', 100)
 
     def test_matching_labels_do_not_merge_distinct_entities(self):
@@ -207,7 +208,7 @@ class DiscoveryTests(unittest.TestCase):
             self.root, 'What survey feed and budget constraints were recorded?', max_chars=12000
         )
         matching = {c['id'] for c in result['candidates'] if 'Shared name' in c['labels']}
-        self.assertEqual(matching, {SEED, 'urn:project:other'})
+        assert matching == {SEED, 'urn:project:other'}
 
     def test_excluding_a_context_match_preserves_required_qualifications(self):
         text = '# Orion\nThe survey feed is missing.\nHowever, the conclusion remains uncertain.\n'
@@ -235,9 +236,9 @@ class DiscoveryTests(unittest.TestCase):
         again = gather(
             self.root, [SEED], 'What survey feed is missing?', self.policy, exclude=contexts
         )
-        self.assertIn(CLAIM, again['assertions'])
-        self.assertIn('conclusion remains uncertain', ' '.join(again['passages'].values()))
-        self.assertFalse(set(contexts) & {m['handle'] for m in again['matches']})
+        assert CLAIM in again['assertions']
+        assert 'conclusion remains uncertain' in ' '.join(again['passages'].values())
+        assert not set(contexts) & {m['handle'] for m in again['matches']}
 
     def test_source_unit_selector_cannot_shorten_away_a_qualification(self):
         text = '# Account\nA useful result.\nHowever, acceptance is pending.\n'
@@ -253,16 +254,14 @@ class DiscoveryTests(unittest.TestCase):
             + ':'
             + digest(quote.encode())
         )
-        with self.assertRaisesRegex(ValueError, 'UnknownSourceUnit'):
+        with pytest.raises(ValueError, match='UnknownSourceUnit'):
             gather(self.root, [forged], 'Read this source.', self.policy)
 
     def test_corrupt_evidence_never_becomes_a_discovery_reference(self):
         (self.root / 'sources/dependency.md').write_text('corrupt bytes')
         result = discover(self.root, 'What survey feed is missing?', max_chars=12000)
-        self.assertGreater(result['omissions']['invalid_citations'], 0)
-        self.assertFalse(
-            any(s['text_path'].endswith('dependency.md') for s in result['sources'].values())
-        )
+        assert result['omissions']['invalid_citations'] > 0
+        assert not any(s['text_path'].endswith('dependency.md') for s in result['sources'].values())
 
     def test_objectives_filter_matches_and_repeated_requests_are_deterministic(self):
         note = create_note(
@@ -282,19 +281,19 @@ class DiscoveryTests(unittest.TestCase):
             self.policy,
             objectives=['qualifications'],
         )
-        self.assertEqual(serialise(first), serialise(second))
-        self.assertTrue(all(m['channel'] == 'text' for m in first['matches']))
+        assert serialise(first) == serialise(second)
+        assert all(m['channel'] == 'text' for m in first['matches'])
 
     def test_discovery_cosine_uses_consistent_weights_for_unseen_metadata(self):
         scorer = DiscoveryQuestion('Ocean currents')
         scorer.fit(['Survey data.', 'Reading books.'])
-        self.assertLessEqual(scorer.score('Ocean currents', labels='Observation')['score'], 1)
+        assert scorer.score('Ocean currents', labels='Observation')['score'] <= 1
 
     def test_discovery_searches_native_titles_and_visible_entity_aliases(self):
         note = create_note(self.root, 'A short independent observation.', title='Thermal notebooks')
         self.dataset.add(SEED, LABEL, 'Orbital recovery', literal=True)
         self.save()
         found = discover(self.root, 'Thermal notebooks', max_chars=12000)
-        self.assertIn(note['note'], {c['id'] for c in found['candidates']})
+        assert note['note'] in {c['id'] for c in found['candidates']}
         found = discover(self.root, 'Orbital recovery', max_chars=12000)
-        self.assertIn(SEED, {c['id'] for c in found['candidates']})
+        assert SEED in {c['id'] for c in found['candidates']}

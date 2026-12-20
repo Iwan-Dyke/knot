@@ -1,10 +1,10 @@
+from __future__ import annotations
+
 import contextlib
 import io
-import tempfile
-import unittest
-from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from pyoxigraph import RdfFormat, Store
 from retrieval_fixture import make_fixture
 
@@ -14,7 +14,7 @@ from knot.inventory import digest
 from knot.rdf import VOCAB, Dataset
 
 
-class BenchmarkTests(unittest.TestCase):
+class TestBenchmark:
     def test_cli_requires_explicit_questions_instead_of_private_experiment_defaults(self):
         errors = io.StringIO()
         with (
@@ -22,15 +22,14 @@ class BenchmarkTests(unittest.TestCase):
             patch('pathlib.Path.read_text', side_effect=FileNotFoundError('No question file')),
             contextlib.redirect_stderr(errors),
         ):
-            with self.assertRaises(SystemExit) as stopped:
+            with pytest.raises(SystemExit) as stopped:
                 main()
-        self.assertEqual(stopped.exception.code, 2)
-        self.assertIn('--questions', errors.getvalue())
+        assert stopped.value.code == 2
+        assert '--questions' in errors.getvalue()
 
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         make_fixture(self.root)
         self.manifest = {
             'label_author': 'Synthetic test labels',
@@ -73,42 +72,46 @@ class BenchmarkTests(unittest.TestCase):
             ],
         }
 
+    @pytest.mark.integration
     def test_shared_budget_comparison_measures_source_evidence_and_qualifications(self):
         report = evaluate(self.root, self.manifest, runs=2)
-        self.assertIn('retrieval_engine/search.py', report['implementation_sha256'])
-        self.assertIn('writing/notes.py', report['implementation_sha256'])
-        self.assertIn('graph/query.py', report['implementation_sha256'])
-        self.assertFalse(report['independently_reviewed'])
+        assert 'retrieval_engine/search.py' in report['implementation_sha256']
+        assert 'writing/notes.py' in report['implementation_sha256']
+        assert 'graph/query.py' in report['implementation_sha256']
+        assert not report['independently_reviewed']
         dependency, retries = report['cases']
-        self.assertEqual(dependency['methods']['legacy_graph']['labelled_recall'], 1)
-        self.assertGreater(dependency['methods']['legacy_graph']['unjudged_passages'], 0)
-        self.assertEqual(dependency['methods']['legacy_graph']['judged_precision'], 1)
-        self.assertEqual(retries['methods']['legacy_graph']['labelled_recall'], 0)
-        self.assertEqual(retries['methods']['text']['qualification_recall'], 1)
-        self.assertEqual(retries['methods']['hybrid']['labelled_recall'], 1)
+        assert dependency['methods']['legacy_graph']['labelled_recall'] == 1
+        assert dependency['methods']['legacy_graph']['unjudged_passages'] > 0
+        assert dependency['methods']['legacy_graph']['judged_precision'] == 1
+        assert retries['methods']['legacy_graph']['labelled_recall'] == 0
+        assert retries['methods']['text']['qualification_recall'] == 1
+        assert retries['methods']['hybrid']['labelled_recall'] == 1
         for case in report['cases']:
-            self.assertEqual(set(case['methods']), {'legacy_graph', 'graph', 'text', 'hybrid'})
+            assert set(case['methods']) == {'legacy_graph', 'graph', 'text', 'hybrid'}
             for method in case['methods'].values():
-                self.assertLessEqual(method['characters'], report['max_chars'])
-                self.assertEqual(
-                    method['citation_integrity']['valid'], method['citation_integrity']['checked']
+                assert method['characters'] <= report['max_chars']
+                assert (
+                    method['citation_integrity']['valid'] == method['citation_integrity']['checked']
                 )
-                self.assertIsNone(method['unsupported_conclusions'])
+                assert method['unsupported_conclusions'] is None
 
+    @pytest.mark.integration
     def test_changed_or_invalid_source_judgements_stop_evaluation(self):
         (self.root / 'sources/dependency.md').write_text('changed')
-        with self.assertRaisesRegex(ValueError, 'ChangedFile'):
+        with pytest.raises(ValueError, match='ChangedFile'):
             evaluate(self.root, self.manifest, runs=1)
 
+    @pytest.mark.integration
     def test_duplicate_questions_and_ambiguous_seed_fail_explicitly(self):
         self.manifest['questions'].append(self.manifest['questions'][0])
-        with self.assertRaisesRegex(ValueError, 'unique'):
+        with pytest.raises(ValueError, match='unique'):
             evaluate(self.root, self.manifest, runs=1)
         self.manifest['questions'].pop()
         self.manifest['questions'][0].pop('seed')
-        with self.assertRaisesRegex(ValueError, 'explicit seed'):
+        with pytest.raises(ValueError, match='explicit seed'):
             evaluate(self.root, self.manifest, runs=1)
 
+    @pytest.mark.integration
     def test_repeated_quote_at_another_location_is_not_a_relevance_hit(self):
         quote = 'Outcome achieved.'
         text = '# Orion\n' + quote + '\n\n' + quote + '\n'
@@ -145,8 +148,4 @@ class BenchmarkTests(unittest.TestCase):
                 }
             },
         }
-        self.assertEqual(_assess(self.root, store, result, question)['labelled_recall'], 0)
-
-
-if __name__ == '__main__':
-    unittest.main()
+        assert _assess(self.root, store, result, question)['labelled_recall'] == 0

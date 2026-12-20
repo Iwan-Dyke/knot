@@ -1,12 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
-import tempfile
 import threading
-import unittest
 from html import escape
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -23,11 +21,10 @@ from knot.writing.themes import add_themes
 
 
 @pytest.mark.integration
-class LibraryServerTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+class TestLibraryServer:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path, request):
+        self.root = tmp_path
         self.original = create_note(
             self.root, 'First paragraph.\r\n\r\nSecond café.', author='Writer'
         )
@@ -37,11 +34,11 @@ class LibraryServerTests(unittest.TestCase):
                 side_effect=lambda body, _: '<pre>' + escape(body) + '</pre>',
             )
             renderer.start()
-            self.addCleanup(renderer.stop)
+            request.addfinalizer(renderer.stop)
         self.server = LibraryServer(self.root)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
-        self.addCleanup(self.stop)
+        request.addfinalizer(self.stop)
 
     def stop(self):
         self.server.shutdown()
@@ -50,27 +47,27 @@ class LibraryServerTests(unittest.TestCase):
 
     def request(self, route='', *, payload=None, headers=None, method=None, absolute=False):
         connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=10)
-        self.addCleanup(connection.close)
-        selected = {'X-Knot-Session': self.server.token}
-        body = None
-        if payload is not None:
-            selected.update({'Origin': self.server.origin, 'Content-Type': 'application/json'})
-            body = json.dumps(payload).encode()
-        selected.update(headers or {})
-        connection.request(
-            method or ('POST' if payload is not None else 'GET'),
-            route if absolute else self.server.base + route,
-            body,
-            selected,
-        )
-        response = connection.getresponse()
-        data = response.read()
-        result = (
-            json.loads(data)
-            if response.getheader('Content-Type', '').startswith('application/json')
-            else data.decode()
-        )
-        return response.status, result, dict(response.getheaders())
+        with contextlib.closing(connection):
+            selected = {'X-Knot-Session': self.server.token}
+            body = None
+            if payload is not None:
+                selected.update({'Origin': self.server.origin, 'Content-Type': 'application/json'})
+                body = json.dumps(payload).encode()
+            selected.update(headers or {})
+            connection.request(
+                method or ('POST' if payload is not None else 'GET'),
+                route if absolute else self.server.base + route,
+                body,
+                selected,
+            )
+            response = connection.getresponse()
+            data = response.read()
+            result = (
+                json.loads(data)
+                if response.getheader('Content-Type', '').startswith('application/json')
+                else data.decode()
+            )
+            return response.status, result, dict(response.getheaders())
 
     def files(self):
         return {
@@ -80,7 +77,7 @@ class LibraryServerTests(unittest.TestCase):
         }
 
     def test_loopback_page_requires_session_and_never_serves_files(self):
-        self.assertEqual(self.server.server_address[0], '127.0.0.1')
+        assert self.server.server_address[0] == '127.0.0.1'
         before = self.files()
         for path in (
             '/',
@@ -88,18 +85,18 @@ class LibraryServerTests(unittest.TestCase):
             self.server.base + '../notes/registry.json',
             self.server.base + 'notes/registry.json',
         ):
-            self.assertNotEqual(self.request(path, absolute=True)[0], 200)
+            assert self.request(path, absolute=True)[0] != 200
         status, html, headers = self.request()
-        self.assertEqual(status, 200)
-        self.assertIn('LibraryAuthoring', html)
-        self.assertIn("connect-src 'self'", html)
-        self.assertEqual(headers['Cache-Control'], 'no-store')
-        self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
-        self.assertEqual(headers['X-Frame-Options'], 'DENY')
-        self.assertNotIn('Access-Control-Allow-Origin', headers)
-        self.assertEqual(self.files(), before)
+        assert status == 200
+        assert 'LibraryAuthoring' in html
+        assert "connect-src 'self'" in html
+        assert headers['Cache-Control'] == 'no-store'
+        assert headers['Referrer-Policy'] == 'no-referrer'
+        assert headers['X-Frame-Options'] == 'DENY'
+        assert 'Access-Control-Allow-Origin' not in headers
+        assert self.files() == before
 
-    def test_host_origin_session_and_fetch_metadata_are_checked_before_writes(self):
+    def test_host_origin_session_and_fetch_metadata_are_checked_before_writes(self, subtests):
         data = {
             'note': 'urn:knot:note:' + str(uuid4()),
             'body': 'No writes',
@@ -121,19 +118,21 @@ class LibraryServerTests(unittest.TestCase):
             {'Content-Type': 'text/plain'},
             {'Transfer-Encoding': 'chunked'},
         ):
-            with self.subTest(headers=headers):
-                self.assertIn(
-                    self.request('api/create', payload=data, headers=headers)[0], (400, 403, 415)
+            with subtests.test(headers=headers):
+                assert self.request('api/create', payload=data, headers=headers)[0] in (
+                    400,
+                    403,
+                    415,
                 )
-        self.assertEqual(self.files(), before)
-        self.assertEqual(self.request('api/snapshot', headers={'X-Knot-Session': ''})[0], 403)
-        self.assertEqual(self.request(headers={'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        assert self.files() == before
+        assert self.request('api/snapshot', headers={'X-Knot-Session': ''})[0] == 403
+        assert self.request(headers={'Sec-Fetch-Site': 'cross-site'})[0] == 403
 
     def test_payload_limits_unknown_fields_and_read_methods_cannot_write(self):
         before = self.files()
         for payload in ([], {'body': 'x', 'root': '/another-dataset'}):
-            self.assertIn(self.request('api/create', payload=payload)[0], (400, 413))
-        self.assertEqual(
+            assert self.request('api/create', payload=payload)[0] in (400, 413)
+        assert (
             self.request(
                 'api/create',
                 method='POST',
@@ -142,12 +141,12 @@ class LibraryServerTests(unittest.TestCase):
                     'Content-Type': 'application/json',
                     'Content-Length': str(MAX_REQUEST + 1),
                 },
-            )[0],
-            413,
+            )[0]
+            == 413
         )
-        self.assertEqual(self.request('api/create')[0], 404)
-        self.assertEqual(self.request('api/create', method='OPTIONS')[0], 405)
-        self.assertEqual(self.files(), before)
+        assert self.request('api/create')[0] == 404
+        assert self.request('api/create', method='OPTIONS')[0] == 405
+        assert self.files() == before
 
     def test_create_retry_and_edit_preserve_identity_and_immutable_history(self):
         payload = {
@@ -158,12 +157,10 @@ class LibraryServerTests(unittest.TestCase):
             'author': 'Writer',
         }
         status, created, _ = self.request('api/create', payload=payload)
-        self.assertEqual(status, 200, created)
-        self.assertEqual(self.request('api/create', payload=payload)[1], created)
-        self.assertEqual(len(list_notes(self.root)), 2)
-        self.assertEqual(
-            self.request('api/create', payload={**payload, 'body': 'Different'})[0], 409
-        )
+        assert status == 200, created
+        assert self.request('api/create', payload=payload)[1] == created
+        assert len(list_notes(self.root)) == 2
+        assert self.request('api/create', payload={**payload, 'body': 'Different'})[0] == 409
         saved_files = self.files()
         changed = {
             'note': created['note'],
@@ -172,20 +169,20 @@ class LibraryServerTests(unittest.TestCase):
             'body': 'Revised 🌿\n\nStill qualified.',
         }
         status, edited, _ = self.request('api/save', payload=changed)
-        self.assertEqual(status, 200, edited)
-        self.assertEqual(self.request('api/save', payload=changed)[1], edited)
+        assert status == 200, edited
+        assert self.request('api/save', payload=changed)[1] == edited
         history = note_history(self.root, created['note'])
-        self.assertEqual(len(history), 2)
-        self.assertEqual(history[0]['body'], payload['body'])
-        self.assertEqual(history[1]['author'], 'Writer')
-        self.assertEqual(history[1]['agent'], 'knot-library')
+        assert len(history) == 2
+        assert history[0]['body'] == payload['body']
+        assert history[1]['author'] == 'Writer'
+        assert history[1]['agent'] == 'knot-library'
         for path, content in saved_files.items():
             if path != 'notes/registry.json':
-                self.assertEqual(self.files()[path], content)
+                assert self.files()[path] == content
         status, snapshot, _ = self.request('api/snapshot')
-        self.assertEqual(status, 200)
-        self.assertEqual(snapshot['notes'][created['note']]['title'], 'Clearer thought')
-        self.assertEqual(snapshot['bodies'][history[-1]['body_sha256']]['text'], changed['body'])
+        assert status == 200
+        assert snapshot['notes'][created['note']]['title'] == 'Clearer thought'
+        assert snapshot['bodies'][history[-1]['body_sha256']]['text'] == changed['body']
 
     def test_conflict_keeps_the_other_writers_revision(self):
         other = save_note(
@@ -201,10 +198,10 @@ class LibraryServerTests(unittest.TestCase):
                 'body': 'My draft.',
             },
         )
-        self.assertEqual(status, 409)
-        self.assertEqual(error['current']['revision'], other['revision'])
-        self.assertEqual(error['current']['body'], 'Other writer.')
-        self.assertEqual(self.files(), before)
+        assert status == 409
+        assert error['current']['revision'] == other['revision']
+        assert error['current']['body'] == 'Other writer.'
+        assert self.files() == before
 
     def test_note_read_preserves_bytes_and_edits_retain_metadata(self):
         target = create_note(self.root, 'A related note.')
@@ -222,9 +219,9 @@ class LibraryServerTests(unittest.TestCase):
             },
         )
         status, current, _ = self.request('api/note?' + urlencode({'note': self.original['note']}))
-        self.assertEqual(status, 200)
-        self.assertEqual(current['body'], self.original['body'])
-        self.assertEqual(
+        assert status == 200
+        assert current['body'] == self.original['body']
+        assert (
             self.request(
                 'api/save',
                 payload={
@@ -233,13 +230,13 @@ class LibraryServerTests(unittest.TestCase):
                     'title': 'Renamed',
                     'body': '* Heading\nMore body',
                 },
-            )[0],
-            200,
+            )[0]
+            == 200
         )
         saved = read_note(self.root, note['note'])
         for field in ('format', 'author', 'kind', 'navigation', 'entities'):
-            self.assertEqual(saved[field], note[field])
-        self.assertEqual(
+            assert saved[field] == note[field]
+        assert (
             self.request(
                 'api/save',
                 payload={
@@ -249,8 +246,8 @@ class LibraryServerTests(unittest.TestCase):
                     'body': saved['body'],
                     'author': 'Impersonation',
                 },
-            )[0],
-            400,
+            )[0]
+            == 400
         )
 
     def test_curated_and_historical_records_are_not_editor_targets(self):
@@ -269,11 +266,9 @@ class LibraryServerTests(unittest.TestCase):
             },
         )
         before = self.files()
-        self.assertEqual(self.request('api/note?' + urlencode({'note': curated['note']}))[0], 422)
-        self.assertEqual(
-            self.request('api/note?' + urlencode({'note': self.original['revision']}))[0], 400
-        )
-        self.assertEqual(
+        assert self.request('api/note?' + urlencode({'note': curated['note']}))[0] == 422
+        assert self.request('api/note?' + urlencode({'note': self.original['revision']}))[0] == 400
+        assert (
             self.request(
                 'api/save',
                 payload={
@@ -282,26 +277,26 @@ class LibraryServerTests(unittest.TestCase):
                     'title': 'Changed',
                     'body': 'Changed',
                 },
-            )[0],
-            422,
+            )[0]
+            == 422
         )
-        self.assertEqual(self.files(), before)
+        assert self.files() == before
 
     def test_preview_is_read_only_and_snapshot_detects_external_changes(self):
         before = self.files()
         status, preview, _ = self.request(
             'api/preview', payload={'body': '<script>bad()</script>\n\nText', 'format': 'markdown'}
         )
-        self.assertEqual(status, 200)
-        self.assertNotIn('<script>', preview['html'])
-        self.assertEqual(self.files(), before)
+        assert status == 200
+        assert '<script>' not in preview['html']
+        assert self.files() == before
         first = self.request('api/snapshot')[1]
         changed = save_note(
             self.root, self.original['note'], 'Fresh text.', expected=self.original['revision']
         )
         second = self.request('api/snapshot')[1]
-        self.assertNotEqual(first['manifest']['fingerprint'], second['manifest']['fingerprint'])
-        self.assertEqual(second['notes'][self.original['note']]['revision'], changed['revision'])
+        assert first['manifest']['fingerprint'] != second['manifest']['fingerprint']
+        assert second['notes'][self.original['note']]['revision'] == changed['revision']
 
     def test_save_receipt_does_not_depend_on_snapshot_refresh(self):
         self.request('api/snapshot')
@@ -318,9 +313,9 @@ class LibraryServerTests(unittest.TestCase):
                     'title': None,
                 },
             )
-            self.assertEqual(status, 200)
-            self.assertEqual(read_note(self.root, saved['note'])['revision'], saved['revision'])
-            self.assertNotEqual(self.request('api/snapshot')[0], 200)
+            assert status == 200
+            assert read_note(self.root, saved['note'])['revision'] == saved['revision']
+            assert self.request('api/snapshot')[0] != 200
 
     def test_external_writer_between_read_and_commit_still_causes_conflict(self):
         def competing_save(root, note, body, **metadata):
@@ -337,9 +332,9 @@ class LibraryServerTests(unittest.TestCase):
                     'title': None,
                 },
             )
-        self.assertEqual(status, 409)
-        self.assertEqual(result['current']['body'], 'A concurrent update.')
-        self.assertEqual(len(note_history(self.root, self.original['note'])), 2)
+        assert status == 409
+        assert result['current']['body'] == 'A concurrent update.'
+        assert len(note_history(self.root, self.original['note'])) == 2
 
     def test_existing_claims_reviews_and_pinned_evidence_survive_source_edit(self):
         source = create_note(self.root, 'A team proposed a garden trial.', author='Writer')
@@ -369,16 +364,16 @@ class LibraryServerTests(unittest.TestCase):
                 'body': 'A later reflection without rewriting the old account.',
             },
         )
-        self.assertEqual(status, 200)
+        assert status == 200
         for path, body in before.items():
             if path != 'notes/registry.json':
-                self.assertEqual(self.files()[path], body)
+                assert self.files()[path] == body
         status, snapshot, _ = self.request('api/snapshot')
-        self.assertEqual(status, 200)
-        self.assertEqual(snapshot['claims'][claim]['status'], 'Accepted')
-        self.assertEqual(
-            snapshot['bodies'][snapshot['sources'][source['revision']]['body']]['text'],
-            source['body'],
+        assert status == 200
+        assert snapshot['claims'][claim]['status'] == 'Accepted'
+        assert (
+            snapshot['bodies'][snapshot['sources'][source['revision']]['body']]['text']
+            == source['body']
         )
 
     def test_invalidating_an_entity_declaration_requires_its_existing_workflow(self):
@@ -409,8 +404,8 @@ class LibraryServerTests(unittest.TestCase):
                 'body': 'Removed the declaration evidence.',
             },
         )
-        self.assertEqual(status, 422)
-        self.assertEqual(self.files(), before)
+        assert status == 422
+        assert self.files() == before
 
     def test_create_with_links_and_overlapping_themes_preserves_targets_and_retries(self):
         themes = [{'id': 'gardens', 'label': 'Gardens'}, {'id': 'ideas', 'label': 'Ideas'}]
@@ -427,29 +422,25 @@ class LibraryServerTests(unittest.TestCase):
             'navigation': navigation,
         }
         status, receipt, _ = self.request('api/create', payload=payload)
-        self.assertEqual(status, 200, receipt)
-        self.assertEqual(self.request('api/create', payload=payload)[1], receipt)
+        assert status == 200, receipt
+        assert self.request('api/create', payload=payload)[1] == receipt
         saved = read_note(self.root, receipt['note'])
-        self.assertEqual(saved['navigation'], {**navigation, 'declarations': []})
-        self.assertEqual(read_note(self.root, self.original['note']), self.original)
+        assert saved['navigation'] == {**navigation, 'declarations': []}
+        assert read_note(self.root, self.original['note']) == self.original
         for path, content in before.items():
             if path != 'notes/registry.json':
-                self.assertEqual(self.files()[path], content)
+                assert self.files()[path] == content
         _, snapshot, _ = self.request('api/snapshot')
-        self.assertTrue(
-            any(
-                r['from'] == saved['note']
-                and r['to'] == self.original['note']
-                and r['kind'] == 'link'
-                for r in snapshot['relations']
-            )
+        assert any(
+            r['from'] == saved['note'] and r['to'] == self.original['note'] and r['kind'] == 'link'
+            for r in snapshot['relations']
         )
-        self.assertEqual(snapshot['notes'][saved['note']]['navigation']['themes'], themes)
-        self.assertEqual(
+        assert snapshot['notes'][saved['note']]['navigation']['themes'] == themes
+        assert (
             self.request(
                 'api/create', payload={k: v for k, v in payload.items() if k != 'navigation'}
-            )[0],
-            409,
+            )[0]
+            == 409
         )
 
     def test_navigation_only_edit_clear_and_noop_keep_declarations_and_prior_bytes(self):
@@ -484,16 +475,16 @@ class LibraryServerTests(unittest.TestCase):
             },
         }
         status, receipt, _ = self.request('api/save', payload=payload)
-        self.assertEqual(status, 200, receipt)
-        self.assertEqual(self.request('api/save', payload=payload)[1], receipt)
+        assert status == 200, receipt
+        assert self.request('api/save', payload=payload)[1] == receipt
         saved = read_note(self.root, note['note'])
-        self.assertEqual(saved['navigation']['declarations'], note['navigation']['declarations'])
+        assert saved['navigation']['declarations'] == note['navigation']['declarations']
         for field in ('body', 'author', 'kind', 'format', 'entities'):
-            self.assertEqual(saved[field], note[field])
-        self.assertEqual(len(note_history(self.root, note['note'])), 2)
-        self.assertEqual(
-            self.request('api/save', payload={**payload, 'expected': receipt['revision']})[1],
-            receipt,
+            assert saved[field] == note[field]
+        assert len(note_history(self.root, note['note'])) == 2
+        assert (
+            self.request('api/save', payload={**payload, 'expected': receipt['revision']})[1]
+            == receipt
         )
         status, cleared, _ = self.request(
             'api/save',
@@ -503,12 +494,12 @@ class LibraryServerTests(unittest.TestCase):
                 'navigation': {'links': [], 'themes': []},
             },
         )
-        self.assertEqual(status, 200, cleared)
-        self.assertEqual(read_note(self.root, note['note'])['navigation'], note['navigation'])
-        self.assertEqual(len(note_history(self.root, note['note'])), 3)
+        assert status == 200, cleared
+        assert read_note(self.root, note['note'])['navigation'] == note['navigation']
+        assert len(note_history(self.root, note['note'])) == 3
         for path, content in before.items():
             if path != 'notes/registry.json':
-                self.assertEqual(self.files()[path], content)
+                assert self.files()[path] == content
 
     def test_empty_organisation_does_not_revise_legacy_notes(self):
         payload = {
@@ -520,9 +511,9 @@ class LibraryServerTests(unittest.TestCase):
         }
         before = self.files()
         status, saved, _ = self.request('api/save', payload=payload)
-        self.assertEqual(status, 200, saved)
-        self.assertEqual(saved['revision'], self.original['revision'])
-        self.assertEqual(self.files(), before)
+        assert status == 200, saved
+        assert saved['revision'] == self.original['revision']
+        assert self.files() == before
 
     def test_stale_navigation_is_not_an_identical_retry_when_text_matches(self):
         payload = {
@@ -534,7 +525,7 @@ class LibraryServerTests(unittest.TestCase):
         target = create_note(self.root, 'A separate context.')
         nav = {'themes': [], 'links': [{'note': target['note'], 'reason': 'First explanation.'}]}
         status, first, _ = self.request('api/save', payload={**payload, 'navigation': nav})
-        self.assertEqual(status, 200, first)
+        assert status == 200, first
         before = self.files()
         for other in (
             payload,
@@ -548,11 +539,11 @@ class LibraryServerTests(unittest.TestCase):
             },
         ):
             status, conflict, _ = self.request('api/save', payload=other)
-            self.assertEqual(status, 409, conflict)
-            self.assertEqual(conflict['current']['navigation'], nav)
-        self.assertEqual(self.files(), before)
+            assert status == 409, conflict
+            assert conflict['current']['navigation'] == nav
+        assert self.files() == before
 
-    def test_invalid_navigation_never_writes_or_accepts_declaration_changes(self):
+    def test_invalid_navigation_never_writes_or_accepts_declaration_changes(self, subtests):
         target = create_note(self.root, 'A separate context.')
         link = {'note': target['note'], 'reason': 'Context'}
         before = self.files()
@@ -574,7 +565,7 @@ class LibraryServerTests(unittest.TestCase):
                 'links': [{'note': target['note'], 'reason': 'x', 'status': 'Accepted'}],
             },
         ):
-            with self.subTest(navigation=navigation):
+            with subtests.test(navigation=navigation):
                 status, error, _ = self.request(
                     'api/save',
                     payload={
@@ -585,8 +576,8 @@ class LibraryServerTests(unittest.TestCase):
                         'navigation': navigation,
                     },
                 )
-                self.assertIn(status, (400, 422), error)
-        self.assertEqual(self.files(), before)
+                assert status in (400, 422), error
+        assert self.files() == before
 
     def test_theme_choices_are_fresh_read_only_and_saved_memberships_can_be_retained(self):
         old = {'id': 'gardens', 'label': 'Gardens'}
@@ -594,14 +585,14 @@ class LibraryServerTests(unittest.TestCase):
         note = create_note(
             self.root, 'Context.', navigation={'themes': [old], 'links': [], 'declarations': []}
         )
-        self.assertEqual(self.request('api/themes')[1]['themes'], [old])
-        self.assertEqual(self.request('api/themes', headers={'X-Knot-Session': ''})[0], 403)
+        assert self.request('api/themes')[1]['themes'] == [old]
+        assert self.request('api/themes', headers={'X-Knot-Session': ''})[0] == 403
         current = {'id': 'gardens', 'label': 'Garden observations'}
         catalogue = self.root / 'organisation/catalogue.json'
         catalogue.write_text(json.dumps({'themes': [current]}))
         before = self.files()
-        self.assertEqual(self.request('api/themes')[1]['themes'], [current])
-        self.assertEqual(self.files(), before)
+        assert self.request('api/themes')[1]['themes'] == [current]
+        assert self.files() == before
         payload = {
             'note': note['note'],
             'expected': note['revision'],
@@ -609,14 +600,14 @@ class LibraryServerTests(unittest.TestCase):
             'body': 'More context.',
             'navigation': {'themes': [old], 'links': []},
         }
-        self.assertEqual(self.request('api/save', payload=payload)[0], 200)
+        assert self.request('api/save', payload=payload)[0] == 200
         forged = {
             'note': 'urn:knot:note:' + str(uuid4()),
             'body': 'New.',
             'format': 'markdown',
             'navigation': {'themes': [old], 'links': []},
         }
-        self.assertEqual(self.request('api/create', payload=forged)[0], 422)
+        assert self.request('api/create', payload=forged)[0] == 422
 
     def test_create_retry_remains_identical_after_catalogue_changes(self):
         theme = {'id': 'gardens', 'label': 'Gardens'}
@@ -628,8 +619,8 @@ class LibraryServerTests(unittest.TestCase):
             'navigation': {'themes': [theme], 'links': []},
         }
         status, saved, _ = self.request('api/create', payload=payload)
-        self.assertEqual(status, 200, saved)
+        assert status == 200, saved
         (self.root / 'organisation/catalogue.json').write_text(json.dumps({'themes': []}))
         before = self.files()
-        self.assertEqual(self.request('api/create', payload=payload)[1], saved)
-        self.assertEqual(self.files(), before)
+        assert self.request('api/create', payload=payload)[1] == saved
+        assert self.files() == before

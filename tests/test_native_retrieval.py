@@ -1,9 +1,9 @@
+from __future__ import annotations
+
 import json
-import tempfile
-import unittest
-from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from retrieval_fixture import CLAIM, ROUTE, SEED, make_fixture
 
 from knot.access import AccessScope
@@ -15,11 +15,11 @@ from knot.review import decide
 from knot.search import Limits
 
 
-class NativeRetrievalTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+@pytest.mark.integration
+class TestNativeRetrieval:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path
         make_fixture(self.root)
         self.policy = Policy(max_chars=24000)
 
@@ -62,21 +62,14 @@ class NativeRetrievalTests(unittest.TestCase):
         )
         result = retrieve(self.root, visible['note'], self.policy, scope=self.scope(visible))
         text = json.dumps(result)
-        self.assertNotIn('Private target body', text)
-        self.assertNotIn('Secret target title', text)
-        self.assertIn('Visible concept', text)
-        self.assertEqual(
-            lookup(self.root, 'Visible concept', scope=self.scope(hidden))['candidates'], []
-        )
-        self.assertIn(
-            eid,
-            [
-                c['id']
-                for c in lookup(self.root, 'Visible concept', scope=self.scope(visible))[
-                    'candidates'
-                ]
-            ],
-        )
+        assert 'Private target body' not in text
+        assert 'Secret target title' not in text
+        assert 'Visible concept' in text
+        assert lookup(self.root, 'Visible concept', scope=self.scope(hidden))['candidates'] == []
+        assert eid in [
+            c['id']
+            for c in lookup(self.root, 'Visible concept', scope=self.scope(visible))['candidates']
+        ]
 
     def test_associated_note_without_entity_words_combines_with_existing_graph(self):
         note = create_note(
@@ -88,21 +81,21 @@ class NativeRetrievalTests(unittest.TestCase):
             kind='Hypothesis',
         )
         result = self.get(scope=self.scope(note, graph=True))
-        self.assertIn(CLAIM, result['assertions'])
+        assert CLAIM in result['assertions']
         source = next(s for s in self.native(result) if s['revision'] == note['revision'])
-        self.assertIn('not independently verified', _quotation(result, source))
-        self.assertEqual(source['sha256'], note['body_sha256'])
-        self.assertEqual(source['manifest_sha256'], note['revision'].rsplit(':', 1)[1])
-        self.assertEqual(source['native_note']['author'], 'Test Author')
-        self.assertEqual(source['native_note']['kind'], 'Hypothesis')
+        assert 'not independently verified' in _quotation(result, source)
+        assert source['sha256'] == note['body_sha256']
+        assert source['manifest_sha256'] == note['revision'].rsplit(':', 1)[1]
+        assert source['native_note']['author'] == 'Test Author'
+        assert source['native_note']['kind'] == 'Hypothesis'
         contexts = [
             c
             for eid, c in result['source_context'].items()
             if 'native_note' in result['sources'][eid]
         ]
-        self.assertTrue(contexts)
-        self.assertTrue(all(c['claim_review'] is None for c in contexts))
-        self.assertTrue(all(c['entity_link'] == 'AuthorDeclaredNavigation' for c in contexts))
+        assert contexts
+        assert all(c['claim_review'] is None for c in contexts)
+        assert all(c['entity_link'] == 'AuthorDeclaredNavigation' for c in contexts)
 
     def test_question_only_search_finds_unassociated_reading_and_personal_notes(self):
         reading = create_note(
@@ -122,13 +115,13 @@ class NativeRetrievalTests(unittest.TestCase):
             seed=None,
             scope=self.scope(reading, personal),
         )
-        self.assertEqual(
-            {s['revision'] for s in self.native(result)},
-            {reading['revision'], personal['revision']},
-        )
-        self.assertFalse(result['assertions'])
-        self.assertFalse(result['paths'])
-        self.assertIsNone(result['seed'])
+        assert {s['revision'] for s in self.native(result)} == {
+            reading['revision'],
+            personal['revision'],
+        }
+        assert not result['assertions']
+        assert not result['paths']
+        assert result['seed'] is None
 
     def test_direct_note_and_historical_read_preserve_exact_bytes_and_metadata(self):
         body = '\ufeff# Reflection\r\nλ🙂 I thought the change was complete.\r\nHowever, acceptance was pending.\r\n'
@@ -143,8 +136,8 @@ class NativeRetrievalTests(unittest.TestCase):
         )
         current = retrieve(self.root, first['note'], self.policy)
         source = self.native(current)[0]
-        self.assertEqual(source['revision'], latest['revision'])
-        self.assertNotIn(first['revision'], serialise(current))
+        assert source['revision'] == latest['revision']
+        assert first['revision'] not in serialise(current)
         historical = retrieve(
             self.root,
             first['note'],
@@ -153,12 +146,12 @@ class NativeRetrievalTests(unittest.TestCase):
             scope=self.scope(first),
         )
         old = self.native(historical)[0]
-        self.assertEqual(_quotation(historical, old), body)
-        self.assertEqual(old['native_note']['author'], 'A')
-        self.assertEqual(old['native_note']['title'], 'Early interpretation')
-        self.assertEqual(old['native_note']['modified_at'], first['modified_at'])
-        self.assertEqual(old['locator']['characterOffset'], '0')
-        self.assertNotIn(latest['revision'], serialise(historical))
+        assert _quotation(historical, old) == body
+        assert old['native_note']['author'] == 'A'
+        assert old['native_note']['title'] == 'Early interpretation'
+        assert old['native_note']['modified_at'] == first['modified_at']
+        assert old['locator']['characterOffset'] == '0'
+        assert latest['revision'] not in serialise(historical)
 
     def test_latest_granted_revision_does_not_disclose_a_denied_head(self):
         first = create_note(
@@ -173,17 +166,13 @@ class NativeRetrievalTests(unittest.TestCase):
             expected=first['revision'],
             title='Secret head',
         )
-        self.assertEqual(
-            before, serialise(self.get('What throughput remains uncertain?', scope=scope))
-        )
+        assert before == serialise(self.get('What throughput remains uncertain?', scope=scope))
         (self.root / latest['body_path']).write_bytes(b'corrupt denied body')
         manifest = self.root / 'notes/revisions' / (latest['revision'].rsplit(':', 1)[1] + '.json')
         manifest.write_bytes(b'corrupt denied manifest')
-        self.assertEqual(
-            before, serialise(self.get('What throughput remains uncertain?', scope=scope))
-        )
-        self.assertNotIn('Secret', before)
-        self.assertNotIn(latest['revision'], before)
+        assert before == serialise(self.get('What throughput remains uncertain?', scope=scope))
+        assert 'Secret' not in before
+        assert latest['revision'] not in before
 
     def test_hidden_notes_do_not_change_results_labels_scores_or_omissions(self):
         visible = create_note(
@@ -200,23 +189,19 @@ class NativeRetrievalTests(unittest.TestCase):
             entities=[SEED],
         )
         create_note(self.root, 'constraints throughput ' * 200, title='Keyword distraction')
-        self.assertEqual(
-            before, self.get('What are throughput constraints?', seed=None, scope=scope)
-        )
-        self.assertEqual(found, lookup(self.root, 'Visible', scope=scope))
-        self.assertFalse(lookup(self.root, 'Hidden', scope=scope)['candidates'])
+        assert before == self.get('What are throughput constraints?', seed=None, scope=scope)
+        assert found == lookup(self.root, 'Visible', scope=scope)
+        assert not lookup(self.root, 'Hidden', scope=scope)['candidates']
         (
             self.root / 'notes/revisions' / (hidden['revision'].rsplit(':', 1)[1] + '.json')
         ).write_bytes(b'bad hidden source')
-        self.assertEqual(
-            before, self.get('What are throughput constraints?', seed=None, scope=scope)
-        )
-        self.assertEqual({s['native_note']['id'] for s in self.native(before)}, {visible['note']})
+        assert before == self.get('What are throughput constraints?', seed=None, scope=scope)
+        assert {s['native_note']['id'] for s in self.native(before)} == {visible['note']}
 
     def test_denied_history_wrong_pin_and_uncommitted_revision_cannot_be_read(self):
         first = create_note(self.root, 'Earlier account.')
         latest = save_note(self.root, first['note'], 'Current account.', expected=first['revision'])
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Unavailable note revision'):
             retrieve(
                 self.root,
                 first['note'],
@@ -225,12 +210,12 @@ class NativeRetrievalTests(unittest.TestCase):
                 scope=self.scope(latest),
             )
         wrong = AccessScope(revisions=((latest['revision'], '0' * 64),))
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Source grant'):
             retrieve(self.root, first['note'], self.policy, scope=wrong)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='canonical IRI'):
             retrieve(self.root, first['note'], self.policy, scope=AccessScope())
         with patch('knot.notes.atomic_json', side_effect=OSError('Interrupted publication')):
-            with self.assertRaises(OSError):
+            with pytest.raises(OSError, match='Interrupted publication'):
                 save_note(
                     self.root,
                     first['note'],
@@ -246,7 +231,7 @@ class NativeRetrievalTests(unittest.TestCase):
         manifest = json.loads(orphan.read_bytes())
         revision = 'urn:knot:note-revision:' + orphan.stem
         grant = AccessScope(revisions=((revision, manifest['body_sha256']),))
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Unavailable note revision'):
             retrieve(self.root, first['note'], self.policy, note_revision=revision, scope=grant)
 
     def test_entity_note_browse_uses_whole_complete_notes_without_a_question(self):
@@ -256,9 +241,9 @@ class NativeRetrievalTests(unittest.TestCase):
             entities=[SEED],
         )
         result = retrieve(self.root, SEED, self.policy, mode='text', scope=self.scope(note))
-        self.assertEqual({_quotation(result, s) for s in self.native(result)}, {note['body']})
-        self.assertFalse(result['paths'])
-        self.assertFalse(result['assertions'])
+        assert {_quotation(result, s) for s in self.native(result)} == {note['body']}
+        assert not result['paths']
+        assert not result['assertions']
 
     def test_conflicting_current_reflections_remain_attributed_source_accounts(self):
         first = create_note(
@@ -279,9 +264,9 @@ class NativeRetrievalTests(unittest.TestCase):
             seed=None,
             scope=self.scope(first, second),
         )
-        self.assertEqual({s['native_note']['author'] for s in self.native(result)}, {'A', 'B'})
-        self.assertFalse(result['assertions'])
-        self.assertTrue(all(c['claim_review'] is None for c in result['source_context'].values()))
+        assert {s['native_note']['author'] for s in self.native(result)} == {'A', 'B'}
+        assert not result['assertions']
+        assert all(c['claim_review'] is None for c in result['source_context'].values())
 
     def test_shared_scan_caps_count_only_visible_native_sources(self):
         first = create_note(
@@ -294,18 +279,12 @@ class NativeRetrievalTests(unittest.TestCase):
         before = self.get(
             'What reading concerns throughput constraints?', seed=None, scope=scope, limits=limits
         )
-        self.assertEqual(before['usage']['source_revisions'], 1)
-        self.assertLessEqual(before['usage']['source_sections'], 1)
-        self.assertEqual(before['omissions']['limits']['source_revisions'], 1)
+        assert before['usage']['source_revisions'] == 1
+        assert before['usage']['source_sections'] <= 1
+        assert before['omissions']['limits']['source_revisions'] == 1
         create_note(self.root, 'Hidden throughput constraints.' * 100, title='Denied')
-        self.assertEqual(
-            before,
-            self.get(
-                'What reading concerns throughput constraints?',
-                seed=None,
-                scope=scope,
-                limits=limits,
-            ),
+        assert before == self.get(
+            'What reading concerns throughput constraints?', seed=None, scope=scope, limits=limits
         )
 
     def test_native_questions_and_history_work_with_a_note_seed(self):
@@ -323,7 +302,7 @@ class NativeRetrievalTests(unittest.TestCase):
             question='What retry dependency was resolved?',
             scope=self.scope(later),
         )
-        self.assertEqual({s['revision'] for s in self.native(current)}, {later['revision']})
+        assert {s['revision'] for s in self.native(current)} == {later['revision']}
         historical = retrieve(
             self.root,
             policy=self.policy,
@@ -331,7 +310,7 @@ class NativeRetrievalTests(unittest.TestCase):
             note_revision=first['revision'],
             scope=self.scope(first),
         )
-        self.assertEqual({s['revision'] for s in self.native(historical)}, {first['revision']})
+        assert {s['revision'] for s in self.native(historical)} == {first['revision']}
 
     def test_historical_rdf_registration_does_not_bypass_native_defaults_or_pins(self):
         first = create_note(
@@ -357,23 +336,23 @@ class NativeRetrievalTests(unittest.TestCase):
         result = self.get(
             'What reading concerns throughput?', seed=None, scope=self.scope(first, latest)
         )
-        self.assertEqual({s['revision'] for s in result['sources'].values()}, {latest['revision']})
+        assert {s['revision'] for s in result['sources'].values()} == {latest['revision']}
         prepared = _prepare(self.root, scope=self.scope(first, latest))
         text, citation = _Evidence(self.root, prepared[0]).revision(first['revision'])
-        self.assertEqual(text, first['body'])
-        self.assertEqual(citation['native_note']['author'], 'Historical author')
-        self.assertEqual(citation['native_note']['currentness'], 'EvidenceRevision')
+        assert text == first['body']
+        assert citation['native_note']['author'] == 'Historical author'
+        assert citation['native_note']['currentness'] == 'EvidenceRevision'
         historical = retrieve(
             self.root,
             policy=self.policy,
             note_revision=first['revision'],
             scope=self.scope(first, latest),
         )
-        self.assertEqual({s['revision'] for s in self.native(historical)}, {first['revision']})
+        assert {s['revision'] for s in self.native(historical)} == {first['revision']}
         wrong = AccessScope(
             revisions=((first['revision'], '0' * 64), (latest['revision'], latest['body_sha256']))
         )
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError, match='Source grant'):
             self.get('What reading concerns throughput?', seed=None, scope=wrong)
 
     def test_foreign_rdf_document_links_cannot_leak_shared_native_body_metadata(self):
@@ -393,9 +372,9 @@ class NativeRetrievalTests(unittest.TestCase):
         )
         (self.root / 'graph/foreign-native-ref.trig').write_text(foreign.text())
         after = self.get('What reading insight concerns throughput?', seed=None, scope=scope)
-        self.assertEqual(before, after)
-        self.assertNotIn(hidden['note'], serialise(after))
-        self.assertNotIn('Private', serialise(after))
+        assert before == after
+        assert hidden['note'] not in serialise(after)
+        assert 'Private' not in serialise(after)
 
     def test_superseded_assertion_is_not_restored_by_the_original_note_text(self):
         note = create_note(
@@ -419,23 +398,21 @@ class NativeRetrievalTests(unittest.TestCase):
             },
         )
         result = self.get(scope=self.scope(note, graph=True))
-        self.assertNotIn(CLAIM, result['assertions'])
-        self.assertTrue(self.native(result))
-        self.assertTrue(
-            all(
-                c['claim_review'] is None
-                for eid, c in result['source_context'].items()
-                if 'native_note' in result['sources'][eid]
-            )
+        assert CLAIM not in result['assertions']
+        assert self.native(result)
+        assert all(
+            c['claim_review'] is None
+            for eid, c in result['source_context'].items()
+            if 'native_note' in result['sources'][eid]
         )
 
     def test_source_corruption_is_reported_and_never_returned_as_verified(self):
         note = create_note(self.root, 'A technical dependency remains unresolved.', entities=[SEED])
         (self.root / note['body_path']).write_bytes(b'corrupt')
         result = self.get(scope=self.scope(note))
-        self.assertFalse(self.native(result))
-        self.assertGreater(result['omissions']['invalid_citations'], 0)
-        self.assertIn('ChangedFile', result['omissions']['citation_errors'])
+        assert not self.native(result)
+        assert result['omissions']['invalid_citations'] > 0
+        assert 'ChangedFile' in result['omissions']['citation_errors']
 
     def test_note_source_never_reactivates_rejected_assertion_or_accepted_status(self):
         note = create_note(
@@ -446,8 +423,8 @@ class NativeRetrievalTests(unittest.TestCase):
         )
         decide(self.root, CLAIM, 'reject', reviewer='Test', reason='Known rejected assertion')
         result = self.get(scope=self.scope(note, graph=True))
-        self.assertNotIn(CLAIM, result['assertions'])
-        self.assertTrue(self.native(result))
+        assert CLAIM not in result['assertions']
+        assert self.native(result)
         accepted = retrieve(
             self.root,
             SEED,
@@ -456,8 +433,8 @@ class NativeRetrievalTests(unittest.TestCase):
             mode='hybrid',
             scope=self.scope(note, graph=True),
         )
-        self.assertFalse(self.native(accepted))
-        self.assertTrue(accepted['omissions']['source_only_excluded'])
+        assert not self.native(accepted)
+        assert accepted['omissions']['source_only_excluded']
 
     def test_native_sources_share_limits_and_deterministic_selection(self):
         note = create_note(
@@ -483,23 +460,22 @@ class NativeRetrievalTests(unittest.TestCase):
                 mode='hybrid',
                 scope=self.scope(note, graph=True),
             )
-            self.assertEqual(serialise(first), serialise(second))
-            self.assertLessEqual(len(serialise(first)), budget)
-            self.assertLessEqual(len(first['passages']), 1)
+            assert serialise(first) == serialise(second)
+            assert len(serialise(first)) <= budget
+            assert len(first['passages']) <= 1
             for source in self.native(first):
                 quote = _quotation(first, source)
                 offset = int(source['locator']['characterOffset'])
-                self.assertEqual(note['body'][offset : offset + len(quote)], quote)
+                assert note['body'][offset : offset + len(quote)] == quote
 
-    def test_notes_only_dataset_supports_lookup_search_and_explicit_history(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            note = create_note(root, 'Reading about limiting constraints.', title='Reading')
-            self.assertEqual(lookup(root, 'Reading')['candidates'][0]['id'], note['note'])
-            result = retrieve(
-                root, question='What did I read about constraints?', mode='text', policy=self.policy
-            )
-            self.assertEqual(self.native(result)[0]['revision'], note['revision'])
+    def test_notes_only_dataset_supports_lookup_search_and_explicit_history(self, tmp_path_factory):
+        root = tmp_path_factory.mktemp('separate')
+        note = create_note(root, 'Reading about limiting constraints.', title='Reading')
+        assert lookup(root, 'Reading')['candidates'][0]['id'] == note['note']
+        result = retrieve(
+            root, question='What did I read about constraints?', mode='text', policy=self.policy
+        )
+        assert self.native(result)[0]['revision'] == note['revision']
 
     def test_legacy_registry_indexing_is_explicit_and_preserves_evidence(self):
         first = create_note(self.root, 'Original reading.')
@@ -509,8 +485,8 @@ class NativeRetrievalTests(unittest.TestCase):
             json.dumps({'schema_version': 1, 'notes': {first['note']: latest['revision']}})
         )
         sources = {p: p.read_bytes() for p in (self.root / 'sources').rglob('*') if p.is_file()}
-        self.assertEqual(read_note(self.root, first['note'])['revision'], latest['revision'])
-        with self.assertRaisesRegex(ValueError, 'index_note_revisions'):
+        assert read_note(self.root, first['note'])['revision'] == latest['revision']
+        with pytest.raises(ValueError, match='index_note_revisions'):
             retrieve(self.root, first['note'], self.policy, scope=self.scope(first))
         index_note_revisions(self.root)
         result = retrieve(
@@ -520,5 +496,5 @@ class NativeRetrievalTests(unittest.TestCase):
             note_revision=first['revision'],
             scope=self.scope(first),
         )
-        self.assertEqual(self.native(result)[0]['revision'], first['revision'])
-        self.assertTrue(all(p.read_bytes() == raw for p, raw in sources.items()))
+        assert self.native(result)[0]['revision'] == first['revision']
+        assert all(p.read_bytes() == raw for p, raw in sources.items())

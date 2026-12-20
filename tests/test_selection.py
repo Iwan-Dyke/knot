@@ -1,13 +1,17 @@
+from __future__ import annotations
+
 import copy
-import unittest
 from unittest.mock import patch
+
+import pytest
 
 from knot.retrieval import Policy, _envelope, _measure, _prune, _quotation, _resize, serialise
 from knot.selection import _features, _select, merge
 
 
-class SelectionTests(unittest.TestCase):
-    def setUp(self):
+class TestSelection:
+    @pytest.fixture(autouse=True)
+    def prepare(self):
         self.policy = Policy(max_chars=7000, max_passages=4)
         self.base = _envelope('urn:seed', self.policy, [], [])
         self.base.update(matches=[], source_context={}, ranking={'terms': ['design', 'result']})
@@ -35,10 +39,10 @@ class SelectionTests(unittest.TestCase):
             self.package('result', 'An observed result. ' * 65, 0.85, ['result']),
         ]
         result = _select(self.base, packages, self.policy, {'design': 1, 'result': 1})
-        self.assertIn('choice', result['source_context'])
-        self.assertIn('result', result['source_context'])
-        self.assertNotIn('large', result['source_context'])
-        self.assertLessEqual(len(serialise(result)), self.policy.max_chars)
+        assert 'choice' in result['source_context']
+        assert 'result' in result['source_context']
+        assert 'large' not in result['source_context']
+        assert len(serialise(result)) <= self.policy.max_chars
 
     def test_overlap_shares_storage_without_changing_citation_quotations(self):
         text = 'A documented outcome. Caveat: attribution remains uncertain.\n'
@@ -48,13 +52,13 @@ class SelectionTests(unittest.TestCase):
             self.package('context', text, 1, ['result'], revision='same'),
         ]
         result = merge(self.base, packages)
-        self.assertEqual(len(result['passages']), 1)
-        self.assertEqual(_quotation(result, result['sources']['short']), short)
-        self.assertEqual(_quotation(result, result['sources']['context']), text)
-        self.assertEqual(result['sources']['short']['locator']['characterOffset'], '0')
+        assert len(result['passages']) == 1
+        assert _quotation(result, result['sources']['short']) == short
+        assert _quotation(result, result['sources']['context']) == text
+        assert result['sources']['short']['locator']['characterOffset'] == '0'
         other = self.package('other', text, 1, ['result'], revision='different')
         result = merge(self.base, [packages[0], other])
-        self.assertEqual(len(result['passages']), 2)
+        assert len(result['passages']) == 2
 
     def test_relevance_first_retains_complete_primary_evidence_before_cheaper_context(self):
         quote = 'The capacity limit is three per workflow; adoption is unmeasured. ' * 60
@@ -70,9 +74,9 @@ class SelectionTests(unittest.TestCase):
             {'design': 1, 'result': 1},
             strategy='relevance_first',
         )
-        self.assertIn('clarification', result['sources'])
-        self.assertEqual(_quotation(result, result['sources']['clarification']), quote)
-        self.assertLessEqual(len(serialise(result)), self.policy.max_chars)
+        assert 'clarification' in result['sources']
+        assert _quotation(result, result['sources']['clarification']) == quote
+        assert len(serialise(result)) <= self.policy.max_chars
 
     def test_relevance_first_skips_unfit_evidence_and_retains_complementary_context(self):
         packages = [
@@ -88,8 +92,8 @@ class SelectionTests(unittest.TestCase):
             {'design': 1, 'result': 1},
             strategy='relevance_first',
         )
-        self.assertEqual(set(result['sources']), {'first', 'outcome'})
-        self.assertLessEqual(result['usage']['characters'], 4000)
+        assert set(result['sources']) == {'first', 'outcome'}
+        assert result['usage']['characters'] <= 4000
 
     def test_redundant_accounts_do_not_displace_a_different_question_facet(self):
         packages = [
@@ -100,8 +104,8 @@ class SelectionTests(unittest.TestCase):
         result = _select(
             self.base, packages, Policy(max_chars=4000, max_passages=2), {'design': 1, 'result': 1}
         )
-        self.assertIn('result', result['source_context'])
-        self.assertFalse({'first', 'echo'} <= result['source_context'].keys())
+        assert 'result' in result['source_context']
+        assert not {'first', 'echo'} <= result['source_context'].keys()
 
     def test_brevity_does_not_beat_a_more_useful_complete_package(self):
         important = self.package(
@@ -109,10 +113,10 @@ class SelectionTests(unittest.TestCase):
         )
         small = self.package('small', 'Design only.', 0.1, ['design'])
         result = _select(self.base, [important, small], self.policy, {'design': 1, 'result': 1})
-        self.assertIn('complete', result['source_context'])
-        self.assertEqual(
-            _quotation(result, result['sources']['complete']),
-            important['envelope']['passages']['p1'],
+        assert 'complete' in result['source_context']
+        assert (
+            _quotation(result, result['sources']['complete'])
+            == important['envelope']['passages']['p1']
         )
 
     def test_complete_qualified_account_can_beat_unqualified_variations(self):
@@ -132,7 +136,7 @@ class SelectionTests(unittest.TestCase):
         result = _select(
             self.base, packages, Policy(max_chars=12000, max_passages=2), {'result': 1}
         )
-        self.assertIn('qualified', result['source_context'])
+        assert 'qualified' in result['source_context']
 
     def test_tiny_edits_to_long_accounts_have_little_marginal_content(self):
         text = ' '.join(f'Observation {i} records an outcome.' for i in range(200))
@@ -145,7 +149,7 @@ class SelectionTests(unittest.TestCase):
             for feature, weight in edited.items()
             if feature[0] == 'text'
         )
-        self.assertLess(novel, 0.1)
+        assert novel < 0.1
 
     def test_spare_character_budget_does_not_double_charge_a_passage(self):
         large = self.package(
@@ -163,8 +167,8 @@ class SelectionTests(unittest.TestCase):
         result = _select(
             self.base, [large, *smaller], Policy(max_chars=24000, max_passages=4), {'result': 1}
         )
-        self.assertIn('complete', result['source_context'])
-        self.assertEqual(len(result['source_context']), 4)
+        assert 'complete' in result['source_context']
+        assert len(result['source_context']) == 4
 
     def test_qualification_dependency_survives_removing_its_separate_match(self):
         package = self.package('context', 'Outcome. However, acceptance is pending.', 1, ['result'])
@@ -190,12 +194,12 @@ class SelectionTests(unittest.TestCase):
         result['matches'].pop()
         result['source_context'].pop('context')
         _prune(result)
-        self.assertIn('context', result['sources'])
-        self.assertIsNone(result['source_context']['context']['claim_review'])
+        assert 'context' in result['sources']
+        assert result['source_context']['context']['claim_review'] is None
         result['matches'].pop()
         result['paths'].pop()
         _prune(result)
-        self.assertFalse(result['passages'])
+        assert not result['passages']
 
     def test_pruning_unselected_context_does_not_expand_the_remaining_citation(self):
         short = self.package('short', 'A recorded result.', 1, ['result'], revision='same')
@@ -210,8 +214,8 @@ class SelectionTests(unittest.TestCase):
         result['matches'] = [m for m in result['matches'] if m['source'] == 'short']
         result['source_context'].pop('context')
         _prune(result)
-        self.assertEqual(list(result['passages'].values()), ['A recorded result.'])
-        self.assertNotIn('passage_span', result['sources']['short'])
+        assert list(result['passages'].values()) == ['A recorded result.']
+        assert 'passage_span' not in result['sources']['short']
 
     def test_package_can_become_feasible_after_containing_context_is_selected(self):
         first = self.package('first', 'Start. Shared evidence.', 1, ['result'], revision='same')
@@ -239,8 +243,8 @@ class SelectionTests(unittest.TestCase):
             ),
         ]
         result = _select(self.base, packages, Policy(max_chars=6000, max_passages=1), {'result': 1})
-        self.assertIn('claim', result['assertions'])
-        self.assertEqual(len(result['passages']), 1)
+        assert 'claim' in result['assertions']
+        assert len(result['passages']) == 1
 
     def test_determinism_complete_envelope_and_unfit_packages(self):
         packages = [
@@ -248,14 +252,13 @@ class SelectionTests(unittest.TestCase):
             self.package('small', 'A result.', 0.5, ['result']),
         ]
         first = _select(self.base, packages, self.policy, {'design': 1, 'result': 1})
-        self.assertEqual(
-            serialise(first),
-            serialise(_select(self.base, packages, self.policy, {'design': 1, 'result': 1})),
+        assert serialise(first) == serialise(
+            _select(self.base, packages, self.policy, {'design': 1, 'result': 1})
         )
-        self.assertNotIn('large', first['source_context'])
-        self.assertEqual(_measure(first), first['usage']['characters'])
-        self.assertGreater(first['omissions']['limits'].get('characters', 0), 0)
-        self.assertLessEqual(first['selection']['trials'], first['selection']['trial_limit'])
+        assert 'large' not in first['source_context']
+        assert _measure(first) == first['usage']['characters']
+        assert first['omissions']['limits'].get('characters', 0) > 0
+        assert first['selection']['trials'] <= first['selection']['trial_limit']
 
     def test_final_metadata_does_not_reserve_space_for_unused_omission_keys(self):
         package = self.package(
@@ -266,16 +269,16 @@ class SelectionTests(unittest.TestCase):
         result = _select(self.base, [package], Policy(max_chars=4000), {'result': 1})
         budget = len(serialise(result))
         result = _select(self.base, [package], Policy(max_chars=budget), {'result': 1})
-        self.assertIn('complete', result['sources'])
-        self.assertLessEqual(len(serialise(result)), budget)
+        assert 'complete' in result['sources']
+        assert len(serialise(result)) <= budget
 
     def test_measure_serializes_once_even_when_counter_digit_widths_change(self):
         result = self.package('unicode', 'λ🙂\\"\n' * 1900, 1, ['result'])['envelope']
         with patch('knot.retrieval_engine.response.serialise', wraps=serialise) as encode:
             _measure(result)
-        self.assertEqual(encode.call_count, 1)
-        self.assertEqual(result['usage']['characters'], len(serialise(result)))
-        self.assertEqual(result['usage']['utf8_bytes'], len(serialise(result).encode()))
+        assert encode.call_count == 1
+        assert result['usage']['characters'] == len(serialise(result))
+        assert result['usage']['utf8_bytes'] == len(serialise(result).encode())
 
     def test_ascii_metadata_deltas_keep_exact_unicode_wire_sizes(self):
         result = self.package('unicode', 'λ🙂\\"\n' * 1900, 1, ['result'])['envelope']
@@ -286,8 +289,8 @@ class SelectionTests(unittest.TestCase):
             delta = len(serialise(result['omissions'])) - old_size
             usage = result['usage']
             _resize(result, (usage['characters'] + delta, usage['utf8_bytes'] + delta))
-            self.assertEqual(usage['characters'], len(serialise(result)))
-            self.assertEqual(usage['utf8_bytes'], len(serialise(result).encode()))
+            assert usage['characters'] == len(serialise(result))
+            assert usage['utf8_bytes'] == len(serialise(result).encode())
 
     def test_boundary_fit_includes_actual_omissions_and_preserves_the_whole_package(self):
         packages = [
@@ -299,16 +302,16 @@ class SelectionTests(unittest.TestCase):
         result = _select(self.base, packages, Policy(max_chars=4000), {'result': 1})
         budget = len(serialise(result))
         exact = _select(self.base, packages, Policy(max_chars=budget), {'result': 1})
-        self.assertEqual(
-            _quotation(exact, exact['sources']['complete']),
-            packages[0]['envelope']['passages']['p1'],
+        assert (
+            _quotation(exact, exact['sources']['complete'])
+            == packages[0]['envelope']['passages']['p1']
         )
-        self.assertEqual(exact['omissions']['limits']['characters'], 1)
-        self.assertLessEqual(len(serialise(exact)), budget)
-        self.assertLessEqual(exact['selection']['trials'], exact['selection']['trial_limit'])
+        assert exact['omissions']['limits']['characters'] == 1
+        assert len(serialise(exact)) <= budget
+        assert exact['selection']['trials'] <= exact['selection']['trial_limit']
         too_small = _select(self.base, packages, Policy(max_chars=budget - 1), {'result': 1})
-        self.assertNotIn('complete', too_small['sources'])
-        self.assertLessEqual(len(serialise(too_small)), budget - 1)
+        assert 'complete' not in too_small['sources']
+        assert len(serialise(too_small)) <= budget - 1
 
     def test_incremental_merge_matches_complete_merge_and_does_not_mutate_inputs(self):
         packages = [
@@ -323,20 +326,20 @@ class SelectionTests(unittest.TestCase):
         ]
         before = copy.deepcopy((self.base, packages))
         incremental = merge(merge(self.base, packages[:1]), packages[1:])
-        self.assertEqual(incremental, merge(self.base, packages))
+        assert incremental == merge(self.base, packages)
         result = _select(self.base, packages, self.policy, {'result': 1})
         result['source_context']['short']['claim_review'] = 'Changed by caller'
-        self.assertEqual((self.base, packages), before)
+        assert (self.base, packages) == before
 
     def test_shared_ranges_use_unicode_characters_and_reject_invalid_ranges(self):
         text = 'λ🙂 A result. However, confidence remains limited.\n'
         short = self.package('short', 'A result.', 1, ['result'], offset=3, revision='same')
         context = self.package('context', text, 1, ['result'], revision='same')
         result = merge(self.base, [short, context])
-        self.assertEqual(_quotation(result, result['sources']['short']), 'A result.')
-        self.assertEqual(result['sources']['short']['passage_span'], [3, 12])
+        assert _quotation(result, result['sources']['short']) == 'A result.'
+        assert result['sources']['short']['passage_span'] == [3, 12]
         _measure(result)
-        self.assertEqual(result['usage']['utf8_bytes'], len(serialise(result).encode()))
+        assert result['usage']['utf8_bytes'] == len(serialise(result).encode())
         result['sources']['short']['passage_span'] = [0, 10000]
-        with self.assertRaisesRegex(ValueError, 'quotation range'):
+        with pytest.raises(ValueError, match='quotation range'):
             _quotation(result, result['sources']['short'])

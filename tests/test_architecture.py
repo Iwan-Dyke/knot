@@ -1,5 +1,7 @@
 """Dependency direction and frozen public retrieval behaviour."""
 
+from __future__ import annotations
+
 import ast
 import hashlib
 import importlib
@@ -7,10 +9,9 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
-import unittest
 from pathlib import Path
 
+import pytest
 from retrieval_fixture import SEED, make_fixture
 
 from knot.discovery import discover, gather
@@ -51,7 +52,7 @@ def responses(root):
     yield 'gather', gather(root, [SEED], 'Orion retries')
 
 
-class ArchitectureTests(unittest.TestCase):
+class TestArchitecture:
     def test_authoring_core_does_not_depend_on_terminal_interfaces(self):
         # Historical workflow entry points remain thin compatibility delegates.
         delegates = {
@@ -65,7 +66,7 @@ class ArchitectureTests(unittest.TestCase):
                     continue
                 for child in ast.walk(node):
                     if isinstance(child, ast.ImportFrom) and child.module:
-                        self.assertFalse(child.module.startswith('knot.interfaces.'), module)
+                        assert not child.module.startswith('knot.interfaces.'), module
 
     def test_all_legacy_modules_resolve_to_their_implementation(self):
         for path in (SOURCE / '_compat').glob('*.py'):
@@ -78,14 +79,14 @@ class ArchitectureTests(unittest.TestCase):
                 for alias in node.names
                 if alias.asname == '_implementation'
             ]
-            self.assertEqual(len(imports), 1, path.name)
+            assert len(imports) == 1, path.name
             package, name = imports[0]
-            self.assertIs(
-                importlib.import_module(f'knot.{path.stem}'),
-                importlib.import_module(f'{package}.{name}'),
+            assert importlib.import_module(f'knot.{path.stem}') is importlib.import_module(
+                f'{package}.{name}'
             )
 
-    def test_legacy_module_commands_still_start(self):
+    @pytest.mark.integration
+    def test_legacy_module_commands_still_start(self, subtests):
         for module in (
             'inventory',
             'migrate',
@@ -100,7 +101,7 @@ class ArchitectureTests(unittest.TestCase):
             'review',
             'visualise',
         ):
-            with self.subTest(module=module):
+            with subtests.test(module=module):
                 result = subprocess.run(
                     [sys.executable, '-m', f'knot.{module}', '--help'],
                     env={**os.environ, 'PYTHONPATH': str(SOURCE.parent)},
@@ -108,21 +109,21 @@ class ArchitectureTests(unittest.TestCase):
                     text=True,
                     timeout=30,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('usage:', result.stdout)
+                assert result.returncode == 0, result.stderr
+                assert 'usage:' in result.stdout
 
     def test_package_root_contains_only_initialisation(self):
-        self.assertEqual(sorted(p.name for p in SOURCE.iterdir() if p.is_file()), ['__init__.py'])
+        assert sorted(p.name for p in SOURCE.iterdir() if p.is_file()) == ['__init__.py']
 
     def test_implementations_do_not_import_compatibility_modules(self):
         legacy = {p.stem for p in (SOURCE / '_compat').glob('*.py')} - {'__init__'}
-        self.assertTrue(legacy)
+        assert legacy
         for path in SOURCE.rglob('*.py'):
             if '_compat' in path.parts:
                 continue
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node, ast.ImportFrom) and node.module:
-                    self.assertNotIn(node.module, {f'knot.{name}' for name in legacy}, str(path))
+                    assert node.module not in {f'knot.{name}' for name in legacy}, str(path)
 
     def test_legacy_imports_share_the_same_implementation(self):
         for legacy, owner in {
@@ -133,9 +134,8 @@ class ArchitectureTests(unittest.TestCase):
             'discovery_score': 'retrieval_engine.discovery_score',
             'review': 'reviewing.writer',
         }.items():
-            self.assertIs(
-                importlib.import_module(f'knot.{legacy}'),
-                importlib.import_module(f'knot.{owner}'),
+            assert importlib.import_module(f'knot.{legacy}') is importlib.import_module(
+                f'knot.{owner}'
             )
         owners = {
             'inventory': {'storage': ['atomic_json', 'digest']},
@@ -155,7 +155,7 @@ class ArchitectureTests(unittest.TestCase):
             for module, names in modules.items():
                 owner = importlib.import_module(f'knot.{OWNERS.get(module, module)}')
                 for name in names:
-                    self.assertIs(getattr(facade, name), getattr(owner, name))
+                    assert getattr(facade, name) is getattr(owner, name)
 
     def test_lower_layers_do_not_import_retrieval_facade(self):
         for path in SOURCE.rglob('*.py'):
@@ -163,7 +163,7 @@ class ArchitectureTests(unittest.TestCase):
                 continue
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node, ast.ImportFrom):
-                    self.assertNotEqual(node.module, 'knot.retrieval', str(path))
+                    assert node.module != 'knot.retrieval', str(path)
 
     def test_shared_leaves_have_no_application_dependencies(self):
         allowed = {
@@ -183,7 +183,7 @@ class ArchitectureTests(unittest.TestCase):
                 and node.module
                 and node.module.startswith('knot.')
             }
-            self.assertLessEqual(actual, {OWNERS.get(d, d) for d in dependencies}, module)
+            assert actual <= {OWNERS.get(d, d) for d in dependencies}, module
 
     def test_retrieval_engines_do_not_depend_on_discovery_or_interfaces(self):
         forbidden = {
@@ -201,15 +201,15 @@ class ArchitectureTests(unittest.TestCase):
             tree = ast.parse(module_path(module).read_text())
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:
-                    self.assertNotIn(node.module.removeprefix('knot.'), forbidden, module)
+                    assert node.module.removeprefix('knot.') not in forbidden, module
 
-    def test_frozen_wire_responses(self):
+    @pytest.mark.integration
+    def test_frozen_wire_responses(self, subtests, tmp_path):
         # Recorded before moving code. Includes ordering, budgets and exact Unicode JSON.
         expected = json.loads(Path(__file__).with_name('retrieval_wire_hashes.json').read_text())
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            make_fixture(root)
-            for name, result in responses(root):
-                with self.subTest(name=name):
-                    wire = serialise(result)
-                    self.assertEqual(hashlib.sha256(wire.encode()).hexdigest(), expected[name])
+        root = tmp_path
+        make_fixture(root)
+        for name, result in responses(root):
+            with subtests.test(name=name):
+                wire = serialise(result)
+                assert hashlib.sha256(wire.encode()).hexdigest() == expected[name]

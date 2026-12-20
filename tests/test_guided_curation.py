@@ -1,11 +1,13 @@
+from __future__ import annotations
+
 import json
 import os
 import subprocess
 import sys
-import tempfile
-import unittest
 from pathlib import Path
 from uuid import uuid4
+
+import pytest
 
 from knot.curating.provenance import validate_sources
 from knot.curating.rules import DOMAIN_PREDICATES
@@ -17,11 +19,11 @@ from knot.shared.vocabulary import TYPES
 from knot.writing.notes import create_note, list_notes, note_history, read_note, save_note
 
 
-class GuidedCurationTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / 'dataset'
+@pytest.mark.integration
+class TestGuidedCuration:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.root = tmp_path / 'dataset'
 
     def cli(self, *arguments, answers='', success=True):
         result = subprocess.run(
@@ -36,10 +38,10 @@ class GuidedCurationTests(unittest.TestCase):
             input=answers,
             text=True,
             capture_output=True,
-            env={**os.environ, 'KNOT_CONFIG': str(Path(self.tmp.name) / 'config.json')},
+            env={**os.environ, 'KNOT_CONFIG': str(self.root.parent / 'config.json')},
         )
-        self.assertEqual(result.returncode == 0, success, result.stderr)
-        self.assertNotIn('Traceback', result.stderr)
+        assert (result.returncode == 0) == success, result.stderr
+        assert 'Traceback' not in result.stderr
         return result
 
     def source(self):
@@ -73,42 +75,42 @@ class GuidedCurationTests(unittest.TestCase):
         )
         saved = json.loads(result.stdout)
         current = read_note(self.root, saved['note'])
-        self.assertNotEqual(saved['note'], source['note'])
-        self.assertEqual(read_note(self.root, source['note']), source)
-        self.assertEqual(len(note_history(self.root, source['note'])), 1)
-        self.assertEqual(current['author'], 'Curator')
-        self.assertEqual(current['agent'], 'knot-cli')
-        self.assertEqual(current['navigation']['declarations'][0]['label'], 'Planned practice')
+        assert saved['note'] != source['note']
+        assert read_note(self.root, source['note']) == source
+        assert len(note_history(self.root, source['note'])) == 1
+        assert current['author'] == 'Curator'
+        assert current['agent'] == 'knot-cli'
+        assert current['navigation']['declarations'][0]['label'] == 'Planned practice'
         pin = current['derivation']['sources'][0]
-        self.assertEqual(pin['revision'], source['revision'])
-        self.assertEqual(pin['character_offset'], source['body'].rindex('Practice'))
-        self.assertEqual(pin['start_line'], 3)
-        self.assertEqual(validate_sources(self.root, [pin]), [source['body_sha256']])
-        self.assertIn('Source writer', result.stderr)
-        self.assertIn('A proposal, without an established outcome.', result.stderr)
-        self.assertIn('knot view', result.stderr)
-        self.assertEqual(saved['assertions'], [])
+        assert pin['revision'] == source['revision']
+        assert pin['character_offset'] == source['body'].rindex('Practice')
+        assert pin['start_line'] == 3
+        assert validate_sources(self.root, [pin]) == [source['body_sha256']]
+        assert 'Source writer' in result.stderr
+        assert 'A proposal, without an established outcome.' in result.stderr
+        assert 'knot view' in result.stderr
+        assert saved['assertions'] == []
 
     def test_interrupted_source_selection_resumes_with_pinned_old_revision(self):
         source = self.source()
         self.cli('curate', answers='Learning proposal\n1\n1\n2-3\nn\n', success=False)
         (draft_path,) = (self.root / 'drafts').glob('*.json')
         draft = json.loads(draft_path.read_text())
-        self.assertEqual(len(list_notes(self.root)), 1)
+        assert len(list_notes(self.root)) == 1
         saved_source = save_note(
             self.root, source['note'], 'A later account.', expected=source['revision']
         )
         result = self.cli('resume', str(draft_path), answers='\n' + self.writing() + '9\ny\n')
         saved = json.loads(result.stdout)
-        self.assertEqual(saved['note'], draft['note'])
+        assert saved['note'] == draft['note']
         pin = saved['derivation']['sources'][0]
-        self.assertEqual(pin['revision'], source['revision'])
-        self.assertEqual(pin['quote'], ''.join(source['body'].splitlines(keepends=True)[1:]))
-        self.assertEqual(pin['start_line'], 2)
-        self.assertEqual(read_note(self.root, source['note']), saved_source)
+        assert pin['revision'] == source['revision']
+        assert pin['quote'] == ''.join(source['body'].splitlines(keepends=True)[1:])
+        assert pin['start_line'] == 2
+        assert read_note(self.root, source['note']) == saved_source
         again = self.cli('resume', str(draft_path), answers='9\ny\n')
-        self.assertEqual(json.loads(again.stdout)['revision'], saved['revision'])
-        self.assertEqual(len(list_notes(self.root)), 2)
+        assert json.loads(again.stdout)['revision'] == saved['revision']
+        assert len(list_notes(self.root)) == 2
 
     def test_registered_transcription_keeps_original_and_text_hashes_distinct(self):
         (self.root / 'sources').mkdir(parents=True)
@@ -131,17 +133,17 @@ class GuidedCurationTests(unittest.TestCase):
         )
         saved = json.loads(result.stdout)
         pin = saved['derivation']['sources'][0]
-        self.assertEqual(pin['quote'], text)
-        self.assertEqual(pin['sha256'], digest(original))
-        self.assertEqual(pin['text_sha256'], digest(text.encode()))
-        self.assertIn('StoredTranscription', result.stderr)
-        self.assertEqual((self.root / 'sources/report.bin').read_bytes(), original)
+        assert pin['quote'] == text
+        assert pin['sha256'] == digest(original)
+        assert pin['text_sha256'] == digest(text.encode())
+        assert 'StoredTranscription' in result.stderr
+        assert (self.root / 'sources/report.bin').read_bytes() == original
 
     def test_empty_dataset_explains_how_to_capture_a_source(self):
         result = self.cli('curate', success=False)
-        self.assertIn('No saved sources', result.stderr)
-        self.assertIn('knot add', result.stderr)
-        self.assertEqual(list_notes(self.root), [])
+        assert 'No saved sources' in result.stderr
+        assert 'knot add' in result.stderr
+        assert list_notes(self.root) == []
 
     def test_unreadable_imported_source_can_be_skipped_without_losing_the_draft(self):
         source = self.source()
@@ -157,11 +159,9 @@ class GuidedCurationTests(unittest.TestCase):
             'curate',
             answers='image.bin\n1\n' + self.selected_source() + self.writing() + '3\n9\ny\n',
         )
-        self.assertIn('Cannot use this source', result.stderr)
+        assert 'Cannot use this source' in result.stderr
         saved = json.loads(result.stdout)
-        self.assertEqual(
-            [p['revision'] for p in saved['derivation']['sources']], [source['revision']]
-        )
+        assert [p['revision'] for p in saved['derivation']['sources']] == [source['revision']]
 
     def test_multiple_sources_deduplicate_passages_and_reuse_entities(self):
         source = self.source()
@@ -203,16 +203,16 @@ class GuidedCurationTests(unittest.TestCase):
             ),
         )
         saved = json.loads(result.stdout)
-        self.assertEqual(saved['derivation']['method'], 'synthesis')
-        self.assertEqual(len(saved['derivation']['sources']), 2)
-        self.assertEqual(
-            {p['revision'] for p in saved['derivation']['sources']},
-            {source['revision'], other['revision']},
-        )
-        self.assertEqual(saved['entities'], [entity])
-        self.assertEqual(saved['navigation']['links'][0]['note'], source['note'])
-        self.assertEqual(saved['navigation']['themes'][0]['id'], 'learning')
-        self.assertEqual(read_note(self.root, source['note']), source)
+        assert saved['derivation']['method'] == 'synthesis'
+        assert len(saved['derivation']['sources']) == 2
+        assert {p['revision'] for p in saved['derivation']['sources']} == {
+            source['revision'],
+            other['revision'],
+        }
+        assert saved['entities'] == [entity]
+        assert saved['navigation']['links'][0]['note'] == source['note']
+        assert saved['navigation']['themes'][0]['id'] == 'learning'
+        assert read_note(self.root, source['note']) == source
 
     def test_invalid_passages_and_declined_save_leave_only_a_draft(self):
         source = self.source()
@@ -223,11 +223,11 @@ class GuidedCurationTests(unittest.TestCase):
                 'Practice remains a proposal.\n1\nn\n\n' + self.writing() + '3\n9\nn\n10\n'
             ),
         )
-        self.assertFalse(json.loads(result.stdout)['published'])
-        self.assertIn('Choose an existing line', result.stderr)
-        self.assertIn('That passage is not in the source', result.stderr)
-        self.assertNotIn('knot view', result.stderr)
-        self.assertEqual(list_notes(self.root), [source])
+        assert not json.loads(result.stdout)['published']
+        assert 'Choose an existing line' in result.stderr
+        assert 'That passage is not in the source' in result.stderr
+        assert 'knot view' not in result.stderr
+        assert list_notes(self.root) == [source]
 
     def test_sources_and_qualification_can_be_changed_before_save(self):
         source = self.source()
@@ -241,10 +241,10 @@ class GuidedCurationTests(unittest.TestCase):
             ),
         )
         saved = json.loads(result.stdout)
-        self.assertEqual(saved['derivation']['qualification'], 'The proposal is still untested.')
-        self.assertEqual(len(saved['derivation']['sources']), 1)
-        self.assertEqual(saved['derivation']['sources'][0]['start_line'], 3)
-        self.assertEqual(read_note(self.root, source['note']), source)
+        assert saved['derivation']['qualification'] == 'The proposal is still untested.'
+        assert len(saved['derivation']['sources']) == 1
+        assert saved['derivation']['sources'][0]['start_line'] == 3
+        assert read_note(self.root, source['note']) == source
 
     def test_tampered_pin_cannot_publish_a_resumed_draft(self):
         source = self.source()
@@ -254,9 +254,9 @@ class GuidedCurationTests(unittest.TestCase):
         draft['metadata']['derivation']['sources'][0]['sha256'] = '0' * 64
         path.write_text(json.dumps(draft))
         result = self.cli('resume', str(path), answers='9\n10\n')
-        self.assertIn('Provenance source hash mismatch', result.stderr)
-        self.assertFalse(json.loads(result.stdout)['published'])
-        self.assertEqual(list_notes(self.root), [source])
+        assert 'Provenance source hash mismatch' in result.stderr
+        assert not json.loads(result.stdout)['published']
+        assert list_notes(self.root) == [source]
 
     def test_curated_relationship_keeps_transitive_sources_and_unreviewed_status(self):
         source = self.source()
@@ -275,14 +275,10 @@ class GuidedCurationTests(unittest.TestCase):
         saved = json.loads(result.stdout)
         (assertion,) = saved['assertions']
         detail = inspect_assertion(load_store(self.root / 'graph'), assertion['assertion'])
-        self.assertEqual(detail['status'], 'Unreviewed')
-        self.assertEqual(assertion['source_accounts'], [source['body_sha256']])
-        self.assertEqual(read_note(self.root, source['note']), source)
+        assert detail['status'] == 'Unreviewed'
+        assert assertion['source_accounts'] == [source['body_sha256']]
+        assert read_note(self.root, source['note']) == source
         before = (self.root / 'graph/additions.trig').read_bytes()
         again = self.cli('resume', saved['draft'], answers='9\ny\n')
-        self.assertEqual(json.loads(again.stdout)['revision'], saved['revision'])
-        self.assertEqual((self.root / 'graph/additions.trig').read_bytes(), before)
-
-
-if __name__ == '__main__':
-    unittest.main()
+        assert json.loads(again.stdout)['revision'] == saved['revision']
+        assert (self.root / 'graph/additions.trig').read_bytes() == before

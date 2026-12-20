@@ -1,8 +1,8 @@
-import json
-import tempfile
-import unittest
-from pathlib import Path
+from __future__ import annotations
 
+import json
+
+import pytest
 from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
 from knot.knowledge import _records, _signature, build_organisation, entries, rebuild
@@ -11,8 +11,10 @@ from knot.review import fingerprint
 from knot.themes import definition_fingerprint
 
 
-class KnowledgeTests(unittest.TestCase):
-    def setUp(self):
+@pytest.mark.integration
+class TestKnowledge:
+    @pytest.fixture(autouse=True)
+    def prepare(self):
         self.dataset = Dataset()
         for index, subject in enumerate(('urn:person:alex', 'urn:person:other')):
             aid = f'urn:assertion:{index}'
@@ -56,24 +58,24 @@ class KnowledgeTests(unittest.TestCase):
         before = fingerprint(self.store, 'urn:assertion:0')
         content = build_organisation(self.store, self.catalogue)
         self.store.load(input=content, format=RdfFormat.TRIG)
-        self.assertEqual(content, build_organisation(self.store, self.catalogue))
-        self.assertEqual(before, fingerprint(self.store, 'urn:assertion:0'))
+        assert content == build_organisation(self.store, self.catalogue)
+        assert before == fingerprint(self.store, 'urn:assertion:0')
         rows = entries(self.store, themes=['learning'])
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(len({r['subject']['id'] for r in rows}), 2)
-        self.assertEqual(rows[0]['kind'], 'Thought')
-        self.assertEqual(rows[0]['status'], 'Accepted')
-        self.assertEqual(rows[0]['subject']['types'], ['Person'])
-        self.assertEqual(len(rows[0]['themes']), 2)
-        self.assertEqual(rows[0]['evidence'][0]['quote'], 'Learning Python through a project.')
-        self.assertEqual(len(entries(self.store, kind='Thought')), 1)
+        assert len(rows) == 2
+        assert len({r['subject']['id'] for r in rows}) == 2
+        assert rows[0]['kind'] == 'Thought'
+        assert rows[0]['status'] == 'Accepted'
+        assert rows[0]['subject']['types'] == ['Person']
+        assert len(rows[0]['themes']) == 2
+        assert rows[0]['evidence'][0]['quote'] == 'Learning Python through a project.'
+        assert len(entries(self.store, kind='Thought')) == 1
 
     def test_invalid_classification_fails_explicitly(self):
         self.catalogue['overrides']['urn:assertion:0']['themes'] = ['missing']
-        with self.assertRaisesRegex(ValueError, 'theme'):
+        with pytest.raises(ValueError, match='theme'):
             build_organisation(self.store, self.catalogue)
         self.catalogue['overrides'] = {'urn:missing': {'kind': 'Thought'}}
-        with self.assertRaisesRegex(ValueError, 'Unknown assertion'):
+        with pytest.raises(ValueError, match='Unknown assertion'):
             build_organisation(self.store, self.catalogue)
 
     def test_type_override_targets_identity_and_remains_unreviewed_navigation(self):
@@ -82,23 +84,23 @@ class KnowledgeTests(unittest.TestCase):
         content = build_organisation(self.store, self.catalogue)
         self.store.load(input=content, format=RdfFormat.TRIG)
         rows = entries(self.store)
-        self.assertEqual(rows[0]['object']['types'], ['Document'])
-        self.assertEqual(rows[1]['object']['types'], ['Project'])
-        self.assertEqual(rows[0]['classification']['status'], 'Unreviewed')
-        self.assertEqual(rows[0]['status'], 'Accepted')
-        self.assertEqual(fingerprint(self.store, 'urn:assertion:0'), before)
-        self.assertEqual(build_organisation(self.store, self.catalogue), content)
+        assert rows[0]['object']['types'] == ['Document']
+        assert rows[1]['object']['types'] == ['Project']
+        assert rows[0]['classification']['status'] == 'Unreviewed'
+        assert rows[0]['status'] == 'Accepted'
+        assert fingerprint(self.store, 'urn:assertion:0') == before
+        assert build_organisation(self.store, self.catalogue) == content
 
-    def test_type_overrides_reject_unknown_identities_or_types(self):
+    def test_type_overrides_reject_unknown_identities_or_types(self, subtests):
         for overrides in (
             {'urn:absent': ['Tool']},
             {'urn:project:0': ['Spaceship']},
             {'urn:project:0': []},
             {'urn:project:0': ['Entity', 'Project']},
         ):
-            with self.subTest(overrides=overrides):
+            with subtests.test(overrides=overrides):
                 self.catalogue['entity_type_overrides'] = overrides
-                with self.assertRaises(ValueError):
+                with pytest.raises(ValueError, match='entity type'):
                     build_organisation(self.store, self.catalogue)
 
     def test_proposal_classification_does_not_imply_an_outcome_or_acceptance(self):
@@ -110,20 +112,20 @@ class KnowledgeTests(unittest.TestCase):
         before = fingerprint(self.store, aid.value)
         self.store.load(input=build_organisation(self.store, self.catalogue), format=RdfFormat.TRIG)
         row = next(r for r in entries(self.store) if r['id'] == aid.value)
-        self.assertEqual(row['kind'], 'Idea')
-        self.assertNotIn('Outcome', row['object']['types'])
-        self.assertEqual(row['classification']['status'], 'Unreviewed')
-        self.assertEqual(fingerprint(self.store, aid.value), before)
+        assert row['kind'] == 'Idea'
+        assert 'Outcome' not in row['object']['types']
+        assert row['classification']['status'] == 'Unreviewed'
+        assert fingerprint(self.store, aid.value) == before
 
     def test_theme_does_not_create_semantic_connections(self):
         self.store.load(input=build_organisation(self.store, self.catalogue), format=RdfFormat.TRIG)
-        self.assertEqual(
+        assert (
             len(
                 list(self.store.quads_for_pattern(None, NamedNode(VOCAB + 'relatedTo'), None, None))
-            ),
-            0,
+            )
+            == 0
         )
-        with self.assertRaisesRegex(ValueError, 'Unknown theme'):
+        with pytest.raises(ValueError, match='Unknown theme'):
             entries(self.store, themes=['missing'])
 
     def test_unified_view_includes_frameworks_and_unclassified_records(self):
@@ -135,10 +137,10 @@ class KnowledgeTests(unittest.TestCase):
                 META,
             )
         )
-        self.assertEqual(len(entries(self.store)), 2)
-        self.assertEqual({r['kind'] for r in entries(self.store)}, {'Unspecified'})
+        assert len(entries(self.store)) == 2
+        assert {r['kind'] for r in entries(self.store)} == {'Unspecified'}
         self.store.load(input=build_organisation(self.store, self.catalogue), format=RdfFormat.TRIG)
-        self.assertEqual([r['kind'] for r in entries(self.store)], ['Thought', 'Definition'])
+        assert [r['kind'] for r in entries(self.store)] == ['Thought', 'Definition']
 
     def test_changed_identity_marks_classification_stale_without_hiding_record(self):
         self.store.load(input=build_organisation(self.store, self.catalogue), format=RdfFormat.TRIG)
@@ -148,10 +150,10 @@ class KnowledgeTests(unittest.TestCase):
             Quad(NamedNode('urn:person:new'), triple.predicate, triple.object, triple.graph_name)
         )
         rows = entries(self.store)
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]['kind'], 'Unspecified')
-        self.assertEqual(rows[0]['themes'], [])
-        self.assertEqual(rows[0]['classification']['status'], 'Stale')
+        assert len(rows) == 2
+        assert rows[0]['kind'] == 'Unspecified'
+        assert rows[0]['themes'] == []
+        assert rows[0]['classification']['status'] == 'Stale'
 
     def test_multiple_citations_are_retained_without_duplicate_records(self):
         self.store.add(
@@ -175,8 +177,8 @@ class KnowledgeTests(unittest.TestCase):
         )
         self.store.load(input=build_organisation(self.store, self.catalogue), format=RdfFormat.TRIG)
         rows = entries(self.store)
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(len(rows[0]['evidence']), 2)
+        assert len(rows) == 2
+        assert len(rows[0]['evidence']) == 2
 
     def test_removed_premise_invalidates_shared_entity_classification(self):
         # Types are aggregated over incident assertions, so removing one premise
@@ -186,27 +188,26 @@ class KnowledgeTests(unittest.TestCase):
             next(self.store.quads_for_pattern(None, None, None, NamedNode('urn:assertion:1')))
         )
         remaining = entries(self.store)
-        self.assertEqual(len(remaining), 1)
-        self.assertEqual(remaining[0]['classification']['status'], 'Stale')
-        self.assertEqual(remaining[0]['subject']['types'], ['Entity'])
+        assert len(remaining) == 1
+        assert remaining[0]['classification']['status'] == 'Stale'
+        assert remaining[0]['subject']['types'] == ['Entity']
 
-    def test_rebuild_is_idempotent_and_guards_edited_output(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'graph').mkdir()
-            (root / 'organisation').mkdir()
-            (root / 'graph/knowledge.trig').write_text(self.dataset.text())
-            (root / 'organisation/catalogue.json').write_text(json.dumps(self.catalogue))
-            first = rebuild(root)
-            files = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
-            self.assertEqual(first, rebuild(root))
-            self.assertEqual(files, {p: p.read_bytes() for p in files})
-            output = root / 'graph/organisation.trig'
-            edited = output.read_bytes() + b'\n# manual edit\n'
-            output.write_bytes(edited)
-            with self.assertRaisesRegex(ValueError, 'reconcile'):
-                rebuild(root)
-            self.assertEqual(output.read_bytes(), edited)
+    def test_rebuild_is_idempotent_and_guards_edited_output(self, tmp_path):
+        root = tmp_path
+        (root / 'graph').mkdir()
+        (root / 'organisation').mkdir()
+        (root / 'graph/knowledge.trig').write_text(self.dataset.text())
+        (root / 'organisation/catalogue.json').write_text(json.dumps(self.catalogue))
+        first = rebuild(root)
+        files = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
+        assert first == rebuild(root)
+        assert files == {p: p.read_bytes() for p in files}
+        output = root / 'graph/organisation.trig'
+        edited = output.read_bytes() + b'\n# manual edit\n'
+        output.write_bytes(edited)
+        with pytest.raises(ValueError, match='reconcile'):
+            rebuild(root)
+        assert output.read_bytes() == edited
 
     def theme_reviews(self):
         return {
@@ -239,19 +240,15 @@ class KnowledgeTests(unittest.TestCase):
         before = fingerprint(self.store, 'urn:assertion:0')
         output = build_organisation(self.store, self.catalogue, theme_reviews=reviews)
         self.store.load(input=output, format=RdfFormat.TRIG)
-        self.assertEqual(
-            output, build_organisation(self.store, self.catalogue, theme_reviews=reviews)
-        )
+        assert output == build_organisation(self.store, self.catalogue, theme_reviews=reviews)
         record = entries(self.store)[0]
-        self.assertEqual(record['status'], 'Accepted')
-        self.assertEqual(record['classification']['status'], 'Unreviewed')
-        self.assertEqual(
-            [(t['id'], t['status']) for t in record['themes']], [('learning', 'Accepted')]
-        )
-        self.assertEqual(record['theme_reviews'][1]['status'], 'Rejected')
-        self.assertEqual(record['themes'][0]['reviewer_kind'], 'Assistant')
-        self.assertEqual(fingerprint(self.store, 'urn:assertion:0'), before)
-        self.assertEqual(entries(self.store)[1]['themes'][0]['status'], 'Unreviewed')
+        assert record['status'] == 'Accepted'
+        assert record['classification']['status'] == 'Unreviewed'
+        assert [(t['id'], t['status']) for t in record['themes']] == [('learning', 'Accepted')]
+        assert record['theme_reviews'][1]['status'] == 'Rejected'
+        assert record['themes'][0]['reviewer_kind'] == 'Assistant'
+        assert fingerprint(self.store, 'urn:assertion:0') == before
+        assert entries(self.store)[1]['themes'][0]['status'] == 'Unreviewed'
 
     def test_changed_theme_definition_cannot_reuse_acceptance(self):
         reviews = self.theme_reviews()
@@ -261,31 +258,30 @@ class KnowledgeTests(unittest.TestCase):
             format=RdfFormat.TRIG,
         )
         theme = entries(self.store)[0]['themes'][0]
-        self.assertEqual(theme['status'], 'Unreviewed')
-        self.assertEqual(theme['review_state'], 'Stale')
+        assert theme['status'] == 'Unreviewed'
+        assert theme['review_state'] == 'Stale'
 
     def test_invalid_theme_review_fails_explicitly(self):
         reviews = self.theme_reviews()
         reviews['records']['urn:assertion:0']['decisions']['learning']['status'] = 'Probably'
-        with self.assertRaisesRegex(ValueError, 'status'):
+        with pytest.raises(ValueError, match='status'):
             build_organisation(self.store, self.catalogue, theme_reviews=reviews)
 
-    def test_theme_review_survives_disk_rebuild_and_keyword_changes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'graph').mkdir()
-            (root / 'organisation').mkdir()
-            (root / 'graph/knowledge.trig').write_text(self.dataset.text())
-            self.catalogue['themes'][0]['keywords'] = ['no longer matches']
-            self.catalogue['overrides'] = {}
-            (root / 'organisation/catalogue.json').write_text(json.dumps(self.catalogue))
-            (root / 'organisation/theme-reviews.json').write_text(json.dumps(self.theme_reviews()))
-            result = rebuild(root)
-            content = (root / 'graph/organisation.trig').read_bytes()
-            self.assertEqual(result, rebuild(root))
-            self.assertEqual(content, (root / 'graph/organisation.trig').read_bytes())
-            self.assertEqual(result['theme_review_status']['Accepted'], 1)
-            self.assertEqual(result['theme_review_status']['Rejected'], 1)
+    def test_theme_review_survives_disk_rebuild_and_keyword_changes(self, tmp_path):
+        root = tmp_path
+        (root / 'graph').mkdir()
+        (root / 'organisation').mkdir()
+        (root / 'graph/knowledge.trig').write_text(self.dataset.text())
+        self.catalogue['themes'][0]['keywords'] = ['no longer matches']
+        self.catalogue['overrides'] = {}
+        (root / 'organisation/catalogue.json').write_text(json.dumps(self.catalogue))
+        (root / 'organisation/theme-reviews.json').write_text(json.dumps(self.theme_reviews()))
+        result = rebuild(root)
+        content = (root / 'graph/organisation.trig').read_bytes()
+        assert result == rebuild(root)
+        assert content == (root / 'graph/organisation.trig').read_bytes()
+        assert result['theme_review_status']['Accepted'] == 1
+        assert result['theme_review_status']['Rejected'] == 1
 
     def test_changed_record_cannot_reuse_theme_acceptance(self):
         reviews = self.theme_reviews()
@@ -298,8 +294,8 @@ class KnowledgeTests(unittest.TestCase):
             input=build_organisation(self.store, self.catalogue, theme_reviews=reviews),
             format=RdfFormat.TRIG,
         )
-        self.assertTrue(all(t['status'] == 'Unreviewed' for t in entries(self.store)[0]['themes']))
-        self.assertTrue(all(t['review_state'] == 'Stale' for t in entries(self.store)[0]['themes']))
+        assert all(t['status'] == 'Unreviewed' for t in entries(self.store)[0]['themes'])
+        assert all(t['review_state'] == 'Stale' for t in entries(self.store)[0]['themes'])
 
     def test_individual_human_decision_does_not_relabel_assistant_reviews(self):
         reviews = self.theme_reviews()
@@ -310,5 +306,5 @@ class KnowledgeTests(unittest.TestCase):
             format=RdfFormat.TRIG,
         )
         checked = {t['id']: t for t in entries(self.store)[0]['theme_reviews']}
-        self.assertEqual(checked['software']['reviewer_kind'], 'Human')
-        self.assertEqual(checked['learning']['reviewer_kind'], 'Assistant')
+        assert checked['software']['reviewer_kind'] == 'Human'
+        assert checked['learning']['reviewer_kind'] == 'Assistant'

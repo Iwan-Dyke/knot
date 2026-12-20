@@ -1,13 +1,15 @@
 """Exercise evaluation through the actual MCP SDK and transport envelopes."""
 
+from __future__ import annotations
+
 import importlib.util
 import json
 import os
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import test_evaluation as fixture
+import pytest
+from support import evaluation as fixture
 
 from knot.evaluation import evaluate
 from knot.evaluation.revalidation import validate_receipt
@@ -20,20 +22,16 @@ HAS_MCP = importlib.util.find_spec('mcp') is not None
 if HAS_MCP:
     from mcp import Client, StdioServerParameters
 
-    from knot.interfaces.mcp_server import check_asyncio_support, create_server, result_size
+    from knot.interfaces.mcp_server import create_server, result_size
 
 
-def setUpModule():
-    if HAS_MCP:
-        check_asyncio_support()
-
-
-@unittest.skipUnless(HAS_MCP, 'Install the mcp extra for protocol tests')
-class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.fixture = fixture.CoverageTests()
-        self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
+@pytest.mark.usefixtures('mcp_runtime')
+@pytest.mark.skipif(not HAS_MCP, reason='Install the mcp extra for protocol tests')
+@pytest.mark.integration
+class TestEvaluationMCP:
+    @pytest.fixture(autouse=True)
+    def prepare(self, coverage_data):
+        self.fixture = coverage_data
         self.root, self.request = self.fixture.root, self.fixture.request.to_dict()
         store = load_store(self.root / 'graph', history=True, include_notes=False)
         self.scope = AccessScope(
@@ -50,57 +48,58 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
             f'at revision "{fixture.REVISION}"?'
         )
 
+    @pytest.mark.asyncio
     async def test_receipt_mode_recomputes_both_envelopes_and_budget_abstains(self):
         async with Client(
             create_server(self.root, self.scope, max_chars=24000), cache=None
         ) as client:
             for args in ({'request': self.request}, {'question': self.question()}):
                 response = await client.call_tool('knot_evaluate', args)
-                self.assertFalse(response.is_error)
+                assert not response.is_error
                 saved = json.loads(response.content[0].text)
                 response = await client.call_tool('knot_evaluate', {'receipt': saved})
-                self.assertFalse(response.is_error)
+                assert not response.is_error
                 result = json.loads(response.content[0].text)
-                self.assertEqual(result['status'], 'unchanged')
-                self.assertTrue(result['outcomes_unchanged'])
-                self.assertEqual(result['current'], saved)
+                assert result['status'] == 'unchanged'
+                assert result['outcomes_unchanged']
+                assert result['current'] == saved
                 repeated = await client.call_tool('knot_evaluate', {'receipt': saved})
-                self.assertEqual(repeated.content, response.content)
+                assert repeated.content == response.content
                 bounded = await client.call_tool(
                     'knot_evaluate', {'receipt': saved, 'max_chars': 3000}
                 )
-                self.assertFalse(bounded.is_error)
-                self.assertLessEqual(result_size(bounded), 3000)
+                assert not bounded.is_error
+                assert result_size(bounded) <= 3000
                 report = json.loads(bounded.content[0].text)
-                self.assertEqual(report['status'], 'not_comparable')
-                self.assertIsNone(report['outcomes_unchanged'])
-                self.assertEqual(report['reasons'], ['output_budget'])
+                assert report['status'] == 'not_comparable'
+                assert report['outcomes_unchanged'] is None
+                assert report['reasons'] == ['output_budget']
                 current = report['current'].get('evaluation', report['current'])
-                self.assertTrue(all(row['outcome'] == 'unknown' for row in current['criteria']))
-                self.assertFalse(current['assertions'])
+                assert all(row['outcome'] == 'unknown' for row in current['criteria'])
+                assert not current['assertions']
                 # An output-budget receipt can be recomputed but cannot certify freshness.
                 response = await client.call_tool('knot_evaluate', {'receipt': report['current']})
-                self.assertFalse(response.is_error)
+                assert not response.is_error
                 result = json.loads(response.content[0].text)
-                self.assertEqual(result['status'], 'not_comparable')
-                self.assertEqual(result['reasons'], ['saved_abstention'])
+                assert result['status'] == 'not_comparable'
+                assert result['reasons'] == ['saved_abstention']
 
+    @pytest.mark.asyncio
     async def test_receipt_mode_does_not_restore_saved_access(self):
         saved = evaluate(self.root, self.fixture.request)
         async with Client(
             create_server(self.root, AccessScope(), max_chars=24000), cache=None
         ) as client:
             response = await client.call_tool('knot_evaluate', {'receipt': saved})
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             result = json.loads(response.content[0].text)
-            self.assertEqual(result['status'], 'changed')
-            self.assertFalse(result['current']['assertions'])
-            self.assertTrue(
-                all(row['outcome'] == 'unknown' for row in result['current']['criteria'])
-            )
-            self.assertNotIn('limited scope', response.content[0].text)
-            self.assertNotIn('claims.trig', response.content[0].text)
+            assert result['status'] == 'changed'
+            assert not result['current']['assertions']
+            assert all(row['outcome'] == 'unknown' for row in result['current']['criteria'])
+            assert 'limited scope' not in response.content[0].text
+            assert 'claims.trig' not in response.content[0].text
 
+    @pytest.mark.asyncio
     async def test_receipt_mode_rejects_tampering_mixed_modes_and_execution_limit_bypass(self):
         saved = evaluate(self.root, self.fixture.request)
         async with Client(create_server(self.root, self.scope), cache=None) as client:
@@ -110,19 +109,20 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
                 {'receipt': {**saved, 'receipt_sha256': 'private-invalid-hash'}},
             ):
                 response = await client.call_tool('knot_evaluate', args)
-                self.assertTrue(response.is_error)
-                self.assertNotIn('private-invalid-hash', str(response.content))
+                assert response.is_error
+                assert 'private-invalid-hash' not in str(response.content)
             saved['request']['max_sources'] = 101
             saved['manifest']['request']['max_sources'] = 101
             saved['receipt_sha256'] = canonical_hash(
                 {k: v for k, v in saved.items() if k != 'receipt_sha256'}
             )
-            self.assertEqual(validate_receipt(saved).max_sources, 101)
+            assert validate_receipt(saved).max_sources == 101
             with patch('knot.interfaces.mcp_evaluation.revalidate') as run:
                 response = await client.call_tool('knot_evaluate', {'receipt': saved})
-                self.assertTrue(response.is_error)
+                assert response.is_error
                 run.assert_not_called()
 
+    @pytest.mark.asyncio
     async def test_question_mode_executes_and_renders_only_the_returned_receipt(self):
         async with Client(
             create_server(self.root, self.scope, max_chars=24000), cache=None
@@ -131,51 +131,54 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
                 response = await client.call_tool(
                     'knot_evaluate', {'question': self.question(), 'max_chars': budget}
                 )
-                self.assertFalse(response.is_error)
-                self.assertLessEqual(result_size(response), budget)
+                assert not response.is_error
+                assert result_size(response) <= budget
                 result = json.loads(response.content[0].text)
                 receipt = result['evaluation']
-                self.assertEqual(result['request'], receipt['request'])
-                self.assertEqual(result['question'], self.question())
+                assert result['request'] == receipt['request']
+                assert result['question'] == self.question()
                 if budget == 2048:
-                    self.assertEqual(receipt['criteria'][0]['outcome'], 'unknown')
-                    self.assertIn('unknown', result['answer'])
-                    self.assertNotIn('mapping was found', result['answer'])
-                    self.assertFalse(receipt['assertions'])
+                    assert receipt['criteria'][0]['outcome'] == 'unknown'
+                    assert 'unknown' in result['answer']
+                    assert 'mapping was found' not in result['answer']
+                    assert not receipt['assertions']
                 else:
-                    self.assertEqual(receipt['criteria'][0]['outcome'], 'support_found')
-                    self.assertIn('attributed assessment', result['answer'])
-                    self.assertIn('limited scope', json.dumps(receipt['assertions']))
+                    assert receipt['criteria'][0]['outcome'] == 'support_found'
+                    assert 'attributed assessment' in result['answer']
+                    assert 'limited scope' in json.dumps(receipt['assertions'])
 
+    @pytest.mark.asyncio
     async def test_question_mode_rejects_mixed_inputs_and_does_not_evaluate_unsupported_text(self):
         async with Client(create_server(self.root, self.scope), cache=None) as client:
             for args in ({}, {'request': self.request, 'question': self.question()}):
                 response = await client.call_tool('knot_evaluate', args)
-                self.assertTrue(response.is_error)
+                assert response.is_error
             response = await client.call_tool(
                 'knot_evaluate', {'question': self.question() + ' Prove expertise.'}
             )
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             result = json.loads(response.content[0].text)
-            self.assertEqual(result['status'], 'unsupported_question')
-            self.assertNotIn('evaluation', result)
+            assert result['status'] == 'unsupported_question'
+            assert 'evaluation' not in result
 
+    @pytest.mark.asyncio
     async def test_question_mode_empty_scope_and_integrity_failure_are_safe(self):
         async with Client(create_server(self.root, AccessScope()), cache=None) as client:
             response = await client.call_tool('knot_evaluate', {'question': self.question()})
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             result = json.loads(response.content[0].text)
-            self.assertIn('unknown', result['answer'])
-            self.assertFalse(result['evaluation']['assertions'])
+            assert 'unknown' in result['answer']
+            assert not result['evaluation']['assertions']
         async with Client(create_server(self.root, self.scope), cache=None) as client:
             with patch(
                 'knot.interfaces.mcp_evaluation.answer_question',
                 side_effect=ValueError('secret path'),
             ):
                 response = await client.call_tool('knot_evaluate', {'question': self.question()})
-                self.assertTrue(response.is_error)
-                self.assertNotIn('secret path', str(response.content))
+                assert response.is_error
+                assert 'secret path' not in str(response.content)
 
+    @pytest.mark.asyncio
     async def test_readonly_registration_schema_and_scoped_result(self):
         server = create_server(self.root, self.scope, max_chars=24000)
         before = {
@@ -183,36 +186,36 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
         }
         async with Client(server, cache=None, read_timeout_seconds=15) as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
-            self.assertTrue(tools['knot_evaluate'].annotations.read_only_hint)
-            self.assertNotIn('knot_candidate_publish', tools)
-            self.assertIn('knot_evaluate', client.instructions)
+            assert tools['knot_evaluate'].annotations.read_only_hint
+            assert 'knot_candidate_publish' not in tools
+            assert 'knot_evaluate' in client.instructions
             response = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             payload = json.loads(response.content[0].text)
-            self.assertEqual(
-                [r['outcome'] for r in payload['criteria']], ['support_found', 'unknown']
-            )
-            self.assertIn('limited scope', json.dumps(payload['assertions'][fixture.SUPPORT]))
-            self.assertLessEqual(result_size(response), 24000)
+            assert [r['outcome'] for r in payload['criteria']] == ['support_found', 'unknown']
+            assert 'limited scope' in json.dumps(payload['assertions'][fixture.SUPPORT])
+            assert result_size(response) <= 24000
             second = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertEqual(response.content, second.content)
+            assert response.content == second.content
         after = {
             p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()
         }
-        self.assertEqual(before, after)
+        assert before == after
 
+    @pytest.mark.asyncio
     async def test_empty_grant_returns_unknown_without_source_metadata(self):
         async with Client(
             create_server(self.root, AccessScope()), cache=None, read_timeout_seconds=15
         ) as client:
             response = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             payload = json.loads(response.content[0].text)
-            self.assertEqual(payload['assertions'], {})
-            self.assertTrue(all(r['outcome'] == 'unknown' for r in payload['criteria']))
-            self.assertNotIn('claims.trig', response.content[0].text)
-            self.assertNotIn('Synthetic reviewer', response.content[0].text)
+            assert payload['assertions'] == {}
+            assert all(r['outcome'] == 'unknown' for r in payload['criteria'])
+            assert 'claims.trig' not in response.content[0].text
+            assert 'Synthetic reviewer' not in response.content[0].text
 
+    @pytest.mark.asyncio
     async def test_temporal_abstention_does_not_claim_an_unchecked_definition_is_missing(self):
         async with Client(
             create_server(self.root, AccessScope.all()), cache=None, read_timeout_seconds=15
@@ -220,41 +223,41 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
             response = await client.call_tool(
                 'knot_evaluate', {'request': {**self.request, 'as_of': '2025-01-01'}}
             )
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             payload = json.loads(response.content[0].text)
-            self.assertFalse(payload['complete'])
+            assert not payload['complete']
             for row in payload['criteria']:
-                self.assertEqual(row['outcome'], 'unknown')
-                self.assertEqual(row['reasons'], ['unsupported_temporal_scope'])
+                assert row['outcome'] == 'unknown'
+                assert row['reasons'] == ['unsupported_temporal_scope']
 
-    async def test_output_budget_abstains_without_truncating_witnesses(self):
+    @pytest.mark.asyncio
+    async def test_output_budget_abstains_without_truncating_witnesses(self, subtests):
         async with Client(
             create_server(self.root, self.scope, max_chars=24000),
             cache=None,
             read_timeout_seconds=15,
         ) as client:
             for budget in (2048, 4000, 8000, 24000):
-                with self.subTest(budget=budget):
+                with subtests.test(budget=budget):
                     response = await client.call_tool(
                         'knot_evaluate', {'request': self.request, 'max_chars': budget}
                     )
-                    self.assertFalse(response.is_error)
-                    self.assertLessEqual(result_size(response), budget)
+                    assert not response.is_error
+                    assert result_size(response) <= budget
                     payload = json.loads(response.content[0].text)
                     if 'output_budget' in payload['reasons']:
-                        self.assertFalse(payload['complete'])
-                        self.assertEqual(payload['assertions'], {})
-                        self.assertTrue(
-                            all(row['outcome'] == 'unknown' for row in payload['criteria'])
-                        )
+                        assert not payload['complete']
+                        assert payload['assertions'] == {}
+                        assert all(row['outcome'] == 'unknown' for row in payload['criteria'])
                     else:
-                        self.assertIn(
-                            'limited scope',
-                            payload['assertions'][fixture.SUPPORT]['sources'][0]['quote'],
+                        assert (
+                            'limited scope'
+                            in payload['assertions'][fixture.SUPPORT]['sources'][0]['quote']
                         )
                     if budget == 2048:
-                        self.assertIn('output_budget', payload['reasons'])
+                        assert 'output_budget' in payload['reasons']
 
+    @pytest.mark.asyncio
     async def test_invalid_requests_and_budget_cannot_widen_scope(self):
         async with Client(
             create_server(self.root, self.scope, max_chars=24000),
@@ -274,12 +277,13 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
                 response = await client.call_tool(
                     'knot_evaluate', {'request': {**self.request, **changes}}
                 )
-                self.assertTrue(response.is_error, changes)
+                assert response.is_error, changes
             response = await client.call_tool(
                 'knot_evaluate', {'request': self.request, 'max_chars': 24001}
             )
-            self.assertTrue(response.is_error)
+            assert response.is_error
 
+    @pytest.mark.asyncio
     async def test_integrity_failures_are_generic(self):
         server = create_server(self.root, self.scope, max_chars=24000)
         async with Client(server, cache=None, read_timeout_seconds=15) as client:
@@ -288,11 +292,12 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=ValueError('private-path / secret revision'),
             ):
                 response = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertTrue(response.is_error)
+            assert response.is_error
             text = str(response.content)
-            self.assertNotIn('private-path', text)
-            self.assertNotIn('secret revision', text)
+            assert 'private-path' not in text
+            assert 'secret revision' not in text
 
+    @pytest.mark.asyncio
     async def test_whole_dataset_mode_preserves_rule_semantics(self):
         async with Client(
             create_server(self.root, AccessScope.all(), max_chars=24000),
@@ -300,14 +305,15 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
             read_timeout_seconds=15,
         ) as client:
             response = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             payload = json.loads(response.content[0].text)
-            self.assertTrue(payload['complete'])
-            self.assertEqual(
-                [r['outcome'] for r in payload['criteria']],
-                ['support_found', 'no_qualifying_support'],
-            )
+            assert payload['complete']
+            assert [r['outcome'] for r in payload['criteria']] == [
+                'support_found',
+                'no_qualifying_support',
+            ]
 
+    @pytest.mark.asyncio
     async def test_twenty_criteria_at_exact_execution_limits(self):
         f = self.fixture
         criteria = list(fixture.CRITERIA)
@@ -338,23 +344,22 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
             read_timeout_seconds=15,
         ) as client:
             response = await client.call_tool('knot_evaluate', {'request': request})
-            self.assertFalse(response.is_error)
+            assert not response.is_error
             result = json.loads(response.content[0].text)
-            self.assertTrue(result['complete'])
-            self.assertEqual(len(result['criteria']), 20)
-            self.assertEqual(result['criteria'][0]['outcome'], 'support_found')
-            self.assertTrue(
-                all(r['outcome'] == 'no_qualifying_support' for r in result['criteria'][1:])
-            )
-            self.assertLessEqual(result_size(response), 131072)
+            assert result['complete']
+            assert len(result['criteria']) == 20
+            assert result['criteria'][0]['outcome'] == 'support_found'
+            assert all(r['outcome'] == 'no_qualifying_support' for r in result['criteria'][1:])
+            assert result_size(response) <= 131072
             limited = await client.call_tool(
                 'knot_evaluate', {'request': {**request, 'max_assertions': 20}}
             )
-            self.assertFalse(limited.is_error)
+            assert not limited.is_error
             for row in json.loads(limited.content[0].text)['criteria']:
-                self.assertEqual(row['outcome'], 'unknown')
-                self.assertEqual(row['reasons'], ['assertion_budget'])
+                assert row['outcome'] == 'unknown'
+                assert row['reasons'] == ['assertion_budget']
 
+    @pytest.mark.asyncio
     async def test_evaluation_over_stdio_uses_operator_grants(self):
         grant = self.root / 'scope.json'
         grant.write_text(json.dumps({'revisions': dict(self.scope.revisions)}))
@@ -375,13 +380,12 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
         )
         async with Client(target, cache=None, read_timeout_seconds=15) as client:
             result = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertFalse(result.is_error)
+            assert not result.is_error
             payload = json.loads(result.content[0].text)
-            self.assertEqual(
-                [r['outcome'] for r in payload['criteria']], ['support_found', 'unknown']
-            )
-            self.assertEqual(payload['manifest']['access'], 'granted-source-view')
+            assert [r['outcome'] for r in payload['criteria']] == ['support_found', 'unknown']
+            assert payload['manifest']['access'] == 'granted-source-view'
 
+    @pytest.mark.asyncio
     async def test_oversized_request_cannot_return_partial_conclusions(self):
         request = {
             **self.request,
@@ -391,10 +395,11 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
             result = await client.call_tool(
                 'knot_evaluate', {'request': request, 'max_chars': 2048}
             )
-            self.assertTrue(result.is_error)
-            self.assertIn('fewer criteria', result.content[0].text)
-            self.assertLessEqual(result_size(result), 2048)
+            assert result.is_error
+            assert 'fewer criteria' in result.content[0].text
+            assert result_size(result) <= 2048
 
+    @pytest.mark.asyncio
     async def test_real_source_and_review_corruption_are_generic_errors(self):
         from knot.shared.storage import digest
 
@@ -403,17 +408,13 @@ class EvaluationMCPTests(unittest.IsolatedAsyncioTestCase):
         path.write_text('Tampered source')
         async with Client(server, cache=None) as client:
             result = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertTrue(result.is_error)
-            self.assertNotIn(path.name, result.content[0].text)
-            self.assertNotIn(fixture.SUPPORT, result.content[0].text)
+            assert result.is_error
+            assert path.name not in result.content[0].text
+            assert fixture.SUPPORT not in result.content[0].text
             self.fixture.data.add(
                 fixture.SUPPORT, VOCAB + 'extraMetadata', 'Tampered', literal=True
             )
             self.fixture.save()
             review_error = await client.call_tool('knot_evaluate', {'request': self.request})
-            self.assertTrue(review_error.is_error)
-            self.assertEqual(result.content, review_error.content)
-
-
-if __name__ == '__main__':
-    unittest.main()
+            assert review_error.is_error
+            assert result.content == review_error.content
