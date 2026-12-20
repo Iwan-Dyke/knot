@@ -1,19 +1,27 @@
 """Source-backed display names, independent of identity and assertion history."""
 
+from __future__ import annotations
+
 import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from pyoxigraph import NamedNode
+from pyoxigraph import NamedNode, Store
 
+from knot.curating.provenance import SourcePin
 from knot.shared.storage import managed_path
 
+if TYPE_CHECKING:
+    from knot.interfaces.access import AccessScope
 
-def _validate_sources(root, sources, store):
+
+def _validate_sources(root: str | Path, sources: list[SourcePin], store: Store) -> None:
     from knot.curating.provenance import validate_sources
 
     validate_sources(root, sources, store=store)
 
 
-def _profile(value):
+def _profile(value: dict[str, Any]) -> None:
     fields = {'entity', 'preferred_label', 'aliases', 'agent', 'reason', 'sources'}
     if set(value) != fields:
         raise ValueError('Entity label profiles require identity, names, attribution and sources')
@@ -32,7 +40,14 @@ def _profile(value):
         raise ValueError('Entity label profiles require source provenance')
 
 
-def apply_entity_labels(root, store, records, labels, *, scope=None):
+def apply_entity_labels(
+    root: str | Path,
+    store: Store,
+    records: list[dict[str, Any]],
+    labels: dict[str, set[str]],
+    *,
+    scope: AccessScope | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
     """Copy display fields after access filtering; never infer or mutate identities."""
     from knot.graph.query import identity_bindings
 
@@ -75,7 +90,7 @@ def apply_entity_labels(root, store, records, labels, *, scope=None):
         _profile(profile)
         if entity in profiles:
             raise ValueError('Duplicate entity label profile')
-        _validate_sources(root, sources, store)
+        _validate_sources(root, profile['sources'], store)
         profiles[entity] = profile
     if not profiles:
         return records, labels

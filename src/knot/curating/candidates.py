@@ -1,14 +1,17 @@
 """Prepare and publish owner-local assertion candidates using existing evidence/review APIs."""
 
+from __future__ import annotations
+
 import argparse
 import fcntl
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any, TypedDict, cast, overload
 
-from pyoxigraph import Literal, NamedNode, RdfFormat, Store
+from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
-from knot.curating.provenance import _Sources, _validate_pins
+from knot.curating.provenance import SourcePin, _Sources, _validate_pins
 from knot.curating.rules import relationship_warnings, validate_relationship
 from knot.graph.query import identity_bindings
 from knot.graph.rdf import (
@@ -19,11 +22,21 @@ from knot.graph.rdf import (
     VOCAB,
     Dataset,
     identifier,
+    term_value,
     write_bytes,
 )
 from knot.reviewing.state import apply_reviews
 from knot.shared.datasets import cli_data_root
 from knot.writing.notes import REVISION
+
+
+class CandidatePreview(TypedDict):
+    assertion: str
+    rdf: str
+    warnings: list[dict[str, str]]
+    source_accounts: list[str]
+    already_published: bool
+
 
 FIELDS = {
     'id',
@@ -38,17 +51,25 @@ FIELDS = {
 }
 
 
-def _text(value, field):
+def _text(value: object, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f'Candidate requires nonempty {field}')
     return value
 
 
-def _iri(value, field):
+def _iri(value: object, field: str) -> NamedNode:
     return NamedNode(_text(value, field))
 
 
-def _endpoint(value, *, literal=False):
+@overload
+def _endpoint(value: object) -> NamedNode: ...
+
+
+@overload
+def _endpoint(value: object, *, literal: bool) -> NamedNode | Literal: ...
+
+
+def _endpoint(value: object, *, literal: bool = False) -> NamedNode | Literal:
     if not isinstance(value, dict):
         raise ValueError('Candidate endpoints require explicit identifiers and labels')
     _text(value.get('label'), 'endpoint label')
@@ -69,20 +90,20 @@ def _endpoint(value, *, literal=False):
     return Literal(value['value'])
 
 
-def _safe_path(root, relative):
+def _safe_path(root: Path, relative: str | Path) -> Path:
     from knot.shared.storage import managed_path
 
     return managed_path(root, relative)
 
 
-def _raw_store(root):
+def _raw_store(root: Path) -> Store:
     store = Store()
     for path in sorted(_safe_path(root, 'graph').glob('*.trig')):
         store.load(path=_safe_path(root, path.relative_to(root)), format=RdfFormat.TRIG)
     return store
 
 
-def validate_classification(root, classification):
+def validate_classification(root: str | Path, classification: object) -> None:
     if classification is not None:
         from knot.shared.vocabulary import KINDS
         from knot.writing.navigation import theme_choices
@@ -99,7 +120,97 @@ def validate_classification(root, classification):
             raise ValueError('Invalid candidate classification')
 
 
-def prepare_candidate(root, candidate):
+def _add_evidence(
+    dataset: Dataset, aid: NamedNode, sources: list[SourcePin], verifier: _Sources
+) -> set[NamedNode]:
+    evidence_ids = set()
+    for pin in sources:
+        eid = identifier('evidence', aid.value + '\0' + json.dumps(pin, sort_keys=True))
+        evidence_ids.add(NamedNode(eid))
+        dataset.add(aid.value, DERIVED, eid)
+        dataset.add(eid, VOCAB + 'revision', pin['revision'])
+        for key, value in (
+            ('quote', pin['quote']),
+            ('characterOffset', pin['character_offset']),
+            ('startLine', pin['start_line']),
+            ('locatorKind', 'source_character_offset'),
+        ):
+            dataset.add(eid, VOCAB + key, value, literal=True)
+        if pin['revision'].startswith(REVISION):
+            _, source = verifier.read(pin['revision'])
+            # Only durable source registration belongs in additions. The native
+            # adapter supplies manifest and author metadata in eligible read views.
+            dataset.add(pin['revision'], VOCAB + 'snapshotPath', source['snapshot'], literal=True)
+            dataset.add(pin['revision'], VOCAB + 'sha256', source['sha256'], literal=True)
+    return evidence_ids
+
+
+def _already_published(
+    root: Path, aid: NamedNode, evidence_ids: set[NamedNode], rdf: str, store: Store
+) -> bool:
+    """An exact retry may reuse its IDs. All other collisions require review."""
+    proposed = Store()
+    proposed.load(input=rdf, format=RdfFormat.TRIG)
+    raw = _raw_store(root)
+    owned = {aid, *evidence_ids}
+
+    def fragment(store: Store) -> set[Quad]:
+        return {
+            quad
+            for quad in store
+            if quad.graph_name == aid or (quad.graph_name == META and quad.subject in owned)
+        }
+
+    existing = fragment(raw)
+    if existing:
+        if existing != fragment(proposed) or not set(proposed) <= set(raw):
+            raise ValueError('Assertion identifier collision; use the explicit correction workflow')
+    elif any(q.subject in owned or q.graph_name in owned or q.object in owned for q in store):
+        raise ValueError('Assertion/evidence identifier collision with an existing resource')
+
+    return bool(existing)
+
+
+def _candidate_warnings(
+    store: Store,
+    candidate: dict[str, Any],
+    subject: NamedNode,
+    predicate: NamedNode,
+    obj: NamedNode | Literal,
+) -> list[dict[str, str]]:
+    bindings = identity_bindings(store)
+    canonical_subject = bindings.get(subject, subject)
+    canonical_object = bindings.get(obj, obj) if isinstance(obj, NamedNode) else obj
+
+    def types(node: NamedNode | Literal) -> set[str]:
+        return {
+            term_value(q.object)
+            for q in store
+            if q.predicate == NamedNode(RDF_TYPE)
+            and bindings.get(cast(NamedNode, q.subject), q.subject) == node
+        }
+
+    warnings = relationship_warnings(
+        predicate.value,
+        types(canonical_subject),
+        object_types=types(canonical_object),
+        quotes=[pin['quote'] for pin in candidate['sources']],
+        object_label=candidate['object']['label'],
+        subject=canonical_subject,
+        object=canonical_object,
+    )
+    from knot.diagnostics.names import name_warnings
+
+    for endpoint in ('subject', 'object'):
+        if 'id' in candidate[endpoint]:
+            warnings.extend(
+                {'endpoint': endpoint, **warning}
+                for warning in name_warnings(candidate[endpoint]['label'])
+            )
+    return warnings
+
+
+def prepare_candidate(root: str | Path, candidate: dict[str, Any]) -> CandidatePreview:
     """Validate explicit caller-supplied knowledge and return a read-only publication preview.
 
     No extraction, identity resolution by label, acceptance or semantic truth checking
@@ -133,7 +244,7 @@ def prepare_candidate(root, candidate):
 
     # The source verifier owns hashes, locators, ancestry and derived input closure.
     verifier = _Sources(root, None)
-    accounts = set()
+    accounts: set[str] = set()
     for pin in candidate['sources']:
         accounts.update(verifier.verify(pin, set()))
     dataset = Dataset()
@@ -160,78 +271,14 @@ def prepare_candidate(root, candidate):
             json.dumps(classification, sort_keys=True),
             literal=True,
         )
-    evidence_ids = set()
-    for pin in candidate['sources']:
-        eid = identifier('evidence', aid.value + '\0' + json.dumps(pin, sort_keys=True))
-        evidence_ids.add(NamedNode(eid))
-        dataset.add(aid.value, DERIVED, eid)
-        dataset.add(eid, VOCAB + 'revision', pin['revision'])
-        for key, value in (
-            ('quote', pin['quote']),
-            ('characterOffset', pin['character_offset']),
-            ('startLine', pin['start_line']),
-            ('locatorKind', 'source_character_offset'),
-        ):
-            dataset.add(eid, VOCAB + key, value, literal=True)
-        if pin['revision'].startswith(REVISION):
-            _, source = verifier.read(pin['revision'])
-            # Only durable source registration belongs in additions. The native
-            # adapter supplies manifest and author metadata in eligible read views.
-            dataset.add(pin['revision'], VOCAB + 'snapshotPath', source['snapshot'], literal=True)
-            dataset.add(pin['revision'], VOCAB + 'sha256', source['sha256'], literal=True)
+    evidence_ids = _add_evidence(dataset, aid, candidate['sources'], verifier)
     roles = {aid, subject, obj, agent, predicate}
     roles.update(NamedNode(pin['revision']) for pin in candidate['sources'])
     if evidence_ids & roles:
         raise ValueError('Evidence identifier collision with another resource role')
     rdf = dataset.text()
-    proposed = Store()
-    proposed.load(input=rdf, format=RdfFormat.TRIG)
-    raw = _raw_store(root)
-    owned = {aid, *evidence_ids}
-
-    def fragment(store):
-        return {
-            quad
-            for quad in store
-            if quad.graph_name == aid or (quad.graph_name == META and quad.subject in owned)
-        }
-
-    existing = bool(fragment(raw))
-    if existing:
-        if fragment(raw) != fragment(proposed) or not set(proposed) <= set(raw):
-            raise ValueError('Assertion identifier collision; use the explicit correction workflow')
-    elif any(
-        q.subject in owned or q.graph_name in owned or q.object in owned for q in verifier.store
-    ):
-        raise ValueError('Assertion/evidence identifier collision with an existing resource')
-
-    bindings = identity_bindings(verifier.store)
-    canonical_subject, canonical_object = bindings.get(subject, subject), bindings.get(obj, obj)
-
-    def types(node):
-        return {
-            q.object.value
-            for q in verifier.store
-            if q.predicate == NamedNode(RDF_TYPE) and bindings.get(q.subject, q.subject) == node
-        }
-
-    warnings = relationship_warnings(
-        predicate.value,
-        types(canonical_subject),
-        object_types=types(canonical_object),
-        quotes=[pin['quote'] for pin in candidate['sources']],
-        object_label=candidate['object']['label'],
-        subject=canonical_subject,
-        object=canonical_object,
-    )
-    from knot.diagnostics.quality import name_warnings
-
-    for endpoint in ('subject', 'object'):
-        if 'id' in candidate[endpoint]:
-            warnings.extend(
-                {'endpoint': endpoint, **warning}
-                for warning in name_warnings(candidate[endpoint]['label'])
-            )
+    existing = _already_published(root, aid, evidence_ids, rdf, verifier.store)
+    warnings = _candidate_warnings(verifier.store, candidate, subject, predicate, obj)
     return {
         'assertion': aid.value,
         'rdf': rdf,
@@ -241,7 +288,7 @@ def prepare_candidate(root, candidate):
     }
 
 
-def publish_candidate(root, candidate):
+def publish_candidate(root: str | Path, candidate: dict[str, Any]) -> dict[str, Any]:
     """Append a validated candidate atomically; never replace assertions or accept claims."""
     root = Path(root).resolve()
     # Fail invalid input before even creating a lock. Recheck under the same lock
@@ -267,7 +314,7 @@ def publish_candidate(root, candidate):
     } | {'created': not prepared['already_published']}
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-root', type=Path)
     parser.add_argument('action', choices=('check', 'publish'))

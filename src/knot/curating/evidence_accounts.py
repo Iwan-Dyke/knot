@@ -1,17 +1,26 @@
 """Explicit source-account qualifications, separate from claims and identity."""
 
+from __future__ import annotations
+
 import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from pyoxigraph import NamedNode
+from pyoxigraph import NamedNode, Store
 
-from knot.curating.provenance import validate_sources
+from knot.curating.provenance import SourcePin, validate_sources
 from knot.graph.rdf import DERIVED, RDF_TYPE, VOCAB, one, values
 from knot.shared.storage import managed_path
+
+if TYPE_CHECKING:
+    from knot.interfaces.access import AccessScope
+    from knot.retrieval_engine.evidence import _Evidence
+
 
 CONTEXT_FIELDS = ('id', 'relationship', 'qualification', 'reviewer')
 
 
-def _validate_group(group):
+def _validate_group(group: dict[str, Any]) -> None:
     if set(group) != {*CONTEXT_FIELDS, 'assertions', 'sources'}:
         raise ValueError('Evidence account groups require members, qualification and provenance')
     for key in ('id', 'qualification', 'reviewer'):
@@ -31,7 +40,7 @@ def _validate_group(group):
         NamedNode(member)
 
 
-def _covered(reader, assertion, pins):
+def _covered(reader: _Evidence, assertion: str, pins: list[SourcePin]) -> bool:
     revisions = {pin['revision'] for pin in pins}
     for evidence in values(reader.store, assertion, DERIVED):
         if one(reader.store, evidence.value, VOCAB + 'revision').value not in revisions:
@@ -57,7 +66,14 @@ def _covered(reader, assertion, pins):
     return False
 
 
-def annotate_accounts(root, store, records, *, scope=None, reader=None):
+def annotate_accounts(
+    root: str | Path,
+    store: Store,
+    records: list[dict[str, Any]],
+    *,
+    scope: AccessScope | None = None,
+    reader: _Evidence | None = None,
+) -> list[dict[str, Any]]:
     """Copy qualified records after access filtering; never infer account equivalence."""
     from knot.retrieval_engine.evidence import _Evidence
 
@@ -83,7 +99,9 @@ def annotate_accounts(root, store, records, *, scope=None, reader=None):
         raise ValueError('Invalid evidence account catalogue')
     grants = dict(scope.revisions) if scope is not None and not scope.whole_dataset else None
     visible = {record['id'] for record in result}
-    contexts, spans, seen = {}, {}, set()
+    contexts: dict[str, list[dict[str, str]]] = {}
+    spans: dict[str, list[dict[str, Any]]] = {}
+    seen: set[str] = set()
     for group in data['groups']:
         if not isinstance(group, dict):
             raise ValueError('Invalid evidence account group')
@@ -108,6 +126,8 @@ def annotate_accounts(root, store, records, *, scope=None, reader=None):
             # A hidden group must not expose qualifications or cause source reads.
             continue
         _validate_group(group)
+        members = group['assertions']
+        pins = group['sources']
         if group['id'] in seen:
             raise ValueError('Duplicate evidence account group')
         seen.add(group['id'])

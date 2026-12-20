@@ -148,3 +148,16 @@ class TestCuration:
             with pytest.raises(ValueError, match='lexical'):
                 publish_candidate(self.root, candidate)
         assert self.files() == before
+
+    def test_retry_accepts_the_same_pins_in_any_order_but_cannot_drop_evidence(self):
+        second = create_note(self.root, 'The migration remains a proposal.')
+        extra = source_pin(self.root, second['revision'], second['body'], 0)
+        original = {**self.candidate, 'sources': [self.pin, extra]}
+        publish_candidate(self.root, original)
+        before = self.files()
+
+        retry = publish_candidate(self.root, {**original, 'sources': [extra, self.pin]})
+        assert retry['created'] is False
+        with pytest.raises(ValueError, match='identifier collision'):
+            publish_candidate(self.root, self.candidate)
+        assert self.files() == before

@@ -1,6 +1,9 @@
 """Shared structural rules and fallible semantic diagnostics for authored claims."""
 
+from __future__ import annotations
+
 import re
+from collections.abc import Iterable
 
 from pyoxigraph import Literal, NamedNode
 
@@ -24,7 +27,7 @@ SPECIFIC_TYPES = {
 }
 
 
-def validate_relationship(subject, predicate, obj):
+def validate_relationship(subject: object, predicate: object, obj: object) -> None:
     """Reject unsupported structure/vocabulary, never missing or uncertain domain types."""
     if not isinstance(subject, NamedNode) or not isinstance(predicate, NamedNode):
         raise ValueError('Assertion subject and predicate must be named IRIs')
@@ -45,7 +48,7 @@ def validate_relationship(subject, predicate, obj):
             raise ValueError(f'Invalid lexical value for {obj.datatype.value}')
 
 
-def qualification_issue(predicate, quotes, object_label):
+def qualification_issue(predicate: str, quotes: Iterable[str], object_label: str) -> bool:
     """A narrow plan/result heuristic; an exact quotation does not establish truth."""
     text = '\n'.join(quotes)
     proposal = re.search(
@@ -65,21 +68,21 @@ def qualification_issue(predicate, quotes, object_label):
 
 
 def relationship_warnings(
-    predicate,
-    subject_types,
+    predicate: str,
+    subject_types: Iterable[str],
     *,
-    object_types=(),
-    quotes=(),
-    object_label='',
-    subject=None,
-    object=None,
-):
+    object_types: Iterable[str] = (),
+    quotes: Iterable[str] = (),
+    object_label: str = '',
+    subject: object = None,
+    object: object = None,
+) -> list[dict[str, str]]:
     """Review prompts based on known types/context, without making open-world inferences."""
     name = predicate.removeprefix(VOCAB)
     kinds, objects = set(subject_types), set(object_types)
-    warnings = []
+    warnings: list[dict[str, str]] = []
 
-    def warn(code, detail):
+    def warn(code: str, detail: str) -> None:
         warnings.append({'code': code, 'detail': detail, 'predicate': predicate})
 
     if isinstance(object, Literal) and name in {

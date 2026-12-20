@@ -1,17 +1,35 @@
 """Exact, revision-pinned inputs for curated notes and entity presentation."""
 
+from __future__ import annotations
+
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypedDict
 
-from pyoxigraph import NamedNode
+from pyoxigraph import NamedNode, Store
 
 from knot.graph.rdf import VOCAB, values
+
+if TYPE_CHECKING:
+    from knot.retrieval_engine.evidence import _Evidence
+
+
+class SourcePin(TypedDict):
+    """A Unicode offset and one-based line within a verified revision."""
+
+    revision: str
+    sha256: str
+    text_sha256: str
+    quote: str
+    character_offset: int
+    start_line: int
+
 
 PIN_FIELDS = {'revision', 'sha256', 'text_sha256', 'quote', 'character_offset', 'start_line'}
 MAX_DERIVATION_DEPTH = 32
 
 
-def _validate_pins(sources):
+def _validate_pins(sources: object) -> None:
     if not isinstance(sources, list) or not sources:
         raise ValueError('Provenance requires a nonempty list of source pins')
     for pin in sources:
@@ -30,7 +48,7 @@ def _validate_pins(sources):
                 raise ValueError('Provenance requires Unicode offsets and one-based lines')
 
 
-def validate_derivation(value):
+def validate_derivation(value: object) -> None:
     """Validate metadata shape without reading sources or changing free-form writing."""
     if value is None:
         return
@@ -44,7 +62,9 @@ def validate_derivation(value):
 
 
 class _Sources:
-    def __init__(self, root, store, reader=None):
+    def __init__(
+        self, root: str | Path, store: Store | None, reader: _Evidence | None = None
+    ) -> None:
         from knot.graph.query import load_store
         from knot.retrieval_engine.evidence import _Evidence
 
@@ -54,18 +74,18 @@ class _Sources:
             if store is not None and store is not reader.store:
                 raise ValueError('Provenance reader must use the supplied eligible store')
             store = reader.store
-        self.store = (
-            load_store(self.root / 'graph', history=True, include_notes=False, allow_empty=True)
-            if self.owner
-            else store
-        )
+        elif store is None:
+            store = load_store(
+                self.root / 'graph', history=True, include_notes=False, allow_empty=True
+            )
+        self.store = store
         # This validator owns transitive checks; the evidence reader must not call
         # back into it for every native revision and lose cycle detection.
         self.evidence = reader or _Evidence(self.root, self.store, verify_derivation=False)
-        self.accounts = {}
-        self.depths = {}
+        self.accounts: dict[str, set[str]] = {}
+        self.depths: dict[str, int] = {}
 
-    def read(self, revision):
+    def read(self, revision: str) -> tuple[str, dict[str, Any]]:
         from knot.writing.notes import REVISION
         from knot.writing.sources import add_note_sources
 
@@ -78,14 +98,14 @@ class _Sources:
                 raise ValueError('Unavailable native provenance source')
         return self.evidence.revision(revision, verify_derivation=False)
 
-    def verify(self, pin, visiting):
+    def verify(self, pin: SourcePin, visiting: set[str]) -> set[str]:
         revision = pin['revision']
         if revision in visiting:
             raise ValueError('Cyclic derivation provenance')
         if len(visiting) >= MAX_DERIVATION_DEPTH:
             raise ValueError('Derivation provenance exceeds the maximum depth of 32')
         text, source = self.read(revision)
-        if any(pin[key] != source[key] for key in ('sha256', 'text_sha256')):
+        if pin['sha256'] != source['sha256'] or pin['text_sha256'] != source['text_sha256']:
             raise ValueError('Provenance source hash mismatch')
         offset, quote = pin['character_offset'], pin['quote']
         if text[offset : offset + len(quote)] != quote:
@@ -96,7 +116,7 @@ class _Sources:
             derivation = source.get('native_note', {}).get('derivation')
             validate_derivation(derivation)
             if derivation is not None:
-                accounts = set()
+                accounts: set[str] = set()
                 depth = 1
                 for parent in derivation['sources']:
                     accounts.update(self.verify(parent, visiting | {revision}))
@@ -113,7 +133,13 @@ class _Sources:
         return self.accounts[revision]
 
 
-def validate_sources(root, sources, *, store=None, reader=None):
+def validate_sources(
+    root: str | Path,
+    sources: list[SourcePin],
+    *,
+    store: Store | None = None,
+    reader: _Evidence | None = None,
+) -> list[str]:
     """Verify exact sources, including nested derivations, without writing files.
 
     Omit store for owner-local authoring. A supplied store must already contain
@@ -123,16 +149,23 @@ def validate_sources(root, sources, *, store=None, reader=None):
     """
     _validate_pins(sources)
     verifier = _Sources(root, store, reader)
-    accounts = set()
+    accounts: set[str] = set()
     for pin in sources:
         accounts.update(verifier.verify(pin, set()))
     return sorted(accounts)
 
 
-def source_pin(root, revision, quote, character_offset, *, store=None):
+def source_pin(
+    root: str | Path,
+    revision: str,
+    quote: str,
+    character_offset: int,
+    *,
+    store: Store | None = None,
+) -> SourcePin:
     """Construct a pin from verified original text, never from a rewritten paraphrase."""
     # Validate caller input before paths or metadata are inspected.
-    pin = {
+    pin: SourcePin = {
         'revision': revision,
         'sha256': '0' * 64,
         'text_sha256': '0' * 64,
@@ -143,10 +176,8 @@ def source_pin(root, revision, quote, character_offset, *, store=None):
     _validate_pins([pin])
     reader = _Sources(root, store)
     text, source = reader.read(revision)
-    pin.update(
-        sha256=source['sha256'],
-        text_sha256=source['text_sha256'],
-        start_line=text[:character_offset].count('\n') + 1,
-    )
+    pin['sha256'] = source['sha256']
+    pin['text_sha256'] = source['text_sha256']
+    pin['start_line'] = text[:character_offset].count('\n') + 1
     reader.verify(pin, set())
     return pin
