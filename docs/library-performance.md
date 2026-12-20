@@ -52,6 +52,31 @@ they are not a replacement for the verified exporter tests. The smaller
 `data-examples/` fixture exercises real note creation, revisions, curation, claims,
 review corrections and provenance through existing APIs.
 
+## Continuous map — 2026-12-20
+
+The [continuous map](../design_decisions/0061-continuous-graph-exploration.md)
+builds the snapshot geography on the first visit and reuses it on later visits.
+Drawing caps visible names at 40 and arrows at 300. Smaller windows show fewer
+names. All eligible connections remain available as text.
+
+The Linux browser harness ran at 1500 × 1000 in headless Chromium 151 and
+Firefox 153. Both profiles completed 20 fresh contexts and 50 warm actions per
+browser with zero HTTP(S) requests. Other tests ran concurrently on the shared
+host. Those conditions and the different browsers limit comparisons with the
+earlier measurements below.
+
+| Operation, p95 milliseconds | Chromium M | Chromium L | Firefox M | Firefox L |
+| --- | ---: | ---: | ---: | ---: |
+| Initial search screen ready | 674.1 | 1,608.7 | 512 | 1,715 |
+| Metadata search computation | 4.5 | 17.8 | 3 | 14 |
+| Body search computation | 5.1 | 19.2 | 3 | 15 |
+| Open note and paint | 33.2 | 42.7 | 40 | 42 |
+| Open record on map and paint | 66.7 | 112.7 | 74 | 175 |
+| Switch back to Library and paint | 42.1 | 35 | 45 | 101 |
+
+The warm actions include one first visit to the map. These percentiles do
+not isolate the first layout cost or measure the time for a zoom to settle.
+
 ## Observed results — 2026-11-08
 
 Reference environment: AMD Ryzen 9 5950X, approximately 32 GiB exposed RAM,

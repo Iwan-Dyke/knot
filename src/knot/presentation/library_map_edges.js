@@ -1,0 +1,147 @@
+/* Route each visible relationship independently. A screen-space lane is
+   disposable. Its identity, direction and review fields belong to the edge. */
+const LibraryMapEdges = (() => {
+  function verb(edge) {
+    return edge.label === 'about'
+      ? 'is about'
+      : edge.label.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  }
+
+  function curves(shown, adjacent, selected, measure, width, height) {
+    const visible = new Map(shown.map((p) => [p.id, p]));
+    const selection = visible.get(selected)?.box;
+    const boxes = shown.map((p) => p.box);
+    const pairs = new Map();
+    for (const a of shown) {
+      for (const e of adjacent.get(a.id) || []) {
+        if (e.from !== a.id || !visible.has(e.to)) continue;
+        const key = JSON.stringify([e.from, e.to].sort());
+        if (!pairs.has(key)) pairs.set(key, []);
+        pairs.get(key).push(e);
+      }
+    }
+    const primary = (e) => e.from === selected || e.to === selected;
+    const score = ([e]) => (e.navigation ? 2 : 0) + (primary(e) ? 0 : 1);
+    const lines = [];
+    for (const pair of [...pairs.values()].sort((a, b) => score(a) - score(b))) {
+      for (const [i, edge] of pair.entries()) {
+        if (lines.length === 300) return lines;
+        const a = visible.get(edge.from),
+          b = visible.get(edge.to);
+        const parallel = pair.length > 1;
+        const side = (edge.from === pair[0].from ? 1 : -1) * (i % 2 ? -1 : 1);
+        const lane = side * (Math.floor(i / 2) + 1);
+        const bends = parallel ? [42, 66, 90].map((n) => n * lane) : [0, 28, -28, 56, -56];
+        const avoid = selection && !primary(edge);
+        if (avoid) bends.push(...(parallel ? [120 * lane] : [94, -94, 128, -128]));
+        const labelNeeded = parallel || !edge.navigation || primary(edge);
+        const size = labelNeeded && measure(edge, parallel);
+        let line;
+        for (const bend of bends) {
+          const curve = route(a, b, bend);
+          if (avoid && crosses(selection, curve.start, curve.control, curve.tip)) continue;
+          const label = size && labelPosition(curve, size, boxes, width, height);
+          if (!line || label) line = { ...curve, edge, parallel, label, primary: primary(edge) };
+          if (!size) break;
+          if (label) {
+            boxes.push(label);
+            break;
+          }
+        }
+        if (line) lines.push(line);
+      }
+    }
+    return lines;
+  }
+
+  // An unrelated arrow disappearing behind the selection looks like it
+  // connects to that record. Test the quadratic's bounding box, subdividing
+  // only near the selection. If no bend fits, leave that secondary edge to
+  // the connections list. Edges to or from the selection always take priority.
+  function crosses(box, a, control, b, depth = 5) {
+    if (
+      Math.max(a.x, control.x, b.x) < box.left - 5 ||
+      Math.min(a.x, control.x, b.x) > box.right + 5 ||
+      Math.max(a.y, control.y, b.y) < box.top - 5 ||
+      Math.min(a.y, control.y, b.y) > box.bottom + 5
+    )
+      return false;
+    if (!depth) return true;
+    const middle = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+    const left = middle(a, control),
+      right = middle(control, b),
+      mid = middle(left, right);
+    return crosses(box, a, left, mid, depth - 1) || crosses(box, mid, right, b, depth - 1);
+  }
+
+  function route(a, b, bend) {
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      length = Math.hypot(dx, dy) || 1;
+    const control = {
+      x: (a.x + b.x) / 2 - (2 * bend * dy) / length,
+      y: (a.y + b.y) / 2 + (2 * bend * dx) / length,
+    };
+    if (a === b) {
+      // Leave two distinct attachment points for a self-link.
+      control.x -= 68 + Math.abs(bend);
+      control.y -= 96;
+    }
+    const end = (p) => {
+      const angle = Math.atan2(control.y - p.y, control.x - p.x);
+      const x = Math.cos(angle),
+        y = Math.sin(angle);
+      const textSide = p.top > p.y ? y > 0 : y < 0;
+      const dx = x < 0 ? p.box.left - p.x : p.box.right - p.x;
+      const dy = y < 0 ? p.box.top - p.y : p.box.bottom - p.y;
+      const r = textSide ? Math.min(Math.abs(dx / x), Math.abs(dy / y)) + 3 : 14;
+      return { x: p.x + x * r, y: p.y + y * r };
+    };
+    const start = end(a),
+      tip = end(b);
+    if (a === b) {
+      start.x = a.x - 14;
+      start.y = a.y;
+      tip.x = b.x;
+      tip.y = b.y - 14;
+    }
+    const path = new Path2D();
+    path.moveTo(start.x, start.y);
+    path.quadraticCurveTo(control.x, control.y, tip.x, tip.y);
+    return { start, control, tip, path };
+  }
+
+  function labelPosition({ start, control, tip }, { w, h }, boxes, width, height) {
+    const at = (key, t) =>
+      start[key] * (1 - t) ** 2 + control[key] * 2 * t * (1 - t) + tip[key] * t ** 2;
+    for (const t of [0.5, 0.36, 0.64, 0.24, 0.76]) {
+      const left = at('x', t) - w / 2,
+        top = at('y', t) - h / 2;
+      const box = { left, top, right: left + w, bottom: top + h };
+      if (left < 3 || top < 3 || box.right > width - 3 || box.bottom > height - 3) continue;
+      if (!boxes.some((other) => LibraryMapLayout.intersects(other, box, 4))) return box;
+    }
+    return null;
+  }
+
+  function paint(ctx, line, palette, highlighted, opacity) {
+    const { edge, control, tip, path } = line;
+    ctx.globalAlpha = opacity * (highlighted ? 1 : line.primary ? 0.84 : 0.39);
+    ctx.strokeStyle = ctx.fillStyle = highlighted
+      ? palette.accent
+      : edge.navigation
+        ? palette.navigation
+        : palette.edge;
+    ctx.lineWidth = highlighted ? 2.5 : line.primary ? 1.5 : 1;
+    if (edge.navigation) ctx.setLineDash([5, 5]);
+    ctx.stroke(path);
+    ctx.setLineDash([]);
+    const angle = Math.atan2(tip.y - control.y, tip.x - control.x);
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    for (const delta of [-0.46, 0.46])
+      ctx.lineTo(tip.x - 9 * Math.cos(angle + delta), tip.y - 9 * Math.sin(angle + delta));
+    ctx.fill();
+  }
+  return { verb, curves, paint };
+})();

@@ -86,15 +86,12 @@ See [guided manual curation](docs/curation.md#guided-manual-curation).
 
 `knot view` and `just visualise` generate and open the same offline interface in
 one browser tab, with **Graph** and **Library** buttons. It starts in Graph View.
-Search for a note or entity to explore
-its immediate connections, then expand or collapse branches. Select **Library** to
-read the same record with its notes, backlinks, sources and revision history.
-Within Graph, choose **Whole map** for a network overview. Scroll or pinch to zoom
-towards a record. More nodes and links appear around it as space opens up. **Focused**
-opens a local neighbourhood. **Live network options** contains the moving full network. In Focused mode, **Live layout** lets the visible nodes
-spread out; **Pause layout** keeps their new positions. **Node spacing** works in
-both modes, whether moving or paused. Both modes share filters, selection and the
-Library in the same tab.
+Search for a note or entity, then follow names on the graph. Roll the wheel
+or pinch to reveal nearby records. **Overview** fits the same map in the window.
+Select an arrow to inspect the relationship, quotation and review state.
+**Back** returns to your previous position. **Read in Library** opens the same
+record with its notes, backlinks, sources and revision history.
+**Layout & motion** contains optional branch and live network layouts.
 Uncheck **Associated notes** to hide note-only navigation; notes used in claim
 relationships remain governed by the relationship filters. All notes remain in Library.
 Themes provide overlapping navigation paths without duplicating notes. Recently
@@ -140,8 +137,9 @@ Try the same public synthetic examples used by the browser tests:
 This generates a disposable example dataset in the system temporary directory and
 opens the same Graph/Library interface. It never changes your selected dataset.
 The demo starts on a connected garden project, with notes, dependencies and decisions
-to explore; **+ Hop** reveals further relationships. It also includes a deliberately
-isolated note. Follow the [example tour](data-examples/README.md#explore-the-connected-example).
+to explore. Zoom towards the trial to see more of its neighbourhood. It also
+includes a deliberately isolated note. Follow the
+[example tour](data-examples/README.md#explore-the-connected-example).
 The source examples and explanation live in [data-examples/](data-examples/README.md).
 
 ## Customise themes

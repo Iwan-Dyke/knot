@@ -5,14 +5,15 @@ const LibraryReader = (() => {
     const model = index.model;
     const recordLink = (id, view = 'library') =>
       link(index.byId.get(id) || { id, title: 'Not included: ' + id }, view, navigate);
-    function citation(pin, expanded = false) {
+    function citation(pin, { expanded = false, inline = false } = {}) {
       const source = model.sources[pin.revision],
-        card = details(source?.title || pin.revision, expanded);
-      card.className = 'evidence-card';
+        card = inline ? element('div') : details(source?.title || pin.revision, expanded);
+      card.className = inline ? 'inline-pin' : 'evidence-card';
       card.append(element('blockquote', pin.quote));
       if (source) {
-        field(card, 'Original author', source.author);
         const provenance = details('Revision, hashes and paths');
+        const metadata = inline ? provenance : card;
+        field(metadata, 'Original author', source.author);
         field(provenance, 'Revision', pin.revision);
         field(provenance, 'Snapshot SHA-256', source.sha256);
         field(provenance, 'Text SHA-256', source.text_sha256);
@@ -23,13 +24,21 @@ const LibraryReader = (() => {
           startLine: pin.start_line,
         };
         if (locator.startLine != null && locator.characterOffset != null)
-          field(card, 'Line ' + locator.startLine + ' · Character offset', locator.characterOffset);
+          field(
+            metadata,
+            'Line ' + locator.startLine + ' · Character offset',
+            locator.characterOffset,
+          );
         field(provenance, 'Locator', JSON.stringify(locator));
         card.append(
           button('Open pinned source', () =>
             navigate({ view: 'library', id: source.note || pin.revision, revision: pin.revision }),
           ),
         );
+        if (inline) {
+          const line = locator.startLine == null ? '' : ' · Line ' + locator.startLine;
+          card.append(element('small', (source.title || pin.revision) + line));
+        }
         card.append(provenance);
         if (source.snapshot !== source.text_path)
           card.append(

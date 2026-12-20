@@ -29,7 +29,7 @@
     navigate,
     route: () => navigation.selection,
     citation: reader.citation,
-    leaveMap: () => navigation.leaveMap(),
+    placeContext,
     selected: () => navigation.selection.id,
     changed: (filtersChanged = false) => {
       if (idle?.active) return;
@@ -88,9 +88,12 @@
   }
   function choose(record) {
     const selection = navigation.selection;
-    navigate(selection.map ? graph.locate(record.id) : { view: selection.view, id: record.id }, {
-      focus: selection.view === 'graph' && !selection.map && !graph.full,
-    });
+    navigate(
+      { view: selection.view, id: record.id },
+      {
+        focus: selection.view === 'graph' && !graph.full,
+      },
+    );
   }
   function renderResults() {
     const selection = navigation.selection;
@@ -119,9 +122,7 @@
     for (const item of results.slice(page * size, (page + 1) * size)) {
       const { record, excerpt } = item,
         row = element('a', undefined, 'record-choice');
-      row.href = LibraryModel.hash(
-        selection.map ? graph.locate(record.id) : { view: selection.view, id: record.id },
-      );
+      row.href = LibraryModel.hash({ view: selection.view, id: record.id });
       row.setAttribute('aria-current', String(record.id === selection.id));
       row.dataset.record = record.id;
       row.append(
@@ -280,15 +281,27 @@
     }
   }
   const wide = matchMedia('(min-width: 1151px)');
+  const narrow = matchMedia('(max-width: 700px)');
   function placeContext() {
-    const graph = navigation.selection.view === 'graph' && !navigation.selection.map;
-    $('return-graph').hidden = wide.matches;
-    const container =
-      graph && wide.matches ? document.querySelector('.workspace') : $('main-panel');
+    const side = navigation.selection.view === 'graph' && !graph.onMap && wide.matches;
+    $('return-graph').hidden = side;
+    const compact = narrow.matches && graph.onMap && navigation.selection.view === 'graph';
+    const actions = document.querySelector(
+      compact ? '.mobile-tools' : '#selection-bar .button-row',
+    );
+    if ($('read-selection').parentElement !== actions) {
+      if (compact) actions.append($('read-selection'), $('jump-context'));
+      else {
+        actions.prepend($('read-selection'));
+        $('explore-selection').after($('jump-context'));
+      }
+    }
+    const container = side ? document.querySelector('.workspace') : $('main-panel');
     if ($('context-panel').parentElement !== container) container.append($('context-panel'));
-    $('jump-context').hidden = !index.byId.has(navigation.selection.id) || (graph && wide.matches);
+    $('jump-context').hidden = !index.byId.has(navigation.selection.id) || side;
   }
   wide.addEventListener('change', placeContext);
+  narrow.addEventListener('change', placeContext);
   function render() {
     const selection = navigation.selection;
     authoring?.update();
@@ -311,15 +324,15 @@
     const library = selection.view === 'library';
     document.body.classList.toggle('reading-view', library && !!selection.id);
     document.body.classList.toggle('no-context', !record);
-    $('investigation').hidden = library || !!selection.map || !record;
-    $('jump-context').textContent = library || selection.map ? 'Evidence & links' : 'Connections';
-    placeContext();
+    $('investigation').hidden = library || !record;
+    $('jump-context').textContent = library ? 'Evidence & links' : 'Connections';
+    if (library) placeContext();
     $('view-graph').setAttribute('aria-pressed', String(selection.view === 'graph'));
     $('view-library').setAttribute('aria-pressed', String(selection.view === 'library'));
     $('graph-panel').hidden = selection.view !== 'graph';
     $('reader-panel').hidden = selection.view !== 'library';
     $('folder-path').hidden = selection.view !== 'library' || !(selection.id || selection.folder);
-    graph.setActive(selection.view === 'graph' && !selection.map);
+    graph.setActive(selection.view === 'graph');
     $('selection-title').textContent =
       source?.title ||
       record?.title ||
@@ -327,7 +340,7 @@
         ? 'Not included in this snapshot'
         : selection.view === 'graph'
           ? selection.map
-            ? 'Whole map'
+            ? 'Overview'
             : 'Graph'
           : 'Knowledge Library');
     $('selection-type').textContent = source

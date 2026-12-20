@@ -34,11 +34,11 @@ full export on the next open.
 The default output is `views/library.html`
 under the selected dataset. The interface opens in **Graph**.
 For an ordinary dataset, no network is constructed until you select a record or
-choose a graph layout. **Whole map** opens a zoomable overview. The synthetic demo starts on its connected garden project.
-**Library** opens the same
-selection with search beside the reader and context below the text. An explicit Library URL fragment opens the
-reader directly. Browser Back/Forward restores selection, filters, branches and view
-state within the session.
+choose a graph layout. **Overview** fits the graph in the window. The synthetic
+demo starts on its connected garden project. **Library** opens the same record
+with search beside the reader and context below the text. An explicit Library
+URL fragment opens the reader directly. Browser Back and Forward restore
+selection, filters, branches and view state within the session.
 
 `knot view example` builds a fresh synthetic dataset in the system temporary
 directory, ignoring the selected dataset without changing its configuration.
@@ -101,8 +101,8 @@ Open **Record details** for the canonical ID and entity typing qualifications.
 The context panel provides outgoing links, backlinks, related entities, source-backed
 claims and historical corrections. Expand a claim or citation for its evidence;
 **Open pinned source** reads that exact included revision. An entity's reader lists
-its associated notes and literal attributes. **Explore connections** switches to a
-focused graph of the same canonical record. **Read in Library** on that record
+its associated notes and literal attributes. **Explore connections** selects that
+record on the graph. **Read in Library** on that record
 restores your folder path, reading options and position. Use Back to retrace
 other records or an open source. Graph filters stay in place between views and
 do not limit Library evidence or grant access.
@@ -174,88 +174,71 @@ CLI for larger edits. Snapshot rebuilding may take longer for large datasets.
 `knot view` and `knot browse` continue to generate independent read-only files. They
 carry no editing session or permission to write back to a dataset.
 
-## Focused and live graph exploration
+## Follow a connection on the graph
 
-Choose **Whole map** to explore one continuous network. The dots are individual
-records. At overview scale, well-connected records are given space first. Zoom
-towards a cluster to reveal more of its records and their links in place. Scroll
-over the graph or pinch to zoom, and drag the background to pan. Wheel zoom eases
-towards the pointer as nearby records fade into view. Dotted rings indicate
-crowded areas. Zooming reveals more records and labels without selecting a node.
-Hover over a record or focus its label to highlight its visible connections.
-**Exit map** returns to the graph you came from. The system reduced-motion
-setting makes these changes immediate. The **Zoom in**,
-**Zoom out** and **Fit whole graph** buttons also work by keyboard. With the map
-focused, use the arrow keys to pan, + and − to zoom, or Home to fit the network.
+Choose a record in search or use **Explore connections** in Library. The ring
+marks the selected record. A square represents a note and a circle represents an
+entity, even if they have the same name. Choose a name to follow it in place.
+The preview below the graph shows note text or the relationship you followed.
+The trail above the title lets you revisit recent steps.
 
-Choose a node or search result to see that record. **Follow a connection** moves
-to a neighbour on the same map; **Explore this record** opens Focused mode.
-Select a line to inspect every relationship connecting its endpoints, with
-directions and available evidence. **Browse all connections** provides the same
-information as a keyboard-accessible list. Browser Back restores the earlier camera and selection.
-The viewer keeps record positions fixed across filters within a snapshot.
+Roll the wheel towards an area or pinch to zoom. Nearby names and connections
+appear in small groups as space opens up. A **+N** beside a mark counts other
+records grouped nearby for display. Distance and grouping imply no relationship.
+Drag the background to pan. **Overview** or Home fits the whole network while
+keeping your selection and filters. Use **Back** or browser Back to retrace
+your steps. Forward restores the later camera. Existing `#view=graph&id=…`,
+`#view=graph&map=all` and region links open on this same map.
 
-**Focused** starts at one record and up to ten neighbours. **Show more neighbours**
-increases the drawing budget. Use **Include** on a specific connection to prioritise
-its endpoint, or **Focus** to centre that record. Extra hops and expanded branches
-increase the budget progressively up to 100 records. Connections are available in
-the paginated list even when their labels would collide on screen. Choose **Inspect**
-or select a drawn edge for its horizontal sentence, review state and available
-source evidence. The inspector shows the first quotation and its location
-alongside the rationale. **Open pinned source** reads the cited revision.
-On narrow screens, **Connections** jumps to the list beneath the drawing.
-Zooming in reveals direction and status for drawn connections to the selected
-record where space allows. The named zoom and pan buttons work by keyboard or pointer.
+Solid arrows represent claims and dashed arrows represent saved navigation.
+Read the arrow from its starting point towards the arrowhead. Hover over an
+arrow or focus its verb to preview the direction, review state, origin and
+available quotation and rationale. Select it for the inspection below the map.
+**Open pinned source** opens the cited revision. Use browser Back to return to
+the inspection. Escape closes it. Two arrows can cite the same passage and
+carry different review decisions. Repetition does not establish corroboration.
 
-Open **Layout & motion** and choose **Live layout** to let the visible neighbourhood rearrange itself, then
-**Pause layout** to keep the resulting positions.
-The shared **Node spacing** slider adjusts the distance between moving nodes. While
-paused, it spreads or draws together existing positions around the centre without
-changing zoom or starting animation, retaining manual placement. The percentage
-applies to both modes and is retained when switching views within the page session.
-Use **Fit** to see the arrangement, then zoom in to reveal additional labels.
-Labels stay horizontal at the same text size. The connection list gives the full
-record names when space is tight.
-Enable **Cross-links** to see additional relationships between visible neighbours. A focused graph is capped at 100 records and
-300 connections, with counts and paged selection for omitted neighbours.
+Tab through names and verbs. Enter follows a name or inspects a relationship.
+With the map focused, use the arrow keys to pan and + or − to zoom. The system
+reduced-motion preference makes camera and disclosure changes immediate.
+**Connections** jumps to the selected record's paged list, including relationships
+that cannot fit on the map. **Overview** also offers **Browse all connections**.
+Each connection retains its direction and individual evidence.
 
-Open **Layout & motion** and choose **Live network** for the full network with moving nodes, live relationship
-filters and spacing controls. Use **Pause layout** to inspect it without motion and
-**Resume layout** to rearrange it again. Opening Library or hiding the browser tab
-pauses simulation; returning resumes only if you left motion enabled. Reduced-motion
-preferences start Live network paused; Focused starts paused in a new page session.
-An explicit request can enable motion in either mode. Switching modes retains their separate
-motion settings, positions and camera state; Focused centres a newly selected record
-when needed.
-Both modes use one graph instance, canonical selection and the same Library page.
-Live network requires confirmation above 100 records and can be slower; it is outside
-the bounded focused-graph performance target. “Live” describes the layout and filters,
-not automatic updates from files.
+### Filters
 
-Notes use boxes and entities use circles. The viewer draws names at a fixed screen size, giving the selection priority and suppressing overlapping labels. Full titles remain available in the record and connection lists.
-Arrows show direction; dashed navigation links and inferred claims remain distinct
-from explicit claims. In the default Matrix palette, accepted claims are bright
-green, unreviewed claims muted green and saved navigation blue. Inspect the selected
-record's context for exact status, relationship meaning and evidence. Canvas edges
-do not establish acceptance or identity equivalence.
+**Filters** offers review status, origin, knowledge kind, theme and node type.
+Active filters appear in the closed summary. **Clear filters** restores hidden
+connections. An isolated record has no saved connections. A separate message
+indicates when filters hide a record's connections.
 
-**Associated notes** is in **Relationship filters**. Unchecking it hides
-associated/standalone note nodes and note-navigation
-links. Entities and notes participating in visible claims (including literal
-attributes) remain governed by the relationship filters. A note explicitly selected
-as the focused root also stays visible. This changes graph visibility only: all
-included notes remain searchable and readable in Library, with their evidence and
-backlinks intact. The choice persists across view switches and navigation history
-within the page session.
+Uncheck **Associated notes** to hide saved note navigation and associated or
+standalone notes. Notes participating in visible claims or literal attributes
+remain subject to the claim filters. **Accepted only** suppresses note navigation
+and disables its toggle. The selected root stays visible. Library still searches
+and displays the included records and their evidence. Display filters grant no
+access and remove no data from the exported file.
 
-Accepted-only suppresses note navigation and disables the toggle, while retaining
-the selected root and the Library's source notes.
+### Optional layouts
 
-The **Relationship filters** panel selects review status, origin, knowledge kind,
-theme and node type. Search and Library collections help find records independently
-of graph visibility. **Reset branches** resets focused expansion and placement;
-it does not clear relationship filters or the spacing/motion choice. Active filters appear in the summary even when the panel is closed.
-Choose **Clear filters** to restore filtered connections without resetting branches.
+**Layout & motion** offers two additional ways to arrange records. On narrow
+screens the disclosure is called **Layout**.
+
+- **Branch layout** starts with up to ten neighbours. **Show more neighbours**,
+  **+ Hop**, **Include**, **Expand** and **Collapse** adjust the branch. **Focus**
+  makes a listed neighbour the root. **Cross-links** shows extra connections
+  between visible neighbours. The drawing is capped at 100 records and 300
+  connections. **Reset branches** keeps your filters and spacing.
+- **Live network** loads the full eligible network. Opening it asks for
+  confirmation above 100 records and may be slow. Live refers to the arrangement.
+  The offline page still represents a snapshot.
+
+**Node spacing** adjusts either arrangement. **Live layout** starts movement
+in a branch. **Pause layout** keeps positions and **Resume layout** restarts
+the live network. **Fit** frames the arrangement. Opening Library or hiding the tab
+pauses simulation. The two layouts keep separate positions and motion settings.
+Branch layout starts paused, as does Live network with reduced motion.
+Choose **Continuous map** to return to zoom-based exploration.
 
 ## Idle Mode
 
@@ -332,7 +315,7 @@ knot browse --data-root /tmp/knot-example-data --output /tmp/knot-example.html -
 | Symptom | Check |
 | --- | --- |
 | New note or correction is missing | Rerun `knot view`, check the printed dataset/output path and select the record. An already open snapshot does not refresh itself. Use `--no-open` and reload if you want to reuse a tab. |
-| A note is readable in Library but absent from the graph | Check Associated notes, relationship filters, the selected root, hop depth and omission counts. Use the Connections list to include an omitted neighbour. |
+| A note is readable in Library but absent from the graph | Check Filters and Associated notes. Zoom closer or open Connections to see neighbours omitted from the drawing. |
 | Browser reports `ERR_FILE_NOT_FOUND` | Open the exact path printed by the latest export. Regenerate if the file or temporary example directory was removed; use `--output` for a stable location. |
 | Export succeeds but browser launch fails | Open the printed HTML path manually. WSL uses `wslpath` and Windows PowerShell when available; a Windows browser needs the Windows/WSL path rather than a Linux-only file URL. |
 | Pandoc or PyVis is missing | Install Pandoc separately and the `visualisation`/`dev` extra in KNOT's Python environment. The legacy literal-text viewer needs PyVis but does not require Pandoc. |
@@ -483,7 +466,7 @@ error rather than generating an empty graph.
 
 The controls and visual roles below apply to this legacy page. For the current
 interface, use [Library reading](#read-in-library) and
-[focused/live exploration](#focused-and-live-graph-exploration) above.
+[continuous graph exploration](#follow-a-connection-on-the-graph) above.
 
 ### Read and explore the graph
 

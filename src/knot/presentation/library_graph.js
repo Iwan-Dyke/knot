@@ -1,7 +1,7 @@
 /* A single lazy graph instance; all relationship meaning comes from the model. */
 const LibraryGraph = (() => {
   const { element, button, link, paged } = LibraryDOM;
-  function create(index, { navigate, changed, selected, route, citation, leaveMap }) {
+  function create(index, { navigate, changed, selected, route, citation, placeContext }) {
     const $ = (id) => document.getElementById(id),
       styles = LibraryGraphStyle.create(index.model.palette),
       reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -10,6 +10,7 @@ const LibraryGraph = (() => {
       active = false,
       ambient = false,
       manualScene = true,
+      onMap = false,
       layouts = {},
       nodeSet,
       edgeSet,
@@ -24,6 +25,7 @@ const LibraryGraph = (() => {
         extra: 0,
         inspected: null,
         full: false,
+        branches: false,
         live: !reducedMotion.matches,
         focusedLive: false,
         spacing: 100,
@@ -32,24 +34,24 @@ const LibraryGraph = (() => {
       lastSeed = null,
       visible = null,
       restoredPositions = false;
-    const map = LibraryMap.create(
-      index,
+    const map = LibraryMap.create(index, {
       navigate,
-      () => state.filters,
       relationship,
-      () => {
-        if (route().map) changed();
+      inspect,
+      fit: overview,
+      moved: () => {
+        if (active && onMap) changed();
       },
-    );
+      onFrame: (nodes, edges) => {
+        visible = { nodes, edges };
+      },
+    });
     function description(e) {
       return e.navigation ? 'Saved navigation' : 'Claim · ' + e.status + ' · ' + e.origin;
     }
     function relationship(e, expanded = false) {
       const row = element('div', undefined, 'relationship-detail');
-      const verb =
-        e.label === 'about'
-          ? 'is about'
-          : e.label.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+      const verb = LibraryMapEdges.verb(e);
       row.append(
         link(index.byId.get(e.from), 'library', navigate),
         element('strong', ' → ' + verb + ' → '),
@@ -66,23 +68,32 @@ const LibraryGraph = (() => {
           ),
         );
       const claim = index.model.claims[e.id];
+      const pins = claim?.evidence || [];
+      const inline = onMap && expanded;
+      const first = inline && pins.length ? citation(pins[0], { inline: true }) : null;
+      if (first) row.append(first.querySelector('blockquote'));
       if (claim?.rationale) row.append(element('p', claim.rationale));
       for (const account of claim?.evidence_accounts || [])
         LibraryDOM.field(row, 'Evidence qualification', JSON.stringify(account));
-      const pins = claim?.evidence || [];
-      if (pins.length) {
-        const sources = LibraryDOM.details('Evidence (' + pins.length + ')', expanded);
+      if (first) row.append(first);
+      const more = inline ? pins.slice(1) : pins;
+      if (more.length) {
+        const title = inline ? 'More evidence' : 'Evidence';
+        const sources = LibraryDOM.details(title + ' (' + more.length + ')', expanded && !inline);
         row.append(sources);
-        for (const pin of pins) sources.append(citation(pin, expanded && pin === pins[0]));
+        for (const pin of more)
+          sources.append(citation(pin, { expanded: expanded && pin === pins[0] }));
       }
       return row;
     }
     const labels = LibraryGraphLabels.create($('graph-canvas'), index.model.palette);
     const liveLayout = () => (state.full ? state.live : state.focusedLive);
     const savePositions = () => {
-      if (network && !ambient && manualScene) Object.assign(positions, network.getPositions());
+      if (network && !ambient && manualScene && !onMap)
+        Object.assign(positions, network.getPositions());
     };
     function rememberLayout() {
+      if (onMap) return;
       savePositions();
       layouts[state.full ? 'live' : 'focused'] = {
         seed: state.seed,
@@ -90,7 +101,7 @@ const LibraryGraph = (() => {
         fitScale: state.fitScale,
         positions: structuredClone(positions),
         camera:
-          network && manualScene
+          network && manualScene && !onMap
             ? { position: network.getViewPosition(), scale: network.getScale() }
             : state.camera || null,
       };
@@ -99,13 +110,11 @@ const LibraryGraph = (() => {
       rememberLayout();
       return {
         ...structuredClone(state),
-        mapOpen: route().map
-          ? { region: route().map, bundles: map.disclosures(), camera: map.camera() }
-          : null,
+        mapOpen: onMap ? map.snapshot() || state.mapOpen : null,
         layouts: structuredClone(layouts),
         positions: { ...positions },
         camera:
-          network && manualScene
+          network && manualScene && !onMap
             ? { position: network.getViewPosition(), scale: network.getScale() }
             : state.camera || null,
       };
@@ -142,13 +151,18 @@ const LibraryGraph = (() => {
       $('clear-filters').hidden = !activeFilters.length;
       document.querySelector('.graph-filters > summary').textContent = activeFilters.length
         ? 'Filters · ' + activeFilters.join(' · ')
-        : 'Relationship filters';
+        : 'Filters';
       $('node-spacing').value = state.spacing;
       syncMotion();
     }
     function syncMotion() {
       const enabled =
-        active && !ambient && !document.hidden && liveLayout() && visible?.nodes.length > 1;
+        active &&
+        !onMap &&
+        !ambient &&
+        !document.hidden &&
+        liveLayout() &&
+        visible?.nodes.length > 1;
       motion?.update(!!enabled, state.spacing, !state.full);
       $('node-spacing-value').textContent = `${state.spacing}%`;
       $('node-spacing').setAttribute('aria-valuetext', `${state.spacing}%`);
@@ -157,9 +171,13 @@ const LibraryGraph = (() => {
         : state.full
           ? 'Resume layout'
           : 'Live layout';
-      $('layout-toggle').disabled = !(visible?.nodes.length > 1);
+      $('layout-toggle').disabled = onMap || !(visible?.nodes.length > 1);
     }
     function setActive(value) {
+      if (!value && active && onMap) {
+        state.mapOpen = map.snapshot();
+        map.stop();
+      }
       active = value;
       syncMotion();
     }
@@ -176,24 +194,39 @@ const LibraryGraph = (() => {
         lastSeed = state.seed;
       }
       const selection = route();
-      const onMap = !!selection.map;
+      onMap = !state.full && !state.branches && (!!selection.map || index.byId.has(selection.id));
       $('graph-panel').classList.toggle('map-mode', onMap);
-      $('whole-map').hidden = onMap;
-      $('depth-controls').hidden = onMap || state.full;
-      $('focused-graph').disabled = !onMap && !state.full;
-      $('focused-graph').textContent = onMap ? '← Exit map' : state.full ? '← Focused' : 'Focused';
-      if (onMap) sync();
       $('network-map').hidden = !onMap;
-      $('whole-map').setAttribute('aria-pressed', String(onMap));
+      $('depth-controls').hidden = onMap || state.full;
+      $('graph-layout-controls').hidden = onMap;
+      $('map-zoom').hidden = !onMap;
+      $('continuous-graph').setAttribute('aria-pressed', String(onMap));
+      $('focused-graph').setAttribute('aria-pressed', String(state.branches));
+      $('focused-graph').disabled = !selection.id;
+      $('full-graph').setAttribute('aria-pressed', String(state.full));
+      placeContext();
+      const detail = $('active-relationship');
       if (onMap) {
         $('graph-panel').classList.remove('graph-start');
-        $('focused-graph').setAttribute('aria-pressed', 'false');
-        $('full-graph').setAttribute('aria-pressed', 'false');
-        const saved = state.mapOpen?.region === selection.map ? state.mapOpen : null;
-        map.render(selection, saved?.bundles, saved?.camera);
+        $('map-sheet').append(detail);
+        const filtered = index.eligible(state.filters);
+        if (state.seed !== selection.id) state.inspected = null;
+        state.seed = selection.id;
+        $('graph-status').textContent =
+          selection.id && index.byId.has(selection.id) && !filtered.adjacent.has(selection.id)
+            ? emptyMessage(selection.id)
+            : '';
+        showDetail(filtered.connections.find((e) => e.id === state.inspected));
+        $('map-preview').hidden = !!state.inspected;
+        visible = { nodes: [], edges: [] };
+        map.render(selection, filtered, state.inspected, state.mapOpen);
         state.mapOpen = null;
+        connections();
+        sync();
         return;
       }
+      map.stop();
+      $('connections-panel').before(detail);
       const budget = Math.min(
         100,
         11 +
@@ -218,8 +251,6 @@ const LibraryGraph = (() => {
       $('hop-more').disabled = state.full || !state.seed;
       $('graph-reset').disabled = state.full;
       $('cross-links').disabled = state.full;
-      $('full-graph').setAttribute('aria-pressed', String(state.full));
-      $('focused-graph').setAttribute('aria-pressed', String(!state.full));
       const allEdges = visible.edges.filter(
         (e) => state.cross || state.full || visible.tree.has(e.id) || e.id === state.inspected,
       );
@@ -247,15 +278,7 @@ const LibraryGraph = (() => {
           !visible.nodes.some((n) => n.id === inspected.to))
       )
         state.inspected = null;
-      const detail = $('active-relationship');
-      detail.hidden = !state.inspected;
-      detail.replaceChildren();
-      if (state.inspected)
-        detail.append(
-          relationship(inspected, true),
-          button('Clear selection', () => inspect(null)),
-        );
-
+      showDetail(state.inspected && inspected);
       if (visible.nodes.length) {
         const levels = new Map();
         for (const n of visible.nodes) {
@@ -298,6 +321,20 @@ const LibraryGraph = (() => {
       manualScene = true;
       sync();
       connections();
+    }
+    function showDetail(edge) {
+      const detail = $('active-relationship');
+      state.inspected = edge?.id || null;
+      detail.hidden = !edge;
+      detail.replaceChildren();
+      if (edge) {
+        const clear = button(onMap ? '×' : 'Clear selection', () => inspect(null));
+        if (onMap) {
+          clear.title = 'Close inspection (Escape)';
+          clear.setAttribute('aria-label', 'Clear selection');
+        }
+        detail.append(relationship(edge, true), clear);
+      }
     }
     function renderNetwork(scene, layout, id, highlighted = null) {
       const style = ambient ? styles.idle : styles.manual;
@@ -437,16 +474,15 @@ const LibraryGraph = (() => {
           const direction = e.from === id ? 'Outgoing → ' : 'Incoming ← ';
           row.append(
             element('small', direction + e.label.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()),
-            link(record, 'graph', navigate),
+            link(record, 'graph', onMap ? map.follow : navigate),
             element('small', description(e)),
           );
           if (e.id === state.inspected) row.classList.add('active-record');
           const inspectButton = button('Inspect', () => inspect(e.id));
           inspectButton.dataset.action = 'inspect';
-          row.append(
-            inspectButton,
-            button('Focus', () => focus(target)),
-          );
+          row.append(inspectButton);
+          if (onMap) return row;
+          row.append(button('Focus', () => focus(target)));
           const expanded =
             !state.collapsed.includes(target) &&
             (state.expanded.includes(target) || visible.depth.get(target) < state.hops);
@@ -500,6 +536,45 @@ const LibraryGraph = (() => {
       state.collapsed = state.collapsed.filter((id) => id !== parent);
     }
     function inspect(id) {
+      if (onMap) {
+        const previous = state.inspected;
+        const panel = $('main-panel');
+        if (id)
+          state.inspectionOrigin = {
+            scroll: panel.scrollTop,
+            list: !!document.activeElement.closest('#connection-list'),
+          };
+        const edge = index.eligible(state.filters).connections.find((e) => e.id === id);
+        const detail = $('active-relationship');
+        showDetail(edge);
+        map.select(state.inspected);
+        connections();
+        if (edge) {
+          detail.focus({ preventScroll: true });
+          if (state.inspectionOrigin.list || detail.offsetHeight > panel.clientHeight)
+            detail.scrollIntoView({ block: 'start' });
+          else
+            (detail.querySelector('.inline-pin button') || detail).scrollIntoView({
+              block: 'nearest',
+            });
+        } else {
+          const selector = state.inspectionOrigin?.list
+            ? '#connection-list .connection'
+            : '#network-map .map-verb';
+          const from = [...document.querySelectorAll(selector)].find(
+            (el) => el.dataset.edge === previous,
+          );
+          const control =
+            from?.querySelector('[data-action="inspect"]') ||
+            from ||
+            $('network-map').querySelector('.map-stage');
+          if (state.inspectionOrigin) panel.scrollTop = state.inspectionOrigin.scroll;
+          state.inspectionOrigin = null;
+          control.focus({ preventScroll: true });
+        }
+        changed();
+        return;
+      }
       if (!id) {
         const row = [...$('connection-list').querySelectorAll('.connection')].find(
           (el) => el.dataset.edge === state.inspected,
@@ -526,6 +601,9 @@ const LibraryGraph = (() => {
         $('active-relationship').scrollIntoView({ block: 'start' });
       }
     }
+    $('active-relationship').addEventListener('keydown', (event) => {
+      if (onMap && event.key === 'Escape') inspect(null);
+    });
     function focus(id) {
       navigate({ view: 'graph', id }, { focus: true });
     }
@@ -582,7 +660,11 @@ const LibraryGraph = (() => {
       draw();
       changed();
     });
-    $('whole-map').addEventListener('click', () => navigate({ view: 'graph', map: 'all' }));
+    function overview() {
+      if (onMap && route().map === 'all') map.fit();
+      else navigate({ view: 'graph', map: 'all', id: selected() });
+    }
+    $('whole-map').addEventListener('click', overview);
     $('show-neighbours').addEventListener('click', () => {
       state.extra += 8;
       draw();
@@ -615,7 +697,7 @@ const LibraryGraph = (() => {
       changed();
     });
     function changeMode(full) {
-      if (full === state.full) return;
+      if (!onMap && full === state.full) return;
       if (
         full &&
         index.records.length > 100 &&
@@ -630,6 +712,7 @@ const LibraryGraph = (() => {
       const reuse = cached && (full || cached.seed === seed);
       setState({
         full,
+        branches: !full,
         seed,
         ...(seed !== state.seed ? { hops: 1, expanded: [], collapsed: [], preferred: [] } : {}),
         positions: reuse
@@ -646,9 +729,14 @@ const LibraryGraph = (() => {
       changed();
     }
     $('full-graph').addEventListener('click', () => changeMode(true));
-    $('focused-graph').addEventListener('click', () =>
-      route().map ? leaveMap() : changeMode(false),
-    );
+    $('focused-graph').addEventListener('click', () => changeMode(false));
+    $('continuous-graph').addEventListener('click', () => {
+      if (onMap) return;
+      rememberLayout();
+      setState({ full: false, branches: false, seed: selected(), inspected: null });
+      draw();
+      changed();
+    });
     $('layout-toggle').addEventListener('click', () => {
       if (state.full) state.live = !state.live;
       else state.focusedLive = !state.focusedLive;
@@ -688,7 +776,9 @@ const LibraryGraph = (() => {
       leaveIdle,
       setActive,
       focus,
-      locate: map.locate,
+      get onMap() {
+        return onMap;
+      },
       getState,
       setState,
       get full() {

@@ -50,8 +50,16 @@ const LibraryNavigation = (() => {
 
     function save() {
       if (restoring || selection.view === 'idle') return;
-      const key = history.state?.knotKey;
-      if (key !== undefined) sessions.set(key, structuredClone(capture()));
+      // Reopening the identical fragment can create an entry without a
+      // hashchange event. Give it a session before leaving this view.
+      if (history.state?.knotKey === undefined) {
+        if (LibraryModel.hash(currentRoute()) !== LibraryModel.hash(selection)) return;
+        history.replaceState({ knotKey: ++serial, fingerprint: model.manifest.fingerprint }, '');
+      }
+      sessions.set(history.state.knotKey, {
+        ...structuredClone(capture()),
+        previousKey: history.state.previousKey,
+      });
     }
     function applyState(saved) {
       selection = { ...saved.selection };
@@ -75,17 +83,33 @@ const LibraryNavigation = (() => {
     function paint() {
       const previous = previousSession()?.selection;
       $('back-selection').hidden =
-        !!selection.map ||
         !previous ||
         (selection.view === 'graph' &&
           previous.view === 'library' &&
           previous.id === selection.id) ||
         !(selection.view === 'graph' || selection.revision || previous.view === 'graph');
-      $('back-selection').textContent = previous?.map
-        ? '← Map'
-        : previous?.view === 'graph' && selection.view === 'library'
-          ? '← Graph'
-          : '← Back';
+      $('back-selection').textContent =
+        previous?.view === 'graph' && selection.view === 'library' ? '← Graph' : '← Back';
+      const trail = $('graph-trail');
+      trail.replaceChildren();
+      if (selection.view === 'graph') {
+        let step = previousSession();
+        for (
+          let depth = 1;
+          depth <= 8 && step?.selection.view === 'graph' && trail.childElementCount < 2;
+          depth++
+        ) {
+          const { id, map } = step.selection;
+          const title = map === 'all' ? 'Overview' : index.byId.get(id)?.title;
+          if (title && (map || id !== selection.id)) {
+            const back = LibraryDOM.button(title, () => history.go(-depth));
+            back.title = title;
+            trail.prepend(back);
+          }
+          step = sessions.get(step.previousKey);
+        }
+      }
+      trail.hidden = !trail.childElementCount;
       if (selection.view !== 'idle') visit(selection.id);
       render();
       if (selection.view !== 'idle' || idle().active) return;
@@ -128,10 +152,6 @@ const LibraryNavigation = (() => {
           idleReturnKey: returnKey,
           previousKey: plan.kind === 'leave' ? history.state?.idleReturnKey : key,
           readingKey,
-          mapDepth:
-            plan.selection.map && (!previous.map || history.state?.mapDepth)
-              ? (history.state?.mapDepth || 0) + 1
-              : 0,
         },
         '',
         LibraryModel.hash(selection),
@@ -144,7 +164,16 @@ const LibraryNavigation = (() => {
         return;
       }
       if (selection.view === 'graph' && selection.id && !index.byId.has(selection.id)) {
-        graph.setState({ seed: null, full: false, positions: {}, camera: null });
+        graph.setState({
+          seed: null,
+          full: false,
+          branches: false,
+          mapOpen: null,
+          positions: {},
+          camera: null,
+        });
+      } else if (selection.view === 'graph' && selection.map) {
+        graph.setState({ full: false, branches: false, mapOpen: null, inspected: null });
       } else if (
         focus ||
         (selection.view === 'graph' &&
@@ -163,6 +192,8 @@ const LibraryNavigation = (() => {
           extra: 0,
           inspected: null,
           full: false,
+          branches: false,
+          mapOpen: null,
           positions: {},
           camera: null,
         });
@@ -181,7 +212,8 @@ const LibraryNavigation = (() => {
       const target =
         selection.view === 'idle'
           ? $('idle-toggle')
-          : (selection.map &&
+          : (selection.view === 'graph' &&
+              graph.onMap &&
               ($('network-map').querySelector('.map-landmark[aria-current="true"]') ||
                 $('network-map').querySelector('.map-stage'))) ||
             $('selection-title');
@@ -225,6 +257,8 @@ const LibraryNavigation = (() => {
         graph.setState({
           seed: selection.id,
           full: false,
+          branches: false,
+          mapOpen: null,
           positions: {},
           expanded: [],
           collapsed: [],
@@ -239,17 +273,12 @@ const LibraryNavigation = (() => {
       restoring = false;
       save();
       if (leavingIdle) restoreFocus();
-      else if (
-        previous.revision &&
-        selection.view === 'graph' &&
-        !selection.map &&
-        !$('active-relationship').hidden
-      )
+      else if (previous.revision && selection.view === 'graph' && !$('active-relationship').hidden)
         $('active-relationship').focus({ preventScroll: true });
-      else if (selection.map) {
+      else if (saved && selection.view === 'graph' && graph.onMap) {
         const map = $('network-map');
         const landmark = [...map.querySelectorAll('.map-landmark')].find(
-          (link) => link.hash === LibraryModel.hash(previous),
+          (link) => link.dataset.record === previous.id,
         );
         (
           landmark ||
@@ -268,11 +297,6 @@ const LibraryNavigation = (() => {
       save,
       restore,
       exitIdle,
-      leaveMap() {
-        const depth = history.state?.mapDepth;
-        if (depth) history.go(-depth);
-        else navigate({ view: 'graph', id: selection.id || graph.seed }, { focus: true });
-      },
       switchView(view) {
         if (selection.view === view) return;
         if (view === 'library' && selection.view === 'graph' && selection.id) {

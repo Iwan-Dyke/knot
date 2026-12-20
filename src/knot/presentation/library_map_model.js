@@ -90,6 +90,22 @@ const LibraryMapModel = (() => {
       });
     }
     place(root, 0, 0, 1, edges);
+    // Nested regions can extend beyond the outer ring. Fit every leaf at
+    // overview scale while retaining the same centres for region links.
+    let extent = 1;
+    for (const p of positions.values()) extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y));
+    if (extent > 1) {
+      for (const p of positions.values()) {
+        p.x /= extent;
+        p.y /= extent;
+      }
+      for (const region of regions.values()) {
+        if (region === root) continue;
+        region.x /= extent;
+        region.y /= extent;
+        region.radius /= extent;
+      }
+    }
     return { regions, leaf, byId, positions };
   }
 

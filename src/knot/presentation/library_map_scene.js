@@ -1,50 +1,72 @@
-/* A screen-space separation threshold reveals previously crowded records as
-   the camera approaches. Record coordinates and graph edges never change. */
+/* One camera for overview, selected records and live neighbourhood detail. */
 const LibraryMapScene = (() => {
+  const { element, button, routeLink } = LibraryDOM;
   function create(
     stage,
     tools,
-    { tree, filtered, region, selected, locate, navigate, inspect, moved, start, saved },
+    {
+      tree,
+      filtered,
+      region,
+      selected,
+      overview,
+      navigate,
+      inspect,
+      preview,
+      moved,
+      onFrame,
+      fit,
+      start,
+      saved,
+      inspected,
+    },
   ) {
-    const canvas = document.createElement('canvas');
+    const canvas = element('canvas');
     canvas.setAttribute('aria-hidden', 'true');
     stage.append(canvas);
     const ctx = canvas.getContext('2d'),
       colors = getComputedStyle(stage);
     const color = (name) => colors.getPropertyValue('--' + name).trim();
     const palette = {
-      node: color('navigation'),
-      note: color('accent'),
+      node: color('entity'),
+      note: color('navigation'),
       edge: color('muted'),
+      navigation: color('navigation'),
       accent: color('accent'),
     };
     const ids = new Set(filtered.nodes.map((n) => n.id));
-    const rank = tree.regions.get('all').ids.filter((id) => ids.has(id) && id !== selected);
-    if (ids.has(selected)) rank.unshift(selected);
-    const points = rank.map((id) => ({
-      ...tree.positions.get(id),
-      record: tree.byId.get(id),
-      degree: filtered.adjacent.get(id)?.length || 0,
-    }));
+    const neighbours = new Set();
+    for (const edge of filtered.adjacent.get(selected) || [])
+      neighbours.add(edge.from === selected ? edge.to : edge.from);
+    const points = tree.regions
+      .get('all')
+      .ids.filter((id) => ids.has(id) || id === selected)
+      .map((id) => ({
+        ...tree.positions.get(id),
+        id,
+        note: tree.byId.get(id).role === 'note',
+        linked: neighbours.has(id),
+      }));
     const labels = new Map(),
+      verbs = new Map(),
       sizes = new Map(),
-      presence = new Map();
+      piles = new Map();
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    // Parallel and opposite-direction relationships share a stroke. Inspecting
-    // it exposes every original edge, with its own direction and evidence.
-    const pairs = new Map();
-    for (const edge of filtered.connections) {
-      const key = JSON.stringify([edge.from, edge.to].sort());
-      if (!pairs.has(key)) pairs.set(key, []);
-      pairs.get(key).push(edge);
-    }
     const minimum = Math.max(
       0.000001,
       Math.min(...[...tree.regions.values()].map((r) => r.radius)) * 0.12,
     );
     const home = { x: 0, y: 0, radius: 1 };
     const centre = tree.positions.get(selected) || region;
-    const goal = saved || { x: centre.x, y: centre.y, radius: region.radius };
+    const goal =
+      saved?.camera ||
+      (overview
+        ? home
+        : {
+            x: centre.x,
+            y: centre.y,
+            radius: Math.min(0.89, region.radius),
+          });
     let target = { ...goal },
       camera = { ...(reducedMotion.matches ? goal : start || goal) },
       frame = null,
@@ -52,6 +74,8 @@ const LibraryMapScene = (() => {
       direct = false,
       firstPaint = true,
       hovered = null,
+      layout = saved?.layout,
+      aim,
       shown = [],
       drawnEdges = [],
       width,
@@ -59,21 +83,14 @@ const LibraryMapScene = (() => {
     const pointers = new Map();
     let dragDistance = 0,
       touchLink = null;
-    const zoomIn = LibraryDOM.button('Zoom in', () => zoom(1.6));
-    const zoomOut = LibraryDOM.button('Zoom out', () => zoom(1 / 1.6));
-    const fit = LibraryDOM.button('Fit whole graph', () => {
-      target = { ...home };
-      move();
-    });
-    const counts = LibraryDOM.element('span', undefined, 'map-count');
-    const hint = 'Wheel or pinch to reveal nearby records · Drag to pan';
-    const preview = LibraryDOM.element('div', hint, 'map-preview');
-    tools.append(zoomIn, zoomOut, fit, counts);
-    stage.after(preview);
-    const pointAt = (p) => ({
-      x: width / 2 + ((p.x - camera.x) * width * 0.39) / camera.radius,
-      y: height / 2 + ((p.y - camera.y) * height * 0.39) / camera.radius,
-    });
+    const zoomIn = button('+', () => zoom(1.15));
+    const zoomOut = button('−', () => zoom(1 / 1.15));
+    zoomIn.setAttribute('aria-label', 'Zoom in');
+    zoomOut.setAttribute('aria-label', 'Zoom out');
+    const counts = element('span', undefined, 'map-count');
+    tools.replaceChildren(zoomOut, counts, zoomIn);
+    const grouped = element('span', undefined, 'map-grouped');
+    stage.nextElementSibling.append(grouped);
     // Input updates a destination. One animation callback samples all input
     // received since the last display frame, including translation and pinch.
     function schedule() {
@@ -114,8 +131,23 @@ const LibraryMapScene = (() => {
       clearTimeout(pendingMove);
       pendingMove = setTimeout(moved, 120);
     }
-    function zoom(factor, x = width / 2, y = height / 2) {
-      const radius = Math.max(minimum, Math.min(2.2, target.radius / factor));
+    function zoom(factor, x, y) {
+      const anchor = shown.find((p) =>
+        x == null
+          ? p.id === selected
+          : x >= p.box.left && x <= p.box.right && y >= p.box.top && y <= p.box.bottom,
+      );
+      // Labels stay the same size on screen. Scale around their mark, or
+      // each notch multiplies the distance between the pointer and the mark.
+      // A pinch still follows the moving midpoint of the two fingers.
+      if (anchor && pointers.size < 2) {
+        x = anchor.x;
+        y = anchor.y;
+      }
+      x ??= width / 2;
+      y ??= height / 2;
+      aim = { x, y, id: anchor?.id };
+      const radius = Math.max(minimum, Math.min(1.6, target.radius / factor));
       target.x += ((x - width / 2) * (target.radius - radius)) / (width * 0.39);
       target.y += ((y - height / 2) * (target.radius - radius)) / (height * 0.39);
       target.radius = radius;
@@ -124,70 +156,70 @@ const LibraryMapScene = (() => {
     function pan(dx, dy) {
       target.x -= (dx * target.radius) / (width * 0.39);
       target.y -= (dy * target.radius) / (height * 0.39);
+      aim = null;
       move();
     }
-    function labelFor(record) {
-      let link = labels.get(record.id);
+    function labelFor(id) {
+      let link = labels.get(id);
       if (!link) {
-        link = LibraryDOM.routeLink(record.title, locate(record.id), navigate);
+        const record = tree.byId.get(id);
+        link = routeLink(record.title, { view: 'graph', id }, navigate);
         link.className = 'map-landmark';
         link.title = record.title;
-        link.dataset.record = record.id;
+        link.setAttribute('aria-label', record.title + ', ' + record.role);
+        link.dataset.record = id;
+        link.dataset.role = record.role;
         link.draggable = false;
-        link.setAttribute('aria-current', String(record.id === selected));
+        link.setAttribute('aria-current', String(id === selected));
+        labels.set(id, link);
         stage.append(link);
-        labels.set(record.id, link);
       }
       return link;
     }
-    function showLabels() {
-      const boxes = [],
-        used = new Set();
-      // Reserve room for more names gradually as the map spreads out.
-      const density = Math.max(0.5, Math.min(2, 1 / camera.radius));
-      const budget = Math.max(4, Math.min(24, Math.floor((width * height * density) / 36000)));
-      for (const p of shown) {
-        if (used.size >= budget) break;
-        const id = p.record.id;
-        if (!sizes.has(id)) {
-          const link = labelFor(p.record);
-          sizes.set(id, { w: link.offsetWidth, h: link.offsetHeight });
-        }
-        const { w, h } = sizes.get(id);
-        let placed = false;
-        for (const [dx, dy] of [
-          [8, -h / 2],
-          [-8 - w, -h / 2],
-          [-w / 2, 9],
-          [-w / 2, -9 - h],
-        ]) {
-          const x = Math.max(1, Math.min(width - w - 1, p.x + dx)),
-            y = p.y + dy;
-          if (
-            shown.some((q) => q.x > x - 7 && q.x < x + w + 7 && q.y > y - 7 && q.y < y + h + 7) ||
-            y < 0 ||
-            y + h > height ||
-            boxes.some(
-              (b) => x < b.x + b.w + 4 && b.x < x + w + 4 && y < b.y + b.h + 3 && b.y < y + h + 3,
-            )
-          )
-            continue;
-          const link = labelFor(p.record);
-          link.style.transform = 'translate(' + x + 'px,' + y + 'px)';
-          link.style.opacity = p.opacity;
-          boxes.push({ x, y, w, h });
-          used.add(id);
-          placed = true;
-          break;
-        }
-        if (!placed && labels.get(id) === document.activeElement)
-          stage.focus({ preventScroll: true });
+    function verbFor(edge, parallel) {
+      let el = verbs.get(edge.id);
+      if (!el) {
+        const verb = LibraryMapEdges.verb(edge);
+        el = button(verb, () => inspect(edge.id));
+        el.className = 'map-verb';
+        el.dataset.edge = edge.id;
+        el.dataset.kind = edge.navigation ? 'navigation' : 'claim';
+        const review = edge.navigation ? 'Saved navigation' : edge.status + ' · ' + edge.origin;
+        if (parallel) el.append(element('small', edge.navigation ? 'Navigation' : edge.status));
+        el.setAttribute(
+          'aria-label',
+          'Inspect ' +
+            tree.byId.get(edge.from).title +
+            ' → ' +
+            verb +
+            ' → ' +
+            tree.byId.get(edge.to).title +
+            ' · ' +
+            review,
+        );
+        verbs.set(edge.id, el);
+        stage.append(el);
       }
-      for (const [id, link] of labels)
-        if (!used.has(id)) {
-          link.remove();
-          labels.delete(id);
-        }
+      return el;
+    }
+    function measure(key, create) {
+      if (!sizes.has(key)) {
+        const el = create();
+        sizes.set(key, { w: el.offsetWidth, h: el.offsetHeight });
+      }
+      return sizes.get(key);
+    }
+    function position(el, left, top, opacity) {
+      el.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
+      el.style.opacity = opacity;
+    }
+    function retire(elements, wanted) {
+      for (const [id, el] of elements) {
+        if (wanted.has(id)) continue;
+        if (el === document.activeElement) stage.focus({ preventScroll: true });
+        el.remove();
+        elements.delete(id);
+      }
     }
     function paint(dt) {
       if (width !== stage.clientWidth) sizes.clear();
@@ -204,155 +236,137 @@ const LibraryMapScene = (() => {
       }
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, width, height);
-      // Higher-degree records win collisions. Use nearby cells only.
-      // Separate crowded marks sooner during a zoom. Rings indicate more
-      // records in this patch of the map, never an inferred relationship.
-      const gap = 18 + 26 * Math.min(1, camera.radius),
-        cells = new Map(),
-        visible = new Map();
-      shown = [];
-      drawnEdges = [];
-      for (const node of points) {
-        const p = pointAt(node);
-        if (p.x < 5 || p.y < 5 || p.x > width - 5 || p.y > height - 5) continue;
-        const col = Math.floor(p.x / gap),
-          row = Math.floor(p.y / gap);
-        let crowded;
-        for (let i = col - 1; i <= col + 1 && !crowded; i++)
-          for (let j = row - 1; j <= row + 1 && !crowded; j++)
-            crowded = cells.get(i + ',' + j)?.find((q) => Math.hypot(p.x - q.x, p.y - q.y) < gap);
-        if (crowded) {
-          crowded.crowded = true;
-          continue;
-        }
-        Object.assign(p, { record: node.record, degree: node.degree });
-        const key = col + ',' + row;
-        if (!cells.has(key)) cells.set(key, []);
-        cells.get(key).push(p);
-        visible.set(node.record.id, p);
-        shown.push(p);
-      }
-      // Retiring dots continue to move with the camera until their links
-      // and glyphs fade together. Only current dots participate in hit tests.
-      const step = firstPaint || reducedMotion.matches ? 1 : dt / 100;
+      const placement = LibraryMapLayout.place(
+        {
+          width,
+          height,
+          selected,
+          points,
+          measure: (id) => measure(id, () => labelFor(id)),
+        },
+        camera,
+        layout,
+        aim,
+      );
+      layout = placement.saved;
+      const opacity = new Map(shown.map((p) => [p.id, p.opacity]));
+      const visible = new Map();
+      shown = placement.shown;
+      const step = firstPaint || reducedMotion.matches ? 1 : dt / 125;
       firstPaint = false;
       let fading = false;
+      const counted = new Set();
       for (const p of shown) {
-        const old = presence.get(p.record.id)?.opacity || 0;
-        p.opacity = Math.min(1, old + step);
-        presence.set(p.record.id, p);
+        visible.set(p.id, p);
+        p.opacity = Math.min(1, (opacity.get(p.id) || 0) + step);
         if (p.opacity < 1) fading = true;
+        const label = labelFor(p.id);
+        position(label, p.left, p.top, p.opacity);
       }
-      for (const [id, p] of presence) {
-        if (visible.has(id)) continue;
-        p.opacity -= step;
-        if (p.opacity <= 0) presence.delete(id);
-        else {
-          Object.assign(p, pointAt(tree.positions.get(id)));
-          fading = true;
+      retire(labels, visible);
+      drawnEdges = LibraryMapEdges.curves(
+        shown,
+        filtered.adjacent,
+        selected,
+        (edge, parallel) => measure(edge.id, () => verbFor(edge, parallel)),
+        width,
+        height,
+      );
+      const named = new Set();
+      const obstacles = shown.map((p) => ({
+        left: p.left,
+        right: p.box.right,
+        top: p.top,
+        bottom: p.top + sizes.get(p.id).h,
+      }));
+      for (const line of [...drawnEdges].reverse()) {
+        const { edge, label, parallel } = line;
+        const hot =
+          edge.id === inspected ||
+          edge.id === hovered?.edge ||
+          (hovered?.record && (edge.to === hovered.record || edge.from === hovered.record));
+        const alpha = Math.min(visible.get(edge.from).opacity, visible.get(edge.to).opacity);
+        LibraryMapEdges.paint(ctx, line, palette, hot, alpha);
+        const { x, y } = line.tip;
+        obstacles.push({ left: x - 5, top: y - 5, right: x + 5, bottom: y + 5 });
+        if (label) {
+          obstacles.push(label);
+          const el = verbFor(edge, parallel);
+          el.classList.toggle('map-hot', !!hot);
+          el.setAttribute('aria-pressed', String(edge.id === inspected));
+          position(el, label.left, label.top, alpha);
+          named.add(edge.id);
         }
       }
-      const hot = visible.get(hovered);
-      const description = hot
-        ? hot.record.title +
-          ' · ' +
-          hot.record.role +
-          ' · ' +
-          hot.degree +
-          (hot.degree === 1 ? ' connection' : ' connections')
-        : hint;
-      if (preview.textContent !== description) preview.textContent = description;
-      ctx.strokeStyle = palette.edge;
-      ctx.lineWidth = 1;
-      const strokes = Array.from({ length: 6 }, () => new Path2D());
-      for (const edges of pairs.values()) {
-        const edge = edges[0];
-        const a = presence.get(edge.from),
-          b = presence.get(edge.to);
-        if (!a || !b || a === b) continue;
-        const path = strokes[Math.min(5, Math.floor(Math.min(a.opacity, b.opacity) * 6))];
-        path.moveTo(a.x, a.y);
-        path.lineTo(b.x, b.y);
-        if (visible.has(edge.from) && visible.has(edge.to)) drawnEdges.push({ a, b, edges });
-      }
-      strokes.forEach((path, i) => {
-        ctx.globalAlpha = (0.46 * (i + 1)) / strokes.length;
-        ctx.stroke(path);
-      });
-      if (hot) {
-        ctx.beginPath();
-        for (const { a, b } of drawnEdges) {
-          if (a !== hot && b !== hot) continue;
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
+      retire(verbs, named);
+      for (const p of shown) {
+        const badge = p.grouped && LibraryMapLayout.badge(p, obstacles, width, height);
+        if (badge) {
+          obstacles.push(badge);
+          let pile = piles.get(p.id);
+          if (!pile) {
+            pile = element('span', undefined, 'map-pile');
+            pile.setAttribute('aria-hidden', 'true');
+            piles.set(p.id, pile);
+            stage.append(pile);
+          }
+          const more = '+' + p.grouped;
+          if (pile.textContent !== more) pile.textContent = more;
+          position(pile, badge.left, badge.top, p.opacity);
+          counted.add(p.id);
         }
-        ctx.strokeStyle = palette.accent;
-        ctx.globalAlpha = 0.95;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.lineWidth = 1;
-      }
-      for (const p of presence.values()) {
         ctx.globalAlpha = p.opacity;
-        const r = p.record.id === selected ? 7 : Math.min(6, 2.6 + Math.log1p(p.degree) * 0.65);
-        ctx.fillStyle = p.record.role === 'note' ? palette.note : palette.node;
+        const active = p.id === selected;
+        const note = tree.byId.get(p.id).role === 'note';
+        const r = active ? 8 : 6;
+        ctx.fillStyle = note ? palette.note : palette.node;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
+        if (note) ctx.rect(p.x - r, p.y - r, 2 * r, 2 * r);
+        else ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
         ctx.fill();
-        if (p.crowded) {
-          ctx.strokeStyle = palette.edge;
-          ctx.setLineDash([2, 3]);
+        if (active || p.id === hovered?.record) {
+          ctx.strokeStyle = active ? palette.accent : palette.edge;
+          ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 6, 0, 2 * Math.PI);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        if (p.record.id === selected || p === hot) {
-          ctx.strokeStyle = palette.node;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 3, 0, 2 * Math.PI);
+          ctx.arc(p.x, p.y, r + 4, 0, 2 * Math.PI);
           ctx.stroke();
         }
       }
+      retire(piles, counted);
       ctx.globalAlpha = 1;
-      showLabels();
-      const message =
-        Math.round(100 / camera.radius) +
-        '% · ' +
-        shown.length +
-        (shown.length === 1 ? ' node in view' : ' nodes in view');
+      const scale = 1 / camera.radius;
+      const message = scale >= 10 ? Math.round(scale) + '×' : Math.round(scale * 100) + '%';
       if (counts.textContent !== message) counts.textContent = message;
+      const detail = placement.grouped
+        ? placement.grouped + ' grouped · Zoom for more'
+        : shown.length
+          ? 'Drag to pan · Wheel or pinch to zoom'
+          : 'No records in view · Use Overview';
+      if (grouped.textContent !== detail) grouped.textContent = detail;
       zoomIn.disabled = camera.radius <= minimum;
-      zoomOut.disabled = camera.radius >= 2.2;
+      zoomOut.disabled = camera.radius >= 1.6;
+      onFrame(
+        shown.map((p) => tree.byId.get(p.id)),
+        drawnEdges.map((l) => l.edge),
+      );
       return fading;
     }
     function local(e) {
       const r = stage.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     }
+    function at(p) {
+      const node = shown.find((n) => Math.hypot(n.x - p.x, n.y - p.y) <= 13);
+      if (node) return { record: node.id };
+      const ratio = devicePixelRatio || 1;
+      ctx.lineWidth = 10;
+      const line = drawnEdges.find((l) => ctx.isPointInStroke(l.path, p.x * ratio, p.y * ratio));
+      return line ? { edge: line.edge.id } : null;
+    }
     function choose(p) {
-      const node = shown.find((n) => Math.hypot(n.x - p.x, n.y - p.y) <= 10);
-      if (node) {
-        navigate(locate(node.record.id));
-        return;
-      }
-      let nearest = null,
-        distance = 5;
-      for (const line of drawnEdges) {
-        const { a, b } = line,
-          dx = b.x - a.x,
-          dy = b.y - a.y;
-        const t = Math.max(
-          0,
-          Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)),
-        );
-        const d = Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
-        if (d < distance) {
-          distance = d;
-          nearest = line.edges;
-        }
-      }
-      if (nearest) inspect(nearest);
+      const item = at(p);
+      if (item?.record) navigate({ view: 'graph', id: item.record });
+      else if (item?.edge) inspect(item.edge);
     }
     stage.addEventListener(
       'wheel',
@@ -361,12 +375,12 @@ const LibraryMapScene = (() => {
         e.preventDefault();
         const p = local(e);
         const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1);
-        zoom(Math.exp(-Math.max(-300, Math.min(300, delta)) * 0.0035), p.x, p.y);
+        zoom(Math.exp(-Math.max(-165, Math.min(165, delta)) * 0.00105), p.x, p.y);
       },
       { passive: false },
     );
     stage.addEventListener('keydown', (e) => {
-      if (e.target !== stage) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const delta = {
         ArrowRight: [-70, 0],
         ArrowLeft: [70, 0],
@@ -374,14 +388,17 @@ const LibraryMapScene = (() => {
         ArrowUp: [0, 70],
       }[e.key];
       if (delta) pan(...delta);
-      else if (e.key === '+' || e.key === '=') zoom(1.6);
-      else if (e.key === '-') zoom(1 / 1.6);
-      else if (e.key === 'Home') fit.click();
-      else return;
+      else if (e.key === '+' || e.key === '=') zoom(1.15);
+      else if (e.key === '-') zoom(1 / 1.15);
+      else if (e.key === 'Home') fit();
+      else if (e.key === 'Escape') {
+        highlight(null);
+        stage.focus();
+      } else return;
       e.preventDefault();
     });
     stage.addEventListener('pointerdown', (e) => {
-      const link = e.target.closest('a');
+      const link = e.target.closest('a,button');
       if (e.button !== 0 || (link && e.pointerType !== 'touch')) return;
       if (!pointers.size) {
         target = { ...camera };
@@ -392,24 +409,24 @@ const LibraryMapScene = (() => {
       pointers.set(e.pointerId, local(e));
       stage.setPointerCapture(e.pointerId);
     });
-    function highlight(id) {
-      if (id === hovered) return;
-      hovered = id;
+    function highlight(item) {
+      if (item?.record === hovered?.record && item?.edge === hovered?.edge) return;
+      hovered = item;
+      preview(item);
       schedule();
     }
     stage.addEventListener('pointerleave', () => highlight(null));
-    stage.addEventListener('focusin', (e) => highlight(e.target.dataset.record || null));
+    stage.addEventListener('focusin', (e) => {
+      if (e.target.dataset.edge || e.target.matches(':focus-visible')) highlight(e.target.dataset);
+    });
     stage.addEventListener('focusout', () => highlight(null));
     stage.addEventListener('pointermove', (e) => {
       const old = pointers.get(e.pointerId);
       if (!old) {
         if (!pointers.size && e.pointerType === 'mouse') {
-          const p = local(e);
-          highlight(
-            e.target.dataset.record ||
-              shown.find((n) => Math.hypot(n.x - p.x, n.y - p.y) <= 11)?.record.id ||
-              null,
-          );
+          const item = e.target.closest('a,button')?.dataset || at(local(e));
+          stage.style.cursor = item ? 'pointer' : '';
+          highlight(item);
         }
         return;
       }
@@ -443,9 +460,17 @@ const LibraryMapScene = (() => {
     observer.observe(stage);
     if (start) schedule();
     return {
-      camera: () => ({ ...camera }),
-      savedCamera: () => ({ ...target }),
-      stop: () => {
+      snapshot: () => ({ camera: { ...target }, layout }),
+      fit() {
+        target = { ...home };
+        layout = aim = null;
+        move();
+      },
+      select(id) {
+        inspected = id;
+        schedule();
+      },
+      stop() {
         clearTimeout(pendingMove);
         cancelAnimationFrame(frame);
         observer.disconnect();

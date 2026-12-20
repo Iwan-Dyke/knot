@@ -25,7 +25,7 @@ Pandoc and the viewer extra are needed to generate the HTML. The finished file
 opens offline without Python or Pandoc. The generator refuses a nonempty destination
 and does not select it as your normal dataset, commit, push or change personal data.
 
-`knot view example` opens Focused mode on **Community garden project**, with its
+`knot view example` opens the graph on **Community garden project**, with its
 connected notes and entities already visible. Ordinary `knot view` still starts
 with search/selection. An explicit URL fragment or `--focus SEARCH` overrides the
 demo's starting record.
@@ -40,14 +40,17 @@ Review events are synthetic demonstration decisions, made only in this new datas
 
 1. Start at **Community garden project**. Its graph connects the proposed trial,
    water conservation, a tank dependency, volunteers and associated notes.
-2. Use **+ Hop** to reveal the **Trial timing decision** and more note links. Use
-   **Live layout** or **Node spacing** to spread the visible neighbourhood out.
-3. Turn off **Associated notes** to inspect entity relationships such as `dependsOn`,
-   `workedOn`, `madeDecision` and `decisionAbout`. Review filters still apply.
+2. Zoom towards **Rainwater trial**. Follow the circle for the action and
+   inspect **depends on** to see the tank dependency. Choose **Open pinned source**,
+   then use Back to return to the same inspection.
+3. At **Community garden project**, compare the **Accepted** and **Unreviewed**
+   arrows to **Water conservation**. Each has its own rationale. Use
+   **Connections** to find either one if the drawing is crowded. Try
+   **Overview** to see the surrounding network and Back to return.
 4. Open **Why the trial is still a proposal** in Library. Its synthesis cites the
    proposal, decision and readiness check; open the pinned sources to verify them.
-5. Read **An independent question** for the deliberately isolated case. A single
-   node is correct for that note; the other thirteen records form a connected graph.
+5. Read **An independent question** for the deliberately isolated case. The note
+   has no saved connections. Other records on the map have no arrows to it.
 
 The scenario distinguishes proposals and dependencies from completed work. It does
 not claim the trial happened or water was saved. Multiple notes in this scenario

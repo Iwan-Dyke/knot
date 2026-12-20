@@ -49,3 +49,81 @@ assert.ok(
   distance(layout([...pairs, ...Array(20).fill(pairs[0])]), 'n0', 'n1') <
     distance(layout(pairs), 'n0', 'n1'),
 );
+
+// Zoom is continuous. A band controls only how many names the viewport can
+// support. A small reversal must not remove newly revealed names.
+const { place, intersects, levelFor } = require('../src/knot/presentation/library_map_layout.js');
+assert.equal(levelFor(1, 0), 0);
+assert.equal(levelFor(0.9, 0), 1);
+assert.equal(levelFor(0.94, 1), 1);
+assert.equal(levelFor(1, 1), 0);
+
+const points = nodes.map((record, rank) => ({
+  ...geography.get(record.id),
+  id: record.id,
+  rank,
+  linked: rank > 0,
+  note: rank % 2 === 1,
+}));
+const home = { x: 0, y: 0, radius: 1 };
+for (const [width, height] of [
+  [1160, 500],
+  [358, 366],
+  [288, 312],
+]) {
+  const frame = {
+    width,
+    height,
+    points,
+    selected: 'n0',
+    measure: () => ({ w: Math.min(width * 0.4, 146), h: 36 }),
+  };
+  const initial = place(frame, home);
+  assert.equal(initial.shown[0].id, 'n0');
+  assert.equal(initial.grouped + initial.shown.length, points.length);
+  assert.ok(initial.shown.length >= 3 && initial.grouped > 0);
+  const closer = place(frame, { ...home, radius: 0.9 }, initial.saved);
+  assert.ok(closer.shown.some((p) => !initial.shown.some((q) => p.id === q.id)));
+  assert.ok(closer.shown.length <= initial.shown.length + 2);
+  const restored = place(frame, { ...home, radius: 0.9 }, structuredClone(closer.saved));
+  assert.deepEqual(restored.shown, closer.shown);
+  for (const scene of [initial, closer, restored]) {
+    for (const [i, a] of scene.shown.entries()) {
+      assert.ok(
+        a.box.left >= 0 && a.box.right <= width && a.box.top >= 0 && a.box.bottom <= height,
+      );
+      for (const b of scene.shown.slice(i + 1)) assert.ok(!intersects(a.box, b.box));
+    }
+  }
+}
+console.log('Continuous map grouping, hysteresis, spacing and restoration passed');
+
+// A tight viewport full of long names must not try to measure every record
+// when there is no room left. Spatial badges still account for every record.
+let measured = 0;
+const packed = Array.from({ length: 15000 }, (_, id) => ({
+  id: String(id),
+  x: (id % 100) / 100,
+  y: (id % 150) / 150,
+  linked: true,
+  note: id % 2 === 0,
+}));
+const packedView = place(
+  {
+    width: 320,
+    height: 330,
+    points: packed,
+    selected: '0',
+    measure() {
+      measured++;
+      return { w: 135, h: 52 };
+    },
+  },
+  home,
+);
+assert.ok(measured <= 12);
+assert.equal(
+  packedView.shown.reduce((n, p) => n + 1 + p.grouped, 0),
+  packed.length,
+);
+for (const p of tree.positions.values()) assert.ok(Math.max(Math.abs(p.x), Math.abs(p.y)) <= 1);

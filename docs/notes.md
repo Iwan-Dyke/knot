@@ -81,7 +81,7 @@ stderr, leaving the JSON receipt on stdout. Reload an existing browser tab after
 regenerating. Every saved note is available in Library and search. Graph initially
 waits for a selection; selecting a standalone note shows it without requiring an
 entity or relationship. **Associated notes** and relationship filters can hide
-other note nodes. See [graph exploration](viewer.md#focused-and-live-graph-exploration).
+other note nodes. See [graph exploration](viewer.md#follow-a-connection-on-the-graph).
 
 Once content entry finishes, a draft is saved under `data/drafts/`. Each
 completed menu step is retained. EOF or Ctrl-C retains that draft; content entry interrupted

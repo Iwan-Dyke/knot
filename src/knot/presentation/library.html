@@ -93,6 +93,7 @@
         <div id="selection-bar">
           <button id="back-selection" hidden>← Back</button>
           <div>
+            <nav id="graph-trail" aria-label="Recent steps" hidden></nav>
             <span id="selection-type" class="eyebrow"></span>
             <h1 id="selection-title">Explore your knowledge</h1>
           </div>
@@ -104,22 +105,9 @@
           </div>
         </div>
         <div id="graph-panel">
-          <div class="graph-toolbar">
-            <div class="button-row" role="group" aria-label="Graph mode">
-              <button id="focused-graph" aria-pressed="true">Focused</button>
-              <button id="whole-map" aria-pressed="false">Whole map</button>
-            </div>
-            <div class="button-row" id="depth-controls">
-              <button id="hop-less" aria-label="Remove one hop">−</button>
-              <span id="hop-count">1 hop</span>
-              <button id="hop-more">+ Hop</button>
-            </div>
-            <button id="show-neighbours" hidden>Show more neighbours</button>
-            <button id="clear-filters" hidden>Clear filters</button>
-          </div>
           <div class="graph-options">
             <details class="graph-filters">
-              <summary>Relationship filters</summary>
+              <summary>Filters</summary>
               <div class="filter-row">
                 <label
                   >Review
@@ -162,8 +150,20 @@
                 hides note navigation; the selected root stays visible.
               </p>
             </details>
+            <button id="clear-filters" hidden>Clear filters</button>
             <details id="live-tools">
-              <summary>Layout &amp; motion</summary>
+              <summary>Layout<span> &amp; motion</span></summary>
+              <div class="graph-toolbar" role="group" aria-label="Graph layout">
+                <button id="continuous-graph" aria-pressed="true">Continuous map</button>
+                <button id="focused-graph" aria-pressed="false">Branch layout</button>
+                <button id="full-graph" aria-pressed="false">Live network</button>
+              </div>
+              <div id="depth-controls" class="graph-toolbar">
+                <button id="hop-less" aria-label="Remove one hop">−</button>
+                <span id="hop-count">1 hop</span>
+                <button id="hop-more">+ Hop</button>
+                <button id="show-neighbours" hidden>Show more neighbours</button>
+              </div>
               <div id="graph-layout-controls" class="graph-toolbar">
                 <label for="node-spacing">Node spacing</label>
                 <input id="node-spacing" type="range" min="60" max="200" step="10" value="100" />
@@ -172,11 +172,20 @@
                 <label><input id="cross-links" type="checkbox" /> Cross-links</label>
                 <button id="graph-reset">Reset branches</button>
               </div>
-              <button id="full-graph" aria-pressed="false">Live network</button>
             </details>
+            <div class="map-tools button-row">
+              <div id="map-zoom" role="group" aria-label="Map zoom" class="button-row"></div>
+              <button id="whole-map" title="Fit the whole graph (Home)">Overview</button>
+            </div>
           </div>
-          <section id="network-map" hidden aria-label="Whole network map"></section>
           <p id="graph-status" role="status" aria-live="polite"></p>
+          <section id="network-map" hidden aria-label="Continuous knowledge map">
+            <div id="map-contents"></div>
+            <div id="map-sheet">
+              <div class="map-preview" id="map-preview" aria-live="polite" aria-atomic="true"></div>
+            </div>
+            <div id="map-browse"></div>
+          </section>
           <div
             id="graph-canvas"
             role="img"

@@ -277,6 +277,11 @@ async function checkIdleInterruptions(page, output) {
   async function enter(seed = 'a', motion = 'no-preference') {
     await page.emulateMedia({ reducedMotion: motion });
     await page.goto(pathToFileURL(output).href + '#view=graph&id=' + seed);
+    // This check exercises the manually placed network shared with Idle.
+    await page.locator('#live-tools').evaluate((el) => {
+      el.open = true;
+    });
+    await page.locator('#focused-graph').click();
     await page.clock.runFor(32);
     await page.evaluate(() => {
       window.idleReturnCheck = {

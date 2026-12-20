@@ -1,150 +1,220 @@
-/* Build the map and its keyboard-accessible record and evidence navigation. */
+/* The map and its text equivalents share one selection and one inspector. */
 const LibraryMap = (() => {
-  const { element, button, paged, routeLink } = LibraryDOM;
-  const counted = (number, noun) => number + ' ' + noun + (number === 1 ? '' : 's');
-  function create(index, navigate, filters, relationship, moved) {
-    const panel = document.getElementById('network-map');
-    let tree, source, scene, lastSelection, pickedCamera;
-    function disclosures() {
-      return [...panel.querySelectorAll('details[data-bundle][open]')].map((d) => d.dataset.bundle);
+  const { element, paged, routeLink, details } = LibraryDOM;
+  const counted = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
+  function create(index, { navigate, relationship, inspect, moved, onFrame, fit }) {
+    const $ = (id) => document.getElementById(id);
+    const panel = $('network-map');
+    let tree, source, scene, lastSelection, picked, preview;
+    function snapshot() {
+      if (!scene) return null;
+      const bundles = [...panel.querySelectorAll('details[data-bundle][open]')].map(
+        (d) => d.dataset.bundle,
+      );
+      return { ...scene.snapshot(), bundles, via: lastSelection.via };
     }
-    function hierarchy() {
+    function stop() {
+      scene?.stop();
+      scene = null;
+    }
+    function follow(destination) {
+      if (destination.id === lastSelection.id && !lastSelection.map) {
+        if (!$('active-relationship').hidden) inspect(null);
+        return;
+      }
+      if (
+        scene &&
+        [...panel.querySelectorAll('.map-landmark')].some(
+          (el) => el.dataset.record === destination.id,
+        )
+      )
+        picked = { ...snapshot(), via: lastSelection.id };
+      navigate(destination);
+    }
+    function render(selection, filtered, inspected, saved) {
       if (source !== index.nodes) {
         tree = LibraryMapModel.build(index.nodes, index.edges);
         source = index.nodes;
+        stop();
       }
-      return tree;
-    }
-    const route = (map, id = null) => ({ view: 'graph', map, id });
-    function locate(id) {
-      return route(hierarchy().leaf.get(id) || 'all', id);
-    }
-    function render(selection, open = [], saved = null) {
-      const previous = scene?.camera();
-      // Choosing a visible mark selects in place. A search or a followed
-      // link may be off screen and still gets its own destination.
-      saved ??= pickedCamera;
-      pickedCamera = null;
-      scene?.stop();
-      scene = null;
-      const tree = hierarchy(),
-        filtered = index.eligible(filters());
-      const region = tree.regions.get(selection.map);
-      const view = LibraryMapModel.project(tree, 'all', filtered.nodes, filtered.connections);
-      panel.replaceChildren();
+      const previous = snapshot();
+      const same = lastSelection?.id === selection.id && lastSelection?.map === selection.map;
+      saved ??= picked ?? (same ? previous : null);
+      picked = null;
+      lastSelection = { ...selection, via: saved?.via };
+      stop();
+      // A record starts one step closer than overview. Legacy region links
+      // still open at their original scale, even on deeply nested datasets.
+      const region = tree.regions.get(selection.map || 'all');
+      const content = $('map-contents');
+      content.replaceChildren();
+      $('map-browse').replaceChildren();
+      $('map-zoom').replaceChildren();
+      $('map-sheet').hidden = true;
       if (!region) {
-        panel.append(
+        content.append(
           element('p', 'This area is unavailable.'),
-          routeLink('Return to overview', route('all'), navigate),
+          routeLink('Return to overview', { view: 'graph', map: 'all' }, navigate),
         );
         return;
       }
-      const { groups, bundles } = view;
-      if (selection.map !== 'all') {
-        const path = element('nav', undefined, 'map-path');
-        path.setAttribute('aria-label', 'Map location');
-        path.append(routeLink('Return to overview', route('all'), navigate));
-        panel.append(path);
+      if (!filtered.nodes.length && !tree.byId.has(selection.id)) {
+        content.append(element('p', 'No records match the current filters.'));
+        return;
       }
-      const status = element(
-        'p',
+      const stage = element('div', undefined, 'map-stage');
+      stage.setAttribute('role', 'group');
+      stage.setAttribute(
+        'aria-label',
+        'Knowledge graph. Arrow keys pan, plus and minus zoom, and Home fits the graph.',
+      );
+      stage.tabIndex = 0;
+      const legend = element('div', undefined, 'map-legend');
+      legend.append(
+        element('span', 'Entity', 'map-entity-key'),
+        element('span', 'Note', 'map-note-key'),
+        element('span', 'Claim', 'map-claim-key'),
+        element('span', 'Navigation', 'map-link-key'),
+      );
+      content.append(stage, legend);
+      const edges = new Map(filtered.connections.map((e) => [e.id, e]));
+      const neighbours = filtered.adjacent.get(selection.id) || [];
+      const sheet = $('map-sheet');
+      sheet.hidden = false;
+      const body = $('map-preview');
+      const via = saved?.via;
+      const between = (id) => neighbours.filter((e) => e.from === id || e.to === id);
+      const linked = via && via !== selection.id ? between(via) : [];
+      function show(item) {
+        if (!$('active-relationship').hidden) return;
+        const record = tree.byId.get(item?.record || selection.id);
+        const related =
+          item?.record && item.record !== selection.id ? between(item.record) : linked;
+        const edge =
+          edges.get(item?.edge) ||
+          (record?.role === 'entity' && related.length === 1 ? related[0] : null);
+        body.replaceChildren();
+        if (edge) {
+          const claim = index.model.claims[edge.id],
+            pin = claim?.evidence?.[0];
+          const sentence =
+            tree.byId.get(edge.from).title +
+            ' → ' +
+            LibraryMapEdges.verb(edge) +
+            ' → ' +
+            tree.byId.get(edge.to).title;
+          body.append(
+            element('strong', sentence),
+            element(
+              'small',
+              edge.navigation ? 'Saved navigation' : 'Claim · ' + edge.status + ' · ' + edge.origin,
+            ),
+          );
+          if (pin) body.append(element('blockquote', pin.quote));
+          if (claim?.rationale || edge.reason)
+            body.append(element('p', claim?.rationale || edge.reason));
+        } else if (record) {
+          const total = filtered.adjacent.get(record.id)?.length || 0;
+          const type = record.role === 'note' ? 'Note' : record.entityTypes.join(' · ');
+          body.append(
+            element('strong', record.title),
+            element('small', type + ' · ' + counted(total, 'connection')),
+          );
+          const note = index.model.bodies[record.body];
+          let text = note?.text;
+          if (note?.html?.[record.format]) {
+            // Use only text from the same allowlisted projection as the reader.
+            const template = element('template');
+            template.innerHTML = note.html[record.format];
+            text = template.content.querySelector('p')?.textContent || text;
+          }
+          body.append(
+            element(
+              'p',
+              text ||
+                (related.length > 1
+                  ? 'More than one connection. Inspect each arrow for its own evidence.'
+                  : 'Follow a name to read a preview. Inspect an arrow to see its source.'),
+            ),
+          );
+        } else
+          body.append(
+            element(
+              'p',
+              'Choose a name to follow its connections, or an arrow to inspect its source.',
+            ),
+          );
+      }
+      preview = () => show(null);
+      preview();
+      scene = LibraryMapScene.create(stage, $('map-zoom'), {
+        tree,
+        filtered,
+        region,
+        selected: selection.id,
+        overview: selection.map === 'all',
+        navigate: follow,
+        inspect,
+        preview: show,
+        moved,
+        onFrame,
+        fit,
+        start: saved ? null : previous?.camera,
+        saved,
+        inspected,
+      });
+      if (!selection.map) return;
+      const all = $('map-browse');
+      // The complete, paged text alternative is independent of visual grouping.
+      const list = details('Browse all connections', !!saved?.bundles?.length);
+      const totals = element(
+        'span',
         counted(filtered.nodes.length, 'record') +
           ' · ' +
           counted(filtered.connections.length, 'connection'),
         'map-summary',
       );
-      status.setAttribute('role', 'status');
-      panel.append(status);
-      if (!filtered.nodes.length) {
-        panel.append(element('p', 'No records match the current filters.'));
-        return;
-      }
-      const groupByKey = new Map(groups.map((g) => [g.key, g]));
-      const stage = element('div', undefined, 'map-stage');
-      stage.setAttribute('role', 'group');
-      stage.setAttribute(
-        'aria-label',
-        'Network map. Arrow keys pan, plus and minus zoom, and Home fits the graph.',
-      );
-      stage.tabIndex = 0;
-      const tools = element('div', undefined, 'button-row map-tools');
-      const detail = element('div');
-      detail.hidden = true;
-      function inspect(edges) {
-        detail.hidden = false;
-        detail.replaceChildren();
-        paged(detail, edges, (edge) => relationship(edge, true), { size: 5 });
-        detail.append(
-          button('Close relationship', () => {
-            detail.hidden = true;
-            stage.focus();
-          }),
+      list.firstElementChild.append(totals);
+      all.append(list);
+      const load = () => {
+        if (!list.open || list.childElementCount > 1) return;
+        const { groups, bundles } = LibraryMapModel.project(
+          tree,
+          'all',
+          filtered.nodes,
+          filtered.connections,
         );
-        detail.tabIndex = -1;
-        detail.focus();
-      }
-      panel.append(tools, stage, detail);
-      tools.setAttribute('aria-label', 'Map zoom');
-      tools.setAttribute('role', 'group');
-      const same = lastSelection?.id === selection.id && lastSelection?.map === selection.map;
-      scene = LibraryMapScene.create(stage, tools, {
-        tree,
-        filtered,
-        region,
-        selected: selection.id,
-        locate,
-        moved,
-        navigate(destination) {
-          pickedCamera = scene.camera();
-          navigate(destination);
-        },
-        inspect,
-        start: saved ? null : previous,
-        saved: saved ?? (same ? previous : null),
-      });
-      lastSelection = selection;
-      if (selection.id && !filtered.nodes.some((n) => n.id === selection.id))
-        panel.append(element('p', 'The selected record is outside the current filters.'));
-      if (selection.id && tree.byId.has(selection.id))
-        panel.append(
-          button('Explore this record', () =>
-            navigate({ view: 'graph', id: selection.id }, { focus: true }),
-          ),
-        );
-      const neighbours = filtered.adjacent.get(selection.id) || [];
-      if (neighbours.length) {
-        const heading = LibraryDOM.details('Follow a connection');
-        const targets = new Set();
-        for (const edge of neighbours)
-          targets.add(edge.from === selection.id ? edge.to : edge.from);
-        paged(
-          heading,
-          [...targets],
-          (id) => routeLink(tree.byId.get(id).title, locate(id), navigate),
-          { size: 12 },
-        );
-        heading.className = 'map-neighbours';
-        panel.append(heading);
-      }
-      const list = LibraryDOM.details('Browse all connections', open.length > 0);
-      panel.append(list);
-      if (!bundles.length) list.append(element('p', 'No connections match the current filters.'));
-      const label = (key) => (key ? groupByKey.get(key).title : 'Other areas');
-      for (const b of bundles) {
-        const [a, c] = b.ends,
-          count = b.edges.length;
-        const title = a === c ? 'Within ' + label(a) : label(a) + ' ↔ ' + label(c);
-        const details = LibraryDOM.details(title + ' · ' + counted(count, 'connection'));
-        details.dataset.bundle = JSON.stringify(b.ends);
-        details.open = open.includes(details.dataset.bundle);
-        details.addEventListener('toggle', () => {
-          if (details.open && details.childElementCount === 1)
-            paged(details, b.edges, relationship, { size: 20 });
-        });
-        list.append(details);
-      }
+        const titles = new Map(groups.map((g) => [g.key, g.title]));
+        if (!bundles.length) list.append(element('p', 'No connections match the current filters.'));
+        for (const bundle of bundles) {
+          const [a, b] = bundle.ends;
+          const title =
+            a === b ? 'Within ' + titles.get(a) : titles.get(a) + ' ↔ ' + titles.get(b);
+          const group = details(title + ' · ' + counted(bundle.edges.length, 'connection'));
+          group.dataset.bundle = JSON.stringify(bundle.ends);
+          group.open = !!saved?.bundles?.includes(group.dataset.bundle);
+          group.addEventListener('toggle', () => {
+            if (group.open && group.childElementCount === 1)
+              paged(group, bundle.edges, relationship, { size: 20 });
+          });
+          list.append(group);
+        }
+      };
+      list.addEventListener('toggle', load);
+      load();
     }
-    return { render, locate, disclosures, camera: () => scene?.savedCamera() };
+    return {
+      render,
+      snapshot,
+      follow,
+      stop,
+      fit: () => scene?.fit(),
+      select(id) {
+        scene?.select(id);
+        $('map-preview').hidden = !!id;
+        if (!id) preview?.();
+      },
+    };
   }
   return { create };
 })();
