@@ -1,18 +1,21 @@
 """Run a local SELECT query against the authoritative RDF files."""
 
+from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path
+from typing import cast
 
-from pyoxigraph import NamedNode, Quad, RdfFormat, Store
+from pyoxigraph import NamedNode, Quad, QuerySolutions, RdfFormat, Store
 
-from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, one
+from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, one, term_value
 from knot.reviewing.state import apply_reviews
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import managed_path
 
 
-def assertion_query(*, frameworks=False, all_knowledge=False):
+def assertion_query(*, frameworks: bool = False, all_knowledge: bool = False) -> str:
     """Select source-backed assertions for the requested record view."""
     existence = 'EXISTS' if frameworks else 'NOT EXISTS'
     record_filter = (
@@ -39,21 +42,22 @@ WHERE {{
 """
 
 
-def identity_bindings(store):
+def identity_bindings(store: Store) -> dict[NamedNode, NamedNode]:
     """Return only accepted bindings, with the same conflict policy for all views."""
-    bindings = {}
+    bindings: dict[NamedNode, NamedNode] = {}
     for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'sourceEntity'), None, META):
-        proposal = quad.subject.value
+        proposal = term_value(quad.subject)
         if one(store, proposal, VOCAB + 'reviewStatus').value != VOCAB + 'Accepted':
             continue
-        target = one(store, proposal, VOCAB + 'entity')
-        if quad.object in bindings and bindings[quad.object] != target:
+        source = cast(NamedNode, quad.object)
+        target = cast(NamedNode, one(store, proposal, VOCAB + 'entity'))
+        if source in bindings and bindings[source] != target:
             raise ValueError(f'Conflicting accepted identity: {quad.object}')
-        bindings[quad.object] = target
+        bindings[source] = target
     return bindings
 
 
-def apply_identities(store):
+def apply_identities(store: Store) -> Store:
     bindings = identity_bindings(store)
     for source, target in bindings.items():
         for quad in list(store.quads_for_pattern(source, NamedNode(LABEL), None, META)):
@@ -62,16 +66,24 @@ def apply_identities(store):
         store.quads_for_pattern(None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META)
     )
     for assertion in assertions:
-        for quad in list(store.quads_for_pattern(None, None, None, assertion.subject)):
-            subject = bindings.get(quad.subject, quad.subject)
-            obj = bindings.get(quad.object, quad.object)
+        for quad in list(
+            store.quads_for_pattern(None, None, None, cast(NamedNode, assertion.subject))
+        ):
+            subject = bindings.get(cast(NamedNode, quad.subject), quad.subject)
+            obj = bindings.get(cast(NamedNode, quad.object), quad.object)
             if subject != quad.subject or obj != quad.object:
                 store.remove(quad)
                 store.add(Quad(subject, quad.predicate, obj, quad.graph_name))
     return store
 
 
-def load_store(path, *, history=False, include_notes=True, allow_empty=False):
+def load_store(
+    path: str | Path,
+    *,
+    history: bool = False,
+    include_notes: bool = True,
+    allow_empty: bool = False,
+) -> Store:
     path = Path(path).absolute()
     directory = path.is_dir() or (not path.exists() and path.name == 'graph')
     root = path.parent if directory else path.parent.parent
@@ -100,7 +112,7 @@ def load_store(path, *, history=False, include_notes=True, allow_empty=False):
     return store
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('query', type=Path)
     group = parser.add_mutually_exclusive_group()
@@ -110,7 +122,7 @@ def main():
     if args.graph is None:
         args.graph = cli_data_root(parser, args.data_root) / 'graph'
     store = load_store(args.graph)
-    results = store.query(args.query.read_text())
+    results = cast(QuerySolutions, store.query(args.query.read_text()))
     names = [variable.value for variable in results.variables]
     for row in results:
         print(

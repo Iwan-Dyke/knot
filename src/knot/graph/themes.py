@@ -1,10 +1,23 @@
 """Apply explicit topic-membership decisions without accepting source claims."""
 
+from __future__ import annotations
+
 import json
 import re
+from collections.abc import Collection, Iterable, Mapping
+from typing import Any, Protocol
+
+from pyoxigraph import NamedNode, Store
 
 from knot.graph.rdf import BASE, RDF_TYPE, VOCAB, identifier, one, values
 from knot.shared.storage import digest
+
+
+class _AddTriple(Protocol):
+    def __call__(
+        self, subject: str, predicate: str, obj: str, *, literal: bool = False
+    ) -> None: ...
+
 
 REVIEW_FIELDS = {
     'rationale': 'rationale',
@@ -17,14 +30,14 @@ REVIEW_FIELDS = {
 }
 
 
-def definition_fingerprint(theme):
+def definition_fingerprint(theme: Mapping[str, Any]) -> str:
     # Keyword changes suggest new candidates; they do not change an explicit
     # judgement about a theme's meaning.
     definition = {key: theme.get(key, '') for key in ('id', 'label', 'description')}
     return digest(json.dumps(definition, sort_keys=True, ensure_ascii=False).encode())
 
 
-def validate_reviews(reviews, themes):
+def validate_reviews(reviews: dict[str, Any] | None, themes: Collection[str]) -> None:
     if reviews is None:
         return
     if reviews.get('schema_version') != 1:
@@ -58,7 +71,13 @@ def validate_reviews(reviews, themes):
                 raise ValueError('Invalid theme decision reviewer kind')
 
 
-def memberships(aid, fingerprint, themes, suggestions, reviews=None):
+def memberships(
+    aid: str,
+    fingerprint: str,
+    themes: Mapping[str, dict[str, Any]],
+    suggestions: Iterable[str],
+    reviews: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
     reviewed = (reviews or {}).get('records', {}).get(aid, {})
     decisions = reviewed.get('decisions', {})
     result = []
@@ -70,7 +89,7 @@ def memberships(aid, fingerprint, themes, suggestions, reviews=None):
             'review_state': 'Missing',
             'rationale': 'Catalogue suggestion; topic relevance has not been reviewed.',
         }
-        if decision:
+        if decision and reviews is not None:
             current = reviewed['fingerprint'] == fingerprint and (
                 reviews['theme_fingerprints'][tid] == definition_fingerprint(themes[tid])
             )
@@ -92,7 +111,7 @@ def memberships(aid, fingerprint, themes, suggestions, reviews=None):
     return result
 
 
-def write_memberships(add, aid, items):
+def write_memberships(add: _AddTriple, aid: str, items: Iterable[dict[str, str]]) -> None:
     """Store decisions as resources so rejected suggestions remain inspectable."""
     for item in items:
         mid = identifier('theme-membership', aid + '\0' + item['id'])
@@ -108,7 +127,9 @@ def write_memberships(add, aid, items):
                 add(mid, VOCAB + predicate, item[key], literal=True)
 
 
-def read_memberships(store, aid, graph, labels):
+def read_memberships(
+    store: Store, aid: str, graph: NamedNode, labels: Mapping[str, str]
+) -> list[dict[str, str]]:
     result = []
     for term in values(store, aid, VOCAB + 'themeMembership', graph):
         mid = term.value

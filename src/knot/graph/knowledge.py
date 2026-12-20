@@ -1,15 +1,29 @@
 """Organise and inspect one knowledge base through overlapping themes."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any, Protocol, cast
 
 from pyoxigraph import Literal, NamedNode, RdfFormat, Store
 
 from knot.graph.query import assertion_query, load_store
-from knot.graph.rdf import BASE, LABEL, RDF_TYPE, VOCAB, Dataset, values, write_bytes
+from knot.graph.rdf import (
+    BASE,
+    LABEL,
+    RDF_TYPE,
+    VOCAB,
+    Dataset,
+    Term,
+    term_value,
+    values,
+    write_bytes,
+)
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.graph.themes import memberships, read_memberships, validate_reviews, write_memberships
 from knot.shared.datasets import cli_data_root
@@ -19,15 +33,25 @@ from knot.shared.vocabulary import KINDS as KINDS
 from knot.shared.vocabulary import TYPES as TYPES
 from knot.shared.vocabulary import local_name as local_name
 
+type Record = dict[str, Any]
+
+
+class _AssertionRow(Protocol):
+    """Every variable in assertion_query is bound by its graph pattern."""
+
+    def __getitem__(self, name: str, /) -> Term: ...
+
+
 ORG = NamedNode(BASE + 'organisation')
 SCHEMA = BASE + 'ontology'
 METHOD = 'catalogue-and-keywords-v1'
 TYPE_MAP = {'Competency': 'Capability', 'MasteryCriterion': 'Concept', 'RoleGrade': 'RoleGrade'}
 
 
-def _records(store):
-    records = {}
-    for row in store.query(assertion_query(all_knowledge=True)):
+def _records(store: Store) -> list[Record]:
+    records: dict[str, Record] = {}
+    rows = cast(Iterable[_AssertionRow], store.query(assertion_query(all_knowledge=True)))
+    for row in rows:
         aid = row['assertion'].value
         if aid not in records:
             records[aid] = {
@@ -57,7 +81,7 @@ def _records(store):
     return list(records.values())
 
 
-def _signature(record):
+def _signature(record: Record) -> str:
     # Review acceptance alone does not change a record's meaning or classification.
     return digest(
         json.dumps(
@@ -66,11 +90,11 @@ def _signature(record):
     )
 
 
-def _input_signature(records):
+def _input_signature(records: Iterable[Record]) -> str:
     return digest('\n'.join(_signature(r) for r in records).encode())
 
 
-def _validate(catalogue, records):
+def _validate(catalogue: Record, records: list[Record]) -> None:
     themes = catalogue['themes']
     validate_themes(themes)
     ids = [t['id'] for t in themes]
@@ -104,7 +128,9 @@ def _validate(catalogue, records):
             raise ValueError(f'Unknown theme for {aid}')
 
 
-def build_organisation(store, catalogue, *, theme_reviews=None):
+def build_organisation(
+    store: Store, catalogue: Record, *, theme_reviews: Record | None = None
+) -> bytes:
     """Return deterministic navigation annotations without modifying source assertions."""
     records = _records(store)
     _validate(catalogue, records)
@@ -112,7 +138,7 @@ def build_organisation(store, catalogue, *, theme_reviews=None):
     validate_reviews(theme_reviews, definitions)
     dataset = Dataset()
 
-    def add(subject, predicate, obj, *, literal=False):
+    def add(subject: str, predicate: str, obj: str, *, literal: bool = False) -> None:
         dataset.add(subject, predicate, obj, literal=literal, graph=ORG.value)
 
     add(ORG.value, VOCAB + 'origin', VOCAB + 'Inferred')
@@ -144,7 +170,7 @@ def build_organisation(store, catalogue, *, theme_reviews=None):
                 literal=True,
             )
 
-    entity_types = defaultdict(set)
+    entity_types: defaultdict[str, set[str]] = defaultdict(set)
     for record in records:
         aid = record['id']
         predicate = local_name(record['predicate'])
@@ -243,12 +269,14 @@ def build_organisation(store, catalogue, *, theme_reviews=None):
     return dataset.text().encode()
 
 
-def entries(store, *, themes=None, kind=None):
+def entries(
+    store: Store, *, themes: Iterable[str] | None = None, kind: str | None = None
+) -> list[Record]:
     """Return active source-backed records across all domains; themes use OR matching."""
-    available = {
-        q.subject.value: values(store, q.subject.value, LABEL, ORG)[0].value
-        for q in store.quads_for_pattern(None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Theme'), ORG)
-    }
+    available = {}
+    for quad in store.quads_for_pattern(None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Theme'), ORG):
+        theme_id = term_value(quad.subject)
+        available[theme_id] = values(store, theme_id, LABEL, ORG)[0].value
     selected = {BASE + 'theme:' + t for t in themes or []}
     if selected - available.keys():
         raise ValueError(f'Unknown theme: {sorted(selected - available.keys())}')
@@ -308,7 +336,7 @@ def entries(store, *, themes=None, kind=None):
     return result
 
 
-def rebuild(root):
+def rebuild(root: str | Path) -> Record:
     root = Path(root).resolve()
     catalogue = json.loads(managed_path(root, 'organisation/catalogue.json').read_text())
     review_path = managed_path(root, 'organisation/theme-reviews.json')
@@ -319,9 +347,9 @@ def rebuild(root):
     ontology = Dataset()
     for quad in schema:
         ontology.add(
-            quad.subject.value,
+            term_value(quad.subject),
             quad.predicate.value,
-            quad.object.value,
+            term_value(quad.object),
             literal=isinstance(quad.object, Literal),
             graph=SCHEMA,
         )
@@ -348,7 +376,7 @@ def rebuild(root):
     return summary(load_store(root / 'graph'))
 
 
-def summary(store):
+def summary(store: Store) -> Record:
     records = entries(store)
     return {
         'assertions': len(records),
@@ -366,7 +394,7 @@ def summary(store):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         'command', choices=('build', 'show', 'summary'), nargs='?', default='summary'
