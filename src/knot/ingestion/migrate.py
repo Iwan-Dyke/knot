@@ -1,10 +1,14 @@
 """Build a verifiable RDF dataset from preserved sources and curated candidates."""
 
+from __future__ import annotations
+
 import argparse
 import json
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from pyoxigraph import NamedNode, RdfFormat, Store
 
@@ -19,69 +23,39 @@ from knot.graph.rdf import (
     VOCAB,
     Dataset,
     identifier,
+    term_value,
     write_bytes,
 )
 from knot.ingestion.frameworks import build_frameworks
-from knot.ingestion.inventory import verify_sources
+from knot.ingestion.inventory import Inventory, verify_sources
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import atomic_json, digest, managed_path
 from knot.shared.text import extract_text, segment_text
 
 
-def migrate(root):
-    root = Path(root).resolve()
-    curation = managed_path(root, 'curation')
-    legacy = managed_path(root, 'migration')
-    if curation.exists():
-        if not curation.is_dir():
-            raise ValueError('Curation path must be a directory')
-        # A partial move must not silently drop claims or identity decisions.
-        if any(legacy.glob('curated-*.json')) or any(
-            (legacy / name).exists() for name in ('entities.json', 'frameworks.json')
-        ):
-            raise ValueError('Curation inputs are split; move all inputs into curation/')
-    else:
-        curation = legacy
-    inventory = json.loads(managed_path(root, 'migration/inventory.json').read_text())
-    if inventory['summary']['errors']:
-        raise ValueError('Resolve inventory errors before migration')
-    verify_sources(root, inventory)
-    previous_path = managed_path(root, 'migration/conversion.json')
-    previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
-    generated_at = previous.get('generated_at', datetime.now(timezone.utc).isoformat())
-    # A rerun must never erase manually reviewed or corrected graph content.
-    for relative, expected in previous.get('outputs', {}).items():
-        path = managed_path(root, relative)
-        if not path.exists() or digest(path.read_bytes()) != expected:
-            raise ValueError(
-                f'Generated output changed or missing; reconcile before rebuilding: {relative}'
-            )
-    graph_path = managed_path(root, 'graph/knowledge.trig')
-    if graph_path.exists() and not previous:
-        raise ValueError('Existing graph has no conversion ledger; refusing overwrite')
+@dataclass
+class _Revisions:
+    """Keep conversion results in memory until all candidates have been checked."""
 
-    # File moves do not change where an existing assertion was first extracted.
-    # Its original provenance is part of immutable review fingerprints.
-    curation_files = {}
-    if graph_path.exists():
-        prior = Store()
-        prior.load(path=graph_path, format=RdfFormat.TRIG)
-        for quad in prior.quads_for_pattern(None, NamedNode(VOCAB + 'curationFile'), None, META):
-            curation_files[quad.subject.value] = quad.object.value
+    records: dict[str, dict[str, Any]]
+    texts: dict[str, str]
+    outputs: dict[str, str]
+    extracted_texts: dict[str, bytes]
 
-    dataset = Dataset()
-    bindings = {}
+
+def _add_bindings(root: Path, curation: Path, dataset: Dataset) -> None:
+    bindings: dict[tuple[str, str], str] = {}
     binding_path = managed_path(root, curation.relative_to(root) / 'entities.json')
     if binding_path.exists():
         for binding in json.loads(binding_path.read_text())['bindings']:
-            key = (binding['source_sha256'], binding['label'])
-            if key in bindings and bindings[key] != binding['entity_id']:
-                raise ValueError(f'Conflicting entity binding: {key}')
+            identity_key = (binding['source_sha256'], binding['label'])
+            if identity_key in bindings and bindings[identity_key] != binding['entity_id']:
+                raise ValueError(f'Conflicting entity binding: {identity_key}')
             status = binding.get('status', 'unreviewed').lower()
             if status not in ('accepted', 'unreviewed', 'rejected'):
                 raise ValueError(f'Invalid identity review status: {status}')
             if status == 'accepted':
-                bindings[key] = binding['entity_id']
+                bindings[identity_key] = binding['entity_id']
             identity = identifier('identity-proposal', json.dumps(binding, sort_keys=True))
             dataset.add(identity, VOCAB + 'entity', binding['entity_id'])
             dataset.add(
@@ -98,18 +72,25 @@ def migrate(root):
                     if not isinstance(binding[key], str) or not binding[key].strip():
                         raise ValueError(f'Invalid identity review {key}')
                     dataset.add(identity, VOCAB + key, binding[key], literal=True)
+
+
+def _extract_revisions(root: Path, inventory: Inventory, dataset: Dataset) -> _Revisions:
     by_hash = defaultdict(list)
     for item in inventory['entries']:
         if item['status'] == 'verified':
             by_hash[item['sha256']].append(item)
-    records, texts, outputs, extracted_texts = {}, {}, {}, {}
+    records: dict[str, dict[str, Any]] = {}
+    texts: dict[str, str] = {}
+    outputs: dict[str, str] = {}
+    extracted_texts: dict[str, bytes] = {}
     for sha, occurrences in sorted(by_hash.items()):
         first = occurrences[0]
         snapshot = managed_path(root, first['snapshot'])
         if digest(snapshot.read_bytes()) != sha:
             raise ValueError(f'Snapshot hash mismatch: {snapshot}')
-        result = extract_text(snapshot)
-        text = result.pop('text')
+        extracted = extract_text(snapshot)
+        text = extracted['text']
+        result: dict[str, Any] = {k: v for k, v in extracted.items() if k != 'text'}
         texts[sha] = text
         segments = segment_text(text, result['format'])
         assert ''.join(segment['text'] for segment in segments) == text
@@ -155,8 +136,12 @@ def migrate(root):
             dataset.add(passage, RDF_TYPE, VOCAB + 'Passage')
             dataset.add(passage, VOCAB + 'revision', revision)
             dataset.add(passage, VOCAB + 'heading', heading)
-            for key in ('start_line', 'end_line', 'text'):
-                dataset.add(passage, VOCAB + key, segment[key], literal=True)
+            for key, field in (
+                ('start_line', segment['start_line']),
+                ('end_line', segment['end_line']),
+                ('text', segment['text']),
+            ):
+                dataset.add(passage, VOCAB + key, field, literal=True)
             dataset.add(passage, VOCAB + 'locatorKind', result['locator_kind'], literal=True)
             passages.append(
                 {
@@ -183,6 +168,19 @@ def migrate(root):
         for warning in result['warnings']:
             dataset.add(revision, VOCAB + 'warning', warning, literal=True)
 
+    return _Revisions(records, texts, outputs, extracted_texts)
+
+
+def _add_claims(
+    root: Path,
+    curation: Path,
+    dataset: Dataset,
+    revisions: _Revisions,
+    curation_files: dict[str, str],
+    generated_at: str,
+) -> int:
+    records = revisions.records
+    texts = revisions.texts
     count = 0
     seen = set()
     for path in sorted(curation.glob('curated-*.json')):
@@ -248,6 +246,70 @@ def migrate(root):
                     passage['semantic_status'] = 'candidates_extracted_not_exhaustive'
                     dataset.add(evidence, VOCAB + 'passage', passage['id'])
                     break
+    return count
+
+
+def _write_report(root: Path, summary: dict[str, int], records: dict[str, dict[str, Any]]) -> None:
+    report = (
+        '# Migration coverage\n\nImport snapshot only; current decisions and conversation confirmations are reported by `just review summary`.\n\n'
+        + '\n'.join(f'- {k}: {v}' for k, v in summary.items())
+    )
+    report += '\n\nImported claims start unreviewed; the counts above exclude review events and separately confirmed claims. Semantic passes are selective, not proof that every meaning was extracted.\n'
+    report += '\n| Source | Semantic pass | Candidates | Warnings and review limitations |\n| --- | --- | --- | --- |\n'
+    for record in records.values():
+        claims = sum(len(p['assertions']) for p in record['passages'])
+        notes = record['warnings'] + record.get('curation_review', {}).get('limitations', [])
+        report += f'| {", ".join(record["source_paths"])} | {record["semantic_status"]} | {claims} | {"; ".join(notes).replace("|", "/")} |\n'
+    write_bytes(managed_path(root, 'migration/REPORT.md'), report.encode())
+
+
+def migrate(root: str | Path) -> dict[str, Any]:
+    root = Path(root).resolve()
+    curation = managed_path(root, 'curation')
+    legacy = managed_path(root, 'migration')
+    if curation.exists():
+        if not curation.is_dir():
+            raise ValueError('Curation path must be a directory')
+        # A partial move must not silently drop claims or identity decisions.
+        if any(legacy.glob('curated-*.json')) or any(
+            (legacy / name).exists() for name in ('entities.json', 'frameworks.json')
+        ):
+            raise ValueError('Curation inputs are split; move all inputs into curation/')
+    else:
+        curation = legacy
+    inventory = json.loads(managed_path(root, 'migration/inventory.json').read_text())
+    if inventory['summary']['errors']:
+        raise ValueError('Resolve inventory errors before migration')
+    verify_sources(root, inventory)
+    previous_path = managed_path(root, 'migration/conversion.json')
+    previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
+    generated_at = previous.get('generated_at', datetime.now(timezone.utc).isoformat())
+    # A rerun must never erase manually reviewed or corrected graph content.
+    for relative, expected in previous.get('outputs', {}).items():
+        path = managed_path(root, relative)
+        if not path.exists() or digest(path.read_bytes()) != expected:
+            raise ValueError(
+                f'Generated output changed or missing; reconcile before rebuilding: {relative}'
+            )
+    graph_path = managed_path(root, 'graph/knowledge.trig')
+    if graph_path.exists() and not previous:
+        raise ValueError('Existing graph has no conversion ledger; refusing overwrite')
+
+    # File moves do not change where an existing assertion was first extracted.
+    # Its original provenance is part of immutable review fingerprints.
+    curation_files = {}
+    if graph_path.exists():
+        prior = Store()
+        prior.load(path=graph_path, format=RdfFormat.TRIG)
+        for quad in prior.quads_for_pattern(None, NamedNode(VOCAB + 'curationFile'), None, META):
+            curation_files[term_value(quad.subject)] = term_value(quad.object)
+
+    dataset = Dataset()
+    _add_bindings(root, curation, dataset)
+    revisions = _extract_revisions(root, inventory, dataset)
+    count = _add_claims(root, curation, dataset, revisions, curation_files, generated_at)
+    records = revisions.records
+    outputs = revisions.outputs
     for path in sorted(curation.glob('curated-*-coverage.json')):
         path = managed_path(root, path.relative_to(root))
         coverage = json.loads(path.read_text())
@@ -274,7 +336,7 @@ def migrate(root):
     expected = sum(len(lines) for lines in dataset.graphs.values())
     assert len(store) == expected
     # Candidate and framework validation must finish before any generated output changes.
-    for relative_text, content in extracted_texts.items():
+    for relative_text, content in revisions.extracted_texts.items():
         write_bytes(managed_path(root, relative_text), content)
     write_bytes(graph_path, serialised)
     outputs['graph/knowledge.trig'] = digest(serialised)
@@ -308,21 +370,11 @@ def migrate(root):
         'revisions': records,
     }
     atomic_json(previous_path, ledger)
-    report = (
-        '# Migration coverage\n\nImport snapshot only; current decisions and conversation confirmations are reported by `just review summary`.\n\n'
-        + '\n'.join(f'- {k}: {v}' for k, v in summary.items())
-    )
-    report += '\n\nImported claims start unreviewed; the counts above exclude review events and separately confirmed claims. Semantic passes are selective, not proof that every meaning was extracted.\n'
-    report += '\n| Source | Semantic pass | Candidates | Warnings and review limitations |\n| --- | --- | --- | --- |\n'
-    for record in records.values():
-        claims = sum(len(p['assertions']) for p in record['passages'])
-        notes = record['warnings'] + record.get('curation_review', {}).get('limitations', [])
-        report += f'| {", ".join(record["source_paths"])} | {record["semantic_status"]} | {claims} | {"; ".join(notes).replace("|", "/")} |\n'
-    write_bytes(managed_path(root, 'migration/REPORT.md'), report.encode())
+    _write_report(root, summary, records)
     return ledger
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-root', type=Path)
     args = parser.parse_args()

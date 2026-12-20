@@ -1,10 +1,13 @@
 """Inventory ZIP occurrences and preserve verified source bytes, without conversion."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import stat
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
+from typing import Any, TypedDict
 from zipfile import BadZipFile, ZipFile
 
 from knot.shared.datasets import cli_data_root
@@ -13,7 +16,20 @@ from knot.shared.storage import digest as digest
 from knot.shared.storage import managed_path
 
 
-def logical_path(archive, member):
+class InventorySources(TypedDict):
+    """The verification step only needs archives and entries."""
+
+    archives: list[dict[str, Any]]
+    entries: list[dict[str, Any]]
+
+
+class Inventory(InventorySources):
+    schema_version: int
+    stage: str
+    summary: dict[str, int]
+
+
+def logical_path(archive: Path, member: str) -> str:
     parts = PurePosixPath(member).parts
     # The supplied bundles wrap their content in their archive stem. Weeknotes is
     # also a document namespace shared by both archives, so retain that component.
@@ -22,7 +38,7 @@ def logical_path(archive, member):
     return '/'.join(parts)
 
 
-def verify_sources(root, inventory):
+def verify_sources(root: str | Path, inventory: InventorySources) -> None:
     root = Path(root).resolve()
     for archive in inventory['archives']:
         path = managed_path(root, archive['path'])
@@ -48,10 +64,16 @@ def verify_sources(root, inventory):
             raise ValueError(f'Snapshot hash mismatch: {snapshot}')
 
 
-def build_inventory(data_root, *, max_member_bytes=100_000_000, max_total_bytes=1_000_000_000):
+def build_inventory(
+    data_root: str | Path,
+    *,
+    max_member_bytes: int = 100_000_000,
+    max_total_bytes: int = 1_000_000_000,
+) -> Inventory:
     root = Path(data_root).resolve()
     managed_path(root, 'sources/revisions')
-    entries, archives = [], []
+    entries: list[dict[str, Any]] = []
+    archives: list[dict[str, Any]] = []
     previous_path = managed_path(root, 'migration/inventory.json')
     if previous_path.exists():
         previous = json.loads(previous_path.read_text())
@@ -79,7 +101,7 @@ def build_inventory(data_root, *, max_member_bytes=100_000_000, max_total_bytes=
         try:
             with ZipFile(archive_path) as archive:
                 for index, member in enumerate(archive.infolist()):
-                    entry = {
+                    entry: dict[str, Any] = {
                         'occurrence_id': digest(f'{archive_hash}:{index}'.encode()),
                         'archive': archive_record['path'],
                         'archive_sha256': archive_hash,
@@ -159,7 +181,7 @@ def build_inventory(data_root, *, max_member_bytes=100_000_000, max_total_bytes=
             canonical = by_content[entry['sha256']][0]
             entry['duplicate_of'] = canonical if canonical != entry['occurrence_id'] else None
             entry['document_revision_count'] = len(by_document[entry['logical_path']])
-    result = {
+    result: Inventory = {
         'schema_version': 1,
         'stage': 'source_inventory',
         'archives': archives,
@@ -181,7 +203,7 @@ def build_inventory(data_root, *, max_member_bytes=100_000_000, max_total_bytes=
     return result
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-root', type=Path)
     args = parser.parse_args()

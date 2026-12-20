@@ -325,3 +325,21 @@ class TestMigration:
             )
             == 1
         )
+
+    def test_conflicting_bindings_leave_the_last_successful_conversion_intact(self, migration_data):
+        root = migration_data.root
+        migrate(root)
+        graph, ledger = root / 'graph/knowledge.trig', root / 'migration/conversion.json'
+        previous = graph.read_bytes(), ledger.read_bytes()
+        binding = {
+            'source_sha256': migration_data.claim['source_sha256'],
+            'label': 'Atlas',
+            'status': 'accepted',
+            'rationale': 'Synthetic identity check.',
+        }
+        bindings = [{**binding, 'entity_id': f'urn:project:{name}'} for name in ('north', 'south')]
+        (root / 'migration/entities.json').write_text(json.dumps({'bindings': bindings}))
+
+        with pytest.raises(ValueError, match='Conflicting entity binding'):
+            migrate(root)
+        assert (graph.read_bytes(), ledger.read_bytes()) == previous
