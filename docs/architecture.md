@@ -69,12 +69,15 @@ server remains stateless; other hosts and direct calls bypass this coordinator.
 Source verification stays with existing tools, and generated answers remain
 unverified exploratory output. See [usage and enforcement boundaries](investigation.md).
 
-`diagnostics/quality.py` runs ordered graph, note, evidence, semantic, association
-and naming passes. `retrieval_engine/search.py` separates text revision selection,
-verification, section extraction and scoring. Private dataclasses carry the shared
-context; pass order, evidence policy, diagnostics and response budgets remain the
-responsibility of the existing coordinators. These are direct function calls,
-not plugin pipelines. See [ADR 0049](../design_decisions/0049-explicit-workflow-and-presentation-boundaries.md).
+`diagnostics/quality.py` coordinates the audit. `graph_audit.py` checks graph
+integrity, `names.py` checks names and relationship semantics, and `reports.py`
+assigns stable finding IDs and compares reports across runs.
+
+`retrieval_engine/search.py` coordinates ranking and selection. `sections.py`
+locates verified text with its original offsets. `packages.py` groups candidates
+with their supporting evidence and qualifications before `selection.py` applies
+the response budget. Discovery keeps candidate references scoped to one request.
+See [ADR 0049](../design_decisions/0049-explicit-workflow-and-presentation-boundaries.md).
 
 Synthetic test support lives under `tests/support/`; operational developer scripts
 live under `scripts/`. Private experiment runners and outputs have been retired;

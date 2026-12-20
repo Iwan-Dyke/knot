@@ -47,7 +47,8 @@ It needs no container, credentials or external database.
 | --- | --- |
 | `uv run --locked just run --help` | Run the checkout CLI |
 | `uv run --locked just test tests/test_notes.py -q` | Pass a path or options to pytest |
-| `uv run --locked pytest -m integration` | Select checks marked as integration tests |
+| `uv run --locked just test -m 'not integration'` | Run fast unit checks |
+| `uv run --locked just test -m integration` | Check interactions across components, processes and local services |
 | `uv run --locked just lint` | Check Python with Ruff |
 | `uv run --locked just format` | Apply the formatter to Python files |
 | `uv run --locked just check` | Lint, check formatting and run the full pytest suite |
@@ -75,12 +76,14 @@ them. CI runs the full checks independently.
   structured values where helpful. Ruff formats to 100 columns with single quotes.
 - Catch specific errors where you can recover or explain how to proceed. Preserve
   the cause when translating an exception. Keep errors free of private content.
-- Add pytest cases to the corresponding `tests/test_<module>.py` file. Group related
-  behaviour in `Test<Behaviour>` classes. Existing unittest cases run under pytest
-  and can stay in place. Use `@pytest.mark.asyncio` for async tests.
-- Prefer fast unit tests. Mark new tests that cross component, process or service
-  boundaries with `@pytest.mark.integration`. Some older integration tests still
-  run without that marker. Use browser tests for critical user journeys.
+- Add pytest cases to `tests/test_<module>.py` and group related behaviour in
+  `Test<Behaviour>` classes. Use plain assertions, `pytest.raises` and
+  `@pytest.mark.asyncio` for async tests. When checking a broad exception such as
+  `ValueError`, match the part of the message that identifies the failure.
+- Keep shared synthetic data builders in `tests/support/` and give reusable helpers
+  typed signatures. Use fixtures to give each test fresh state.
+- Prefer fast unit tests. Mark tests that cross component, process or service
+  boundaries with `@pytest.mark.integration`. Use browser tests for critical user journeys.
 - Pytest sets temporary `KNOT_CONFIG`, `KNOT_DATA_ROOT` and `XDG_CACHE_HOME` before
   collection. Give each test its own `tmp_path` when writing state. Use local Git
   remotes. Never use an owner's dataset to reproduce a problem.
