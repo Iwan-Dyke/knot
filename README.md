@@ -85,9 +85,9 @@ See [guided manual curation](docs/curation.md#guided-manual-curation).
 ```
 
 `knot view` and `just visualise` generate and open the same offline interface in
-one browser tab, with **Graph** and **Library** buttons. It starts in Graph View.
-Search for a note or entity, then follow names on the graph. Roll the wheel
-or pinch to reveal nearby records. **Overview** fits the same map in the window.
+one browser tab. **Graph** opens with the whole network in view. Roll the
+wheel over an area or pinch to reveal names and relationship arrows as you zoom.
+Follow a point or search for a note or entity. **Overview** fits the map again.
 Select an arrow to inspect the relationship, quotation and review state.
 **Back** returns to your previous position. **Read in Library** opens the same
 record with its notes, backlinks, sources and revision history.

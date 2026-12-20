@@ -19,7 +19,7 @@ module.exports = async function checkContinuousGraph(page, folder, ids) {
     );
   async function checkBounds() {
     const issues = await stage.evaluate((container) => {
-      const labels = [...container.querySelectorAll('a,button,.map-pile')];
+      const labels = [...container.querySelectorAll('a,button')];
       const frame = container.getBoundingClientRect(),
         errors = [];
       for (const [i, el] of labels.entries()) {
@@ -48,7 +48,7 @@ module.exports = async function checkContinuousGraph(page, folder, ids) {
     await page.goto(url);
     await painted();
     assert.equal(await record(ids.project).getAttribute('aria-current'), 'true');
-    assert.ok(await stage.locator('.map-pile').count());
+    assert.ok((await stage.locator('.map-landmark').count()) < 14);
     await checkBounds();
 
     // Both assertions cite the same passage, with independent review states.
@@ -199,7 +199,7 @@ module.exports = async function checkContinuousGraph(page, folder, ids) {
     await painted();
     assert.match(await page.locator('#graph-status').innerText(), /No saved connections/);
     const crossed = await record(ids.isolated).evaluate((label) => {
-      const canvas = label.parentElement.querySelector('canvas');
+      const canvas = label.parentElement.querySelector('canvas.map-detail');
       const bounds = canvas.getBoundingClientRect(),
         box = label.getBoundingClientRect();
       const scale = canvas.width / bounds.width;

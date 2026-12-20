@@ -1,5 +1,4 @@
-/* Screen-space placement for a stable, zoomable geography. Only label-sized
-   neighbourhoods make room. Offsets never affect the graph or its ranking. */
+/* World positions are fixed. Only the names compete for screen space. */
 const LibraryMapLayout = (() => {
   const intersects = (a, b, pad = 0) =>
     a.left < b.right + pad &&
@@ -9,175 +8,201 @@ const LibraryMapLayout = (() => {
 
   function levelFor(radius, last) {
     const level = Math.log(1 / radius) / Math.log(1.12);
-    // Different thresholds in each direction stop trackpad jitter flickering
-    // between two sets of records. The camera itself has no steps.
     if (last == null) return Math.max(0, Math.round(level));
     return Math.max(0, level > last ? Math.floor(level + 0.22) : Math.ceil(level - 0.34));
   }
 
-  const offsets = [[0, 0]];
-  for (const distance of [34, 68, 102, 136])
-    for (let i = 0; i < 12; i++) {
-      const angle = (i * Math.PI) / 6;
-      offsets.push([
-        Math.round(distance * 1.25 * Math.cos(angle)),
-        Math.round(distance * Math.sin(angle)),
-      ]);
-    }
-
-  function place(frame, camera, saved, aim) {
-    const { width, height, points, selected, measure } = frame;
-    const level = levelFor(camera.radius, saved?.level);
-    const budget = Math.min(
-      40,
-      Math.max(3, Math.floor((width * height) / 86000)) + Math.min(14, level * 2),
-    );
-    const previous = new Map(saved?.slots.map((slot, order) => [slot.id, { ...slot, order }]));
-    const sy = (height * 0.39) / camera.radius,
-      sx = (width * 0.39) / camera.radius;
-    // One candidate per small screen cell bounds measurement and collision
-    // work on a dense overview. Count every remaining record in its cell.
-    const candidates = [],
-      outside = [],
-      cells = new Map();
-    const dense = points.length > 60;
-    const columns = Math.ceil(width / 78);
-    let total = 0,
-      linked = 0;
-    for (const p of points) {
-      const old = previous.get(p.id);
-      const x = width / 2 + (p.x - camera.x) * sx;
-      const y = height / 2 + (p.y - camera.y) * sy;
-      // Scale the pointer target's local displacement with the camera. The
-      // pointer stays on the same name even if that mark had to make room.
-      if (old && p.id === aim?.id) {
-        old.dx *= saved.radius / camera.radius;
-        old.dy *= saved.radius / camera.radius;
+  // Shared by the GPU, the accessible labels, pointer picking and the
+  // software renderer. Overview leaves enough room around the outer marks.
+  function view(width, height, camera, tree, points) {
+    const scale = 0.86 / camera.radius;
+    const sx = (width * scale) / 2,
+      sy = (height * scale) / 2;
+    const ids = tree.regions.get('all').ids;
+    const grids = tree.grids;
+    const project = (p) => ({
+      x: width / 2 + (p.x - camera.x) * sx,
+      y: height / 2 + (p.y - camera.y) * sy,
+    });
+    function visit(grid, x, y, w, h, each) {
+      if (!grid) {
+        for (const p of points.values()) each(p);
+        return;
       }
-      const cx = x + (old?.dx || 0),
-        cy = y + (old?.dy || 0);
-      if (cx < 15 || cy < 15 || cx > width - 15 || cy > height - 15) {
-        // Keep a displaced mark just outside the viewport from reappearing
-        // in its original location on the very next frame.
-        if (old && x > -180 && x < width + 180 && y > -180 && y < height + 180)
-          outside.push({ id: p.id, dx: old.dx, dy: old.dy });
-        continue;
-      }
-      const distance = aim ? Math.hypot(x - aim.x, y - aim.y) : 0;
-      // Existing names survive a zoom. New names favour nearby linked notes.
-      const priority = aim
-        ? distance / 100 + (p.note ? 0 : 1) + (p.linked ? 0 : 1)
-        : dense
-          ? (p.linked ? 0 : 2) + (p.note ? 0 : 1)
-          : (p.note ? 2 : 0) + (p.linked ? 0 : 1);
-      const rank = p.id === selected ? -2 : p.id === aim?.id ? -1 : (old?.order ?? 100 + priority);
-      total++;
-      if (!dense) {
-        candidates.push({ id: p.id, x, y, rank, old });
-        continue;
-      }
-      const col = Math.floor(x / 78),
-        row = Math.floor(y / 52);
-      const key = row * columns + col;
-      if (!cells.has(key)) cells.set(key, { x: (col + 0.5) * 78, y: (row + 0.5) * 52, count: 0 });
-      const cell = cells.get(key);
-      cell.count++;
-      if (rank < 100 || (p.linked && linked++ < Math.ceil(budget / 2)))
-        candidates.push({ id: p.id, x, y, rank, cell, old });
-      else if (!cell.best || cell.best.rank > rank) cell.best = { id: p.id, x, y, rank, cell };
-    }
-    for (const cell of cells.values()) if (cell.best) candidates.push(cell.best);
-    candidates.sort((a, b) => a.rank - b.rank);
-    const shown = [],
-      grouped = [];
-    const spacing = Math.min(275, Math.sqrt((width * height) / budget), width * 0.43);
-    for (const [index, p] of candidates.entries()) {
-      let match;
-      if (shown.length < budget && index < budget * 4) {
-        const { w, h } = measure(p.id);
-        let best = Infinity;
-        const attempt = (dx, dy, retain = false) => {
-          const x = p.x + dx,
-            y = p.y + dy;
-          if (x < 15 || x > width - 15 || y < 15 || y > height - 15) return false;
-          const left = Math.max(4, Math.min(width - w - 4, x - w / 2));
-          const top = y + h + 18 <= height ? y + 13 : y - h - 13;
-          const box = {
-            left,
-            right: left + w,
-            top: Math.min(y - 13, top),
-            bottom: Math.max(y + 13, top + h),
-          };
-          if (
-            box.top < 2 ||
-            box.bottom > height - 2 ||
-            shown.some((q) => intersects(q.box, box, 8))
-          )
-            return false;
-          let nearest = spacing;
-          for (const q of shown) nearest = Math.min(nearest, Math.hypot(q.x - x, q.y - y));
-          const cost =
-            Math.hypot(dx, dy) +
-            (spacing - nearest) * 2.3 +
-            (top < y ? 56 : 0) +
-            Math.abs(left + w / 2 - x) * 2;
-          if (!retain && cost >= best) return false;
-          best = cost;
-          match = { id: p.id, x, y, dx, dy, box, left, top, grouped: 0 };
-          return true;
-        };
-        if (p.old) attempt(p.old.dx, p.old.dy, true);
-        if (!match) {
-          for (const [dx, dy] of offsets) {
-            attempt(dx, dy);
-            if (best === 0) break;
+      const { side, cells } = grid;
+      const cell = (n) => Math.floor(((n + 1) * side) / 2);
+      const x0 = Math.max(0, cell(x - w)),
+        x1 = Math.min(side - 1, cell(x + w));
+      const y0 = Math.max(0, cell(y - h)),
+        y1 = Math.min(side - 1, cell(y + h));
+      for (let j = y0; j <= y1; j++)
+        for (let i = x0; i <= x1; i++) {
+          const ranks = cells.get(j * side + i);
+          if (!ranks) continue;
+          for (const rank of ranks) {
+            const p = points.get(ids[rank]);
+            if (p && each(p)) break;
           }
         }
-      }
-      if (match) {
-        shown.push(match);
-        if (p.cell) p.cell.count--;
-      } else if (!p.cell) grouped.push({ x: p.x, y: p.y, count: 1 });
     }
-    for (const cell of cells.values()) if (cell.count) grouped.push(cell);
-    // A count describes proximity, never an extra relationship or claim.
-    for (const p of grouped) {
-      let nearest,
-        best = Infinity;
-      for (const q of shown) {
-        const d = (p.x - q.x) ** 2 + (p.y - q.y) ** 2;
-        if (d < best) {
-          best = d;
-          nearest = q;
-        }
-      }
-      if (nearest) nearest.grouped += p.count;
+    function nearest(x, y, radius) {
+      let best,
+        distance = radius * radius;
+      visit(
+        grids.at(-1),
+        camera.x + (x - width / 2) / sx,
+        camera.y + (y - height / 2) / sy,
+        radius / sx,
+        radius / sy,
+        (p) => {
+          const pos = project(p);
+          const d = (pos.x - x) ** 2 + (pos.y - y) ** 2;
+          if (d < distance) {
+            best = p;
+            distance = d;
+          }
+        },
+      );
+      return best;
+    }
+    function candidates(each) {
+      const level = grids.find((g) => g.side >= 8 / camera.radius) || grids.at(-1);
+      visit(
+        points.size > 160 ? level : null,
+        camera.x,
+        camera.y,
+        width / (2 * sx),
+        height / (2 * sy),
+        each,
+      );
     }
     return {
-      shown,
-      grouped: total - shown.length,
-      saved: {
-        level,
-        radius: camera.radius,
-        slots: shown.map(({ id, dx, dy }) => ({ id, dx, dy })).concat(outside.slice(-40)),
-      },
+      width,
+      height,
+      camera,
+      points,
+      scale,
+      sx,
+      sy,
+      project,
+      nearest,
+      candidates,
+      total: ids.length,
     };
   }
 
-  // Count badges yield to names, arrowheads and verbs. The legend always
-  // includes the full total even if a particular badge cannot be placed.
-  function badge(p, boxes, width, height) {
-    const w = 22 + String(p.grouped).length * 8,
-      h = 22;
-    for (const dx of [17, -17 - w]) {
-      const left = Math.round(p.x + dx),
-        top = Math.round(p.y - h / 2);
-      const box = { left, top, right: left + w, bottom: top + h };
-      if (left < 2 || top < 2 || box.right > width - 2 || box.bottom > height - 2) continue;
-      if (!boxes.some((b) => intersects(b, box, 1))) return box;
+  function place(frame, { selected, neighbours, measure, aim, hovered }, saved) {
+    const { width, height, camera, points, project } = frame;
+    const level = levelFor(camera.radius, saved?.level);
+    const budget = Math.min(
+      40,
+      Math.max(4, Math.floor((width * height) / 76000)) + Math.min(24, level * 2),
+    );
+    const previous = new Map(saved?.slots.map((slot, i) => [slot.id, { ...slot, order: i }]));
+    const candidates = new Map();
+    function include(point) {
+      if (!point) return false;
+      const { id, rank, note } = point;
+      if (candidates.has(id)) return true;
+      const { x, y } = project(point);
+      if (x < 11 || y < 11 || x > width - 11 || y > height - 11) return false;
+      const old = previous.get(id);
+      const priority =
+        id === selected
+          ? -4
+          : id === aim?.id
+            ? -3
+            : id === hovered
+              ? -2
+              : (old?.order ??
+                100 +
+                  (neighbours.get(id) ?? 8) +
+                  (aim ? Math.hypot(x - aim.x, y - aim.y) / 100 + (note ? 0 : 1) : 0) +
+                  (rank / frame.total) * 3);
+      candidates.set(id, { id, x, y, priority, old });
+      return true;
     }
-    return null;
+    include(points.get(selected));
+    include(points.get(aim?.id));
+    include(points.get(hovered));
+    for (const id of previous.keys()) include(points.get(id));
+    // A hub can touch almost the entire graph. Let the same spatial
+    // samples identify its visible neighbours instead of sorting them all.
+    if (neighbours.size <= 512) for (const id of neighbours.keys()) include(points.get(id));
+    frame.candidates(include);
+    // Give every part of a busy view a name before using more slots in
+    // one cluster. Rank, pointer and prior names still win within an area.
+    const ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
+    if (points.size > 24) {
+      const columns = Math.max(3, Math.ceil(Math.sqrt((budget * width) / height)));
+      const rows = Math.max(3, Math.ceil(budget / columns));
+      const occupied = new Map();
+      for (const p of ranked) {
+        const area =
+          Math.floor((p.x / width) * columns) + Math.floor((p.y / height) * rows) * columns;
+        const n = occupied.get(area) || 0;
+        occupied.set(area, n + 1);
+        if (p.priority >= 100) p.priority += n * (neighbours.has(p.id) ? 3 : 12);
+      }
+      ranked.sort((a, b) => a.priority - b.priority);
+    }
+    const ordered = ranked.slice(0, budget * 3);
+    const sizes = measure(ordered.map((p) => p.id));
+    const shown = [];
+    for (const p of ordered) {
+      if (shown.length >= budget) break;
+      const { x, y, id } = p;
+      const { w, h } = sizes.get(id);
+      if (
+        shown.some(
+          (other) =>
+            x > other.box.left - 9 &&
+            x < other.box.right + 9 &&
+            y > other.box.top - 9 &&
+            y < other.box.bottom + 9,
+        )
+      )
+        continue;
+      let chosen,
+        best = Infinity;
+      // Try the last anchor first. A label can change side, a mark cannot.
+      for (const anchor of [p.old?.anchor, 0, 1, 2, 3, 4, 5]) {
+        if (anchor == null) continue;
+        const align = [0.5, 0.18, 0.82][Math.floor(anchor / 2)];
+        const left = Math.round(Math.max(3, Math.min(width - w - 3, x - w * align)));
+        const top = Math.round(anchor % 2 ? y - 13 - h : y + 13);
+        const box = {
+          left,
+          right: left + w,
+          top: Math.min(top, y - 11),
+          bottom: Math.max(top + h, y + 11),
+        };
+        if (box.top < 2 || box.bottom > height - 2 || shown.some((q) => intersects(q.box, box, 5)))
+          continue;
+        let cost = anchor;
+        if (points.size <= 24) {
+          // Leave the other, still unlabelled dots visible on small maps.
+          for (const other of candidates.values()) {
+            if (
+              other.id !== id &&
+              other.x > left - 7 &&
+              other.x < left + w + 7 &&
+              other.y > top - 7 &&
+              other.y < top + h + 7
+            )
+              cost += 10;
+          }
+        }
+        if (cost >= best) continue;
+        chosen = { id, x, y, box, left, top, anchor };
+        best = cost;
+        if (anchor === p.old?.anchor || !cost) break;
+      }
+      if (chosen && (best < 10 || id === selected || id === aim?.id || id === hovered))
+        shown.push(chosen);
+    }
+    return { shown, saved: { level, slots: shown.map(({ id, anchor }) => ({ id, anchor })) } };
   }
-  return { place, levelFor, intersects, badge };
+  return { view, place, levelFor, intersects };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LibraryMapLayout;

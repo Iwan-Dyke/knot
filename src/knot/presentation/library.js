@@ -339,9 +339,7 @@
       (selection.id
         ? 'Not included in this snapshot'
         : selection.view === 'graph'
-          ? selection.map
-            ? 'Overview'
-            : 'Graph'
+          ? 'Knowledge graph'
           : 'Knowledge Library');
     $('selection-type').textContent = source
       ? 'Pinned evidence'

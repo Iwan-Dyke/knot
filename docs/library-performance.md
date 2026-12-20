@@ -40,7 +40,7 @@ artifacts outside the public tool. A supplied output directory is reused.
 
 `tests/library_scale_fixture.py` uses seed 20261108 and two profiles:
 
-| Profile | Notes | Entities | Claims | Note links | Export bytes in measured run |
+| Profile | Notes | Entities | Claims | Note links | Export bytes in November run |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | M | 1,000 | 3,000 | 10,000 | 3,000 | 14,938,129 |
 | L | 5,000 | 10,000 | 50,000 | 15,000 | 71,364,699 |
@@ -52,12 +52,42 @@ they are not a replacement for the verified exporter tests. The smaller
 `data-examples/` fixture exercises real note creation, revisions, curation, claims,
 review corrections and provenance through existing APIs.
 
-## Continuous map — 2026-12-20
+## Whole graph and live zoom — 2026-12-20
 
-The [continuous map](../design_decisions/0061-continuous-graph-exploration.md)
-builds the snapshot geography on the first visit and reuses it on later visits.
-Drawing caps visible names at 40 and arrows at 300. Smaller windows show fewer
-names. All eligible connections remain available as text.
+The [whole graph](../design_decisions/0062-whole-graph-zoom.md) shows every
+record on entry. Both profiles used the offline layout worker. The primary
+map draws all eligible points, up to 40 names and up to 300 directed arrows.
+The paged connection list stays available independently of these limits.
+
+The Linux harness ran at 1500 × 1000 in headless Chromium 151 with WebGL
+through SwiftShader and Firefox 153 with Canvas 2D. For each browser and
+profile, 20 fresh contexts and one warm context made zero HTTP(S) requests.
+The HTML files were 15,138,900 bytes for M and 71,565,470 bytes for L.
+Some browser tests ran concurrently on the shared host.
+
+| Operation, p95 milliseconds | Chromium M | Chromium L | Firefox M | Firefox L |
+| --- | ---: | ---: | ---: | ---: |
+| Search ready | 731.0 | 1,691.1 | 648.0 | 1,743.0 |
+| Initial overview | 1,275.0 | 3,100.3 | 1,123.0 | 3,229.0 |
+| Frame interval while zooming | 33.4 | 33.4 | 33.4 | 33.9 |
+| Metadata search computation | 3.4 | 14.8 | 4.0 | 12.0 |
+| Body search computation | 3.5 | 14.7 | 3.0 | 11.0 |
+| Open note and paint | 36.0 | 31.0 | 39.0 | 38.0 |
+| Open record on map and paint | 95.3 | 99.3 | 63.0 | 165.0 |
+| Switch back to Library and paint | 42.4 | 35.1 | 38.0 | 50.0 |
+
+Search readiness uses the existing startup mark. Initial overview measures
+from navigation through the appearance of the map canvas and two animation
+frames. Warm measurements include 50 repetitions of each navigation and
+search operation after layout. The zoom sample uses 90 intervals between
+animation callbacks during three inward and outward wheel sweeps at the map
+centre. It measures scheduling under load and does not guarantee display
+frame rates on other devices.
+
+## Earlier continuous map with grouped counts — 2026-12-20
+
+The [previous map](../design_decisions/0061-continuous-graph-exploration.md)
+showed grouped counts and deferred layout until a record or overview was chosen.
 
 The Linux browser harness ran at 1500 × 1000 in headless Chromium 151 and
 Firefox 153. Both profiles completed 20 fresh contexts and 50 warm actions per
@@ -93,7 +123,7 @@ The operating-system file cache is **not** cleared between opens.
 | Focus graph and paint | 40.9 | 50.3 | 59 | 73 |
 | Switch back to Library and paint | 33.7 | 33.7 | 33 | 45 |
 
-No graph instance starts on an unselected initial page or a direct Library route.
+In the November build, no graph instance started on an unselected initial page or a direct Library route.
 The subsequently added **Live network** and Focused mode's optional **Live layout**
 start only on explicit selection and are outside these measurements.
 Local graphs stay within 100 records and 300 connections. Result/connection pages

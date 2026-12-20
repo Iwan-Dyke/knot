@@ -31,11 +31,10 @@ A small verification receipt lives in `$XDG_CACHE_HOME/knot/library`
 (by default `~/.cache/knot/library`). Deleting the receipt or the HTML causes a
 full export on the next open.
 
-The default output is `views/library.html`
-under the selected dataset. The interface opens in **Graph**.
-For an ordinary dataset, no network is constructed until you select a record or
-choose a graph layout. **Overview** fits the graph in the window. The synthetic
-demo starts on its connected garden project. **Library** opens the same record
+The default output is `views/library.html` under the selected dataset.
+**Graph** opens with the whole network in view, including isolated records.
+You can search or open Library while the map is being laid out. The synthetic
+demo selects the garden project on this map. **Library** opens the same record
 with search beside the reader and context below the text. An explicit Library
 URL fragment opens the reader directly. Browser Back and Forward restore
 selection, filters, branches and view state within the session.
@@ -176,15 +175,19 @@ carry no editing session or permission to write back to a dataset.
 
 ## Follow a connection on the graph
 
-Choose a record in search or use **Explore connections** in Library. The ring
-marks the selected record. A square represents a note and a circle represents an
-entity, even if they have the same name. Choose a name to follow it in place.
-The preview below the graph shows note text or the relationship you followed.
-The trail above the title lets you revisit recent steps.
+Each note has a square and each entity has a circle. The legend counts the
+records on the map and the labels currently in view. Hover over a point to
+preview it. Select the point or its name to follow it in place. You can also
+choose a record in search or use **Explore connections** in Library.
+A ring marks your selection. The preview below the graph shows note text or
+the relationship you followed. The trail above the title lets you revisit
+recent steps.
 
-Roll the wheel towards an area or pinch to zoom. Nearby names and connections
-appear in small groups as space opens up. A **+N** beside a mark counts other
-records grouped nearby for display. Distance and grouping imply no relationship.
+Roll the wheel over an area or pinch to zoom. Points stay in the same locations
+relative to each other. As space opens up, names, arrows and relationship verbs
+appear automatically. On dense maps the faint background shows where many
+connections overlap. Use individual arrows or the connection list to check
+which records are related. Proximity alone carries no evidence.
 Drag the background to pan. **Overview** or Home fits the whole network while
 keeping your selection and filters. Use **Back** or browser Back to retrace
 your steps. Forward restores the later camera. Existing `#view=graph&id=…`,
@@ -204,6 +207,12 @@ reduced-motion preference makes camera and disclosure changes immediate.
 **Connections** jumps to the selected record's paged list, including relationships
 that cannot fit on the map. **Overview** also offers **Browse all connections**.
 Each connection retains its direction and individual evidence.
+
+The map uses a local Web Worker to compute positions and WebGL to draw points
+and lines. The viewer includes both in the offline file. If the browser blocks
+workers, the layout runs on the page. If WebGL is unavailable or its context
+is lost, the map uses Canvas 2D. Large maps may respond more slowly in these
+cases. Direct links to Library open without starting the map.
 
 ### Filters
 
@@ -315,7 +324,7 @@ knot browse --data-root /tmp/knot-example-data --output /tmp/knot-example.html -
 | Symptom | Check |
 | --- | --- |
 | New note or correction is missing | Rerun `knot view`, check the printed dataset/output path and select the record. An already open snapshot does not refresh itself. Use `--no-open` and reload if you want to reuse a tab. |
-| A note is readable in Library but absent from the graph | Check Filters and Associated notes. Zoom closer or open Connections to see neighbours omitted from the drawing. |
+| A note is readable in Library but absent from the graph | Check Filters and Associated notes. Zoom towards the points for names or open Connections for the full list. |
 | Browser reports `ERR_FILE_NOT_FOUND` | Open the exact path printed by the latest export. Regenerate if the file or temporary example directory was removed; use `--output` for a stable location. |
 | Export succeeds but browser launch fails | Open the printed HTML path manually. WSL uses `wslpath` and Windows PowerShell when available; a Windows browser needs the Windows/WSL path rather than a Linux-only file URL. |
 | Pandoc or PyVis is missing | Install Pandoc separately and the `visualisation`/`dev` extra in KNOT's Python environment. The legacy literal-text viewer needs PyVis but does not require Pandoc. |

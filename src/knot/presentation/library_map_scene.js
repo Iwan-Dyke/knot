@@ -5,11 +5,11 @@ const LibraryMapScene = (() => {
     stage,
     tools,
     {
+      base,
       tree,
       filtered,
       region,
       selected,
-      overview,
       navigate,
       inspect,
       preview,
@@ -21,7 +21,7 @@ const LibraryMapScene = (() => {
       inspected,
     },
   ) {
-    const canvas = element('canvas');
+    const canvas = element('canvas', undefined, 'map-detail');
     canvas.setAttribute('aria-hidden', 'true');
     stage.append(canvas);
     const ctx = canvas.getContext('2d'),
@@ -34,39 +34,24 @@ const LibraryMapScene = (() => {
       navigation: color('navigation'),
       accent: color('accent'),
     };
-    const ids = new Set(filtered.nodes.map((n) => n.id));
-    const neighbours = new Set();
-    for (const edge of filtered.adjacent.get(selected) || [])
-      neighbours.add(edge.from === selected ? edge.to : edge.from);
-    const points = tree.regions
-      .get('all')
-      .ids.filter((id) => ids.has(id) || id === selected)
-      .map((id) => ({
-        ...tree.positions.get(id),
-        id,
-        note: tree.byId.get(id).role === 'note',
-        linked: neighbours.has(id),
-      }));
+    const points = base.points;
+    const neighbours = new Map();
+    for (const e of filtered.adjacent.get(selected) || []) {
+      const other = e.from === selected ? e.to : e.from;
+      if (!neighbours.has(other) || !e.navigation) neighbours.set(other, e.navigation ? 1 : 0);
+    }
     const labels = new Map(),
       verbs = new Map(),
-      sizes = new Map(),
-      piles = new Map();
+      sizes = new Map();
+    let viewport;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    const minimum = Math.max(
-      0.000001,
-      Math.min(...[...tree.regions.values()].map((r) => r.radius)) * 0.12,
-    );
+    const minimum = Math.min(0.12, 0.6 / Math.sqrt(tree.positions.size));
     const home = { x: 0, y: 0, radius: 1 };
-    const centre = tree.positions.get(selected) || region;
+    // New selections share the fitted map. Following a mark on the map
+    // carries the exact camera, including a zoom or pan already in progress.
     const goal =
       saved?.camera ||
-      (overview
-        ? home
-        : {
-            x: centre.x,
-            y: centre.y,
-            radius: Math.min(0.89, region.radius),
-          });
+      (region.key === 'all' ? home : { x: region.x, y: region.y, radius: region.radius });
     let target = { ...goal },
       camera = { ...(reducedMotion.matches ? goal : start || goal) },
       frame = null,
@@ -91,6 +76,7 @@ const LibraryMapScene = (() => {
     tools.replaceChildren(zoomOut, counts, zoomIn);
     const grouped = element('span', undefined, 'map-grouped');
     stage.nextElementSibling.append(grouped);
+    base.attach(stage, palette, schedule);
     // Input updates a destination. One animation callback samples all input
     // received since the last display frame, including translation and pinch.
     function schedule() {
@@ -131,31 +117,31 @@ const LibraryMapScene = (() => {
       clearTimeout(pendingMove);
       pendingMove = setTimeout(moved, 120);
     }
-    function zoom(factor, x, y) {
-      const anchor = shown.find((p) =>
-        x == null
-          ? p.id === selected
-          : x >= p.box.left && x <= p.box.right && y >= p.box.top && y <= p.box.bottom,
-      );
+    function zoom(factor, x, y, record) {
+      const anchor =
+        x == null ? points.get(selected) : points.get(record) || viewport.nearest(x, y, 9);
       // Labels stay the same size on screen. Scale around their mark, or
       // each notch multiplies the distance between the pointer and the mark.
       // A pinch still follows the moving midpoint of the two fingers.
       if (anchor && pointers.size < 2) {
-        x = anchor.x;
-        y = anchor.y;
+        const fixed = viewport.project(anchor);
+        if (fixed.x >= 0 && fixed.x <= width && fixed.y >= 0 && fixed.y <= height) {
+          x = fixed.x;
+          y = fixed.y;
+        }
       }
       x ??= width / 2;
       y ??= height / 2;
       aim = { x, y, id: anchor?.id };
       const radius = Math.max(minimum, Math.min(1.6, target.radius / factor));
-      target.x += ((x - width / 2) * (target.radius - radius)) / (width * 0.39);
-      target.y += ((y - height / 2) * (target.radius - radius)) / (height * 0.39);
+      target.x += ((x - width / 2) * (target.radius - radius)) / (viewport.sx * camera.radius);
+      target.y += ((y - height / 2) * (target.radius - radius)) / (viewport.sy * camera.radius);
       target.radius = radius;
       move();
     }
     function pan(dx, dy) {
-      target.x -= (dx * target.radius) / (width * 0.39);
-      target.y -= (dy * target.radius) / (height * 0.39);
+      target.x -= (dx * target.radius) / (viewport.sx * camera.radius);
+      target.y -= (dy * target.radius) / (viewport.sy * camera.radius);
       aim = null;
       move();
     }
@@ -202,9 +188,18 @@ const LibraryMapScene = (() => {
       }
       return el;
     }
-    function measure(key, create) {
+    // Append first, then read dimensions together to avoid forcing layout
+    // for every new label on a wheel frame. Cache until the width changes.
+    function measure(ids) {
+      const fresh = ids.filter((id) => !sizes.has(id)).map(labelFor);
+      for (const el of fresh)
+        sizes.set(el.dataset.record, { w: el.offsetWidth, h: el.offsetHeight });
+      return sizes;
+    }
+    function verbSize(edge, parallel) {
+      const key = JSON.stringify([edge.label, !!edge.navigation, parallel && edge.status]);
       if (!sizes.has(key)) {
-        const el = create();
+        const el = verbFor(edge, parallel);
         sizes.set(key, { w: el.offsetWidth, h: el.offsetHeight });
       }
       return sizes.get(key);
@@ -236,17 +231,17 @@ const LibraryMapScene = (() => {
       }
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, width, height);
+      viewport = LibraryMapLayout.view(width, height, camera, tree, points);
       const placement = LibraryMapLayout.place(
+        viewport,
         {
-          width,
-          height,
           selected,
-          points,
-          measure: (id) => measure(id, () => labelFor(id)),
+          neighbours,
+          measure,
+          aim,
+          hovered: hovered?.record,
         },
-        camera,
         layout,
-        aim,
       );
       layout = placement.saved;
       const opacity = new Map(shown.map((p) => [p.id, p.opacity]));
@@ -255,7 +250,6 @@ const LibraryMapScene = (() => {
       const step = firstPaint || reducedMotion.matches ? 1 : dt / 125;
       firstPaint = false;
       let fading = false;
-      const counted = new Set();
       for (const p of shown) {
         visible.set(p.id, p);
         p.opacity = Math.min(1, (opacity.get(p.id) || 0) + step);
@@ -268,17 +262,12 @@ const LibraryMapScene = (() => {
         shown,
         filtered.adjacent,
         selected,
-        (edge, parallel) => measure(edge.id, () => verbFor(edge, parallel)),
+        verbSize,
         width,
         height,
       );
       const named = new Set();
-      const obstacles = shown.map((p) => ({
-        left: p.left,
-        right: p.box.right,
-        top: p.top,
-        bottom: p.top + sizes.get(p.id).h,
-      }));
+      base.draw(viewport, drawnEdges, hovered?.record || selected, shown);
       for (const line of [...drawnEdges].reverse()) {
         const { edge, label, parallel } = line;
         const hot =
@@ -287,10 +276,7 @@ const LibraryMapScene = (() => {
           (hovered?.record && (edge.to === hovered.record || edge.from === hovered.record));
         const alpha = Math.min(visible.get(edge.from).opacity, visible.get(edge.to).opacity);
         LibraryMapEdges.paint(ctx, line, palette, hot, alpha);
-        const { x, y } = line.tip;
-        obstacles.push({ left: x - 5, top: y - 5, right: x + 5, bottom: y + 5 });
         if (label) {
-          obstacles.push(label);
           const el = verbFor(edge, parallel);
           el.classList.toggle('map-hot', !!hot);
           el.setAttribute('aria-pressed', String(edge.id === inspected));
@@ -300,21 +286,6 @@ const LibraryMapScene = (() => {
       }
       retire(verbs, named);
       for (const p of shown) {
-        const badge = p.grouped && LibraryMapLayout.badge(p, obstacles, width, height);
-        if (badge) {
-          obstacles.push(badge);
-          let pile = piles.get(p.id);
-          if (!pile) {
-            pile = element('span', undefined, 'map-pile');
-            pile.setAttribute('aria-hidden', 'true');
-            piles.set(p.id, pile);
-            stage.append(pile);
-          }
-          const more = '+' + p.grouped;
-          if (pile.textContent !== more) pile.textContent = more;
-          position(pile, badge.left, badge.top, p.opacity);
-          counted.add(p.id);
-        }
         ctx.globalAlpha = p.opacity;
         const active = p.id === selected;
         const note = tree.byId.get(p.id).role === 'note';
@@ -332,16 +303,17 @@ const LibraryMapScene = (() => {
           ctx.stroke();
         }
       }
-      retire(piles, counted);
       ctx.globalAlpha = 1;
       const scale = 1 / camera.radius;
       const message = scale >= 10 ? Math.round(scale) + '×' : Math.round(scale * 100) + '%';
       if (counts.textContent !== message) counts.textContent = message;
-      const detail = placement.grouped
-        ? placement.grouped + ' grouped · Zoom for more'
-        : shown.length
-          ? 'Drag to pan · Wheel or pinch to zoom'
-          : 'No records in view · Use Overview';
+      const detail = shown.length
+        ? points.size.toLocaleString() +
+          (points.size === 1 ? ' record' : ' records') +
+          ' · ' +
+          shown.length +
+          (shown.length === 1 ? ' label' : ' labels')
+        : 'No labels in view · Use Overview';
       if (grouped.textContent !== detail) grouped.textContent = detail;
       zoomIn.disabled = camera.radius <= minimum;
       zoomOut.disabled = camera.radius >= 1.6;
@@ -356,7 +328,7 @@ const LibraryMapScene = (() => {
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     }
     function at(p) {
-      const node = shown.find((n) => Math.hypot(n.x - p.x, n.y - p.y) <= 13);
+      const node = viewport.nearest(p.x, p.y, 11);
       if (node) return { record: node.id };
       const ratio = devicePixelRatio || 1;
       ctx.lineWidth = 10;
@@ -375,7 +347,12 @@ const LibraryMapScene = (() => {
         e.preventDefault();
         const p = local(e);
         const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1);
-        zoom(Math.exp(-Math.max(-165, Math.min(165, delta)) * 0.00105), p.x, p.y);
+        zoom(
+          Math.exp(-Math.max(-165, Math.min(165, delta)) * 0.00105),
+          p.x,
+          p.y,
+          e.target.dataset.record,
+        );
       },
       { passive: false },
     );
@@ -461,6 +438,11 @@ const LibraryMapScene = (() => {
     if (start) schedule();
     return {
       snapshot: () => ({ camera: { ...target }, layout }),
+      contains(id) {
+        if (!viewport || !points.has(id)) return false;
+        const { x, y } = viewport.project(points.get(id));
+        return x >= 11 && x <= width - 11 && y >= 11 && y <= height - 11;
+      },
       fit() {
         target = { ...home };
         layout = aim = null;
@@ -474,6 +456,7 @@ const LibraryMapScene = (() => {
         clearTimeout(pendingMove);
         cancelAnimationFrame(frame);
         observer.disconnect();
+        base.detach();
       },
     };
   }

@@ -194,7 +194,10 @@ const LibraryGraph = (() => {
         lastSeed = state.seed;
       }
       const selection = route();
-      onMap = !state.full && !state.branches && (!!selection.map || index.byId.has(selection.id));
+      onMap =
+        !state.full &&
+        !state.branches &&
+        (!selection.id || !!selection.map || index.byId.has(selection.id));
       $('graph-panel').classList.toggle('map-mode', onMap);
       $('network-map').hidden = !onMap;
       $('depth-controls').hidden = onMap || state.full;
@@ -219,7 +222,22 @@ const LibraryGraph = (() => {
         showDetail(filtered.connections.find((e) => e.id === state.inspected));
         $('map-preview').hidden = !!state.inspected;
         visible = { nodes: [], edges: [] };
-        map.render(selection, filtered, state.inspected, state.mapOpen);
+        // An unfiltered map includes isolated entities too. Keep the shared
+        // eligibility rules unchanged for filters, other layouts and Idle.
+        const f = state.filters;
+        const all =
+          (!f.status || f.status === 'all') &&
+          (!f.origin || f.origin === 'all') &&
+          !f.kind &&
+          !f.type &&
+          !f.theme &&
+          f.showNotes !== false;
+        map.render(
+          selection,
+          all ? { ...filtered, nodes: index.nodes } : filtered,
+          state.inspected,
+          state.mapOpen,
+        );
         state.mapOpen = null;
         connections();
         sync();
@@ -570,7 +588,7 @@ const LibraryGraph = (() => {
             $('network-map').querySelector('.map-stage');
           if (state.inspectionOrigin) panel.scrollTop = state.inspectionOrigin.scroll;
           state.inspectionOrigin = null;
-          control.focus({ preventScroll: true });
+          (control || $('selection-title')).focus({ preventScroll: true });
         }
         changed();
         return;

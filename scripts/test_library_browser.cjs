@@ -387,7 +387,7 @@ async function checkDenseFocus(page, folder) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const sampleWheel = () =>
     stage.evaluate(async (s) => {
-      const ctx = s.querySelector('canvas').getContext('2d'),
+      const ctx = s.querySelector('canvas.map-detail').getContext('2d'),
         clear = ctx.clearRect;
       let paints = 0;
       ctx.clearRect = function (...args) {
@@ -435,7 +435,7 @@ async function checkDenseFocus(page, folder) {
   // Compare the drawn node centres in overview coordinates. Zoom can also
   // take peripheral records outside the viewport, so a total alone is insufficient.
   await stage.evaluate((s) => {
-    const ctx = s.querySelector('canvas').getContext('2d'),
+    const ctx = s.querySelector('canvas.map-detail').getContext('2d'),
       original = ctx.arc;
     s.centres = [];
     ctx.arc = function (x, y, ...args) {
@@ -526,6 +526,7 @@ async function checkReadingJourney(page, folder, ids) {
     assert.equal(await page.locator('#node-spacing').isVisible(), false);
     const stage = page.locator('.map-stage');
     const camera = () => page.evaluate(() => knotLibrary.graph.getState().mapOpen.camera);
+    await stage.waitFor();
     const before = await camera();
     await stage.hover();
     await page.mouse.wheel(0, -100);
@@ -627,6 +628,7 @@ async function main() {
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     if (!process.argv.includes('--idle-only') && !process.argv.includes('--reading-only')) {
+      await require('./test_graph_overview.cjs')(context, folder, ids);
       await checkContinuousGraph(page, folder, ids);
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
@@ -668,7 +670,7 @@ async function main() {
     assert.equal(
       await page.evaluate(() => knotLibrary.graph.network),
       null,
-      'No network starts before a selection',
+      'The overview needs no live network instance',
     );
     await page.locator('#view-library').click();
     assert.equal(
@@ -1087,6 +1089,7 @@ async function main() {
     assert.ok((await page.locator('#selection-title').innerText()).includes('Not included'));
     await page.goto(pathToFileURL(path.join(folder, 'demo.html')).href);
     assert.equal(await page.evaluate(() => knotLibrary.graph.seed), ids.project);
+    await page.locator('.map-stage [aria-current=true]').waitFor();
     assert.ok(await page.evaluate(() => knotLibrary.graph.visible.nodes.length >= 8));
     assert.ok(await page.evaluate(() => knotLibrary.graph.visible.edges.length >= 8));
     await page.locator('#live-tools > summary').click();

@@ -1,5 +1,5 @@
 /* A deterministic display hierarchy. Every record has exactly one leaf location. */
-const LibraryMapModel = (() => {
+function createLibraryMapModel() {
   function build(nodes, edges) {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const neighbours = new Map(nodes.map((n) => [n.id, new Set()]));
@@ -90,23 +90,91 @@ const LibraryMapModel = (() => {
       });
     }
     place(root, 0, 0, 1, edges);
-    // Nested regions can extend beyond the outer ring. Fit every leaf at
-    // overview scale while retaining the same centres for region links.
-    let extent = 1;
-    for (const p of positions.values()) extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y));
-    if (extent > 1) {
-      for (const p of positions.values()) {
-        p.x /= extent;
-        p.y /= extent;
-      }
+    if (root.children.length) {
+      spread(root.ids.map((id) => positions.get(id)));
       for (const region of regions.values()) {
         if (region === root) continue;
-        region.x /= extent;
-        region.y /= extent;
-        region.radius /= extent;
+        const landmark = positions.get(region.ids[0]);
+        region.x = landmark.x;
+        region.y = landmark.y;
+        let radius = 0;
+        for (const id of region.ids) {
+          const point = positions.get(id);
+          radius = Math.max(radius, Math.abs(point.x - landmark.x), Math.abs(point.y - landmark.y));
+        }
+        region.radius = Math.min(
+          regions.get(region.parent).radius * 0.95,
+          Math.max(radius, 1 / Math.sqrt(nodes.length)),
+        );
       }
     }
-    return { regions, leaf, byId, positions };
+    // Rank order is fixed in world space. At any zoom a cell can yield a
+    // representative name without measuring or sorting all its occupants.
+    const grids = [];
+    for (let side = 8; side <= 256 && side * side <= nodes.length * 8; side *= 2) {
+      const cells = new Map();
+      const cell = (value) => Math.min(side - 1, Math.floor(((value + 1) * side) / 2));
+      root.ids.forEach((id, rank) => {
+        const p = positions.get(id);
+        const key = cell(p.y) * side + cell(p.x);
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push(rank);
+      });
+      grids.push({ side, cells });
+    }
+    return { regions, leaf, byId, positions, grids };
+  }
+
+  // Nested groups shrink faster than the number of records they contain.
+  // Spread each axis by rank, preserving local order, then separate close
+  // neighbours with a short, bounded grid pass. Never run physics on zoom.
+  function spread(points) {
+    const gap = 1.32 / Math.sqrt(points.length);
+    const side = Math.ceil(2 / gap) + 2;
+    for (const axis of ['x', 'y']) {
+      const ordered = [...points].sort((a, b) => a[axis] - b[axis]);
+      ordered.forEach((p, i) => {
+        p[axis] = 0.24 * p[axis] + 0.76 * ((2 * i + 1) / points.length - 1);
+      });
+    }
+    for (const p of points) {
+      const { x, y } = p;
+      p.x = x * Math.sqrt(1 - (y * y) / 2);
+      p.y = y * Math.sqrt(1 - (x * x) / 2);
+    }
+    points[0].x = points[0].y = 0;
+    for (let pass = 0; pass < 14; pass++) {
+      const cells = new Map();
+      for (const p of points) {
+        const key = Math.floor((p.x + 1) / gap) + side * Math.floor((p.y + 1) / gap);
+        for (let j = -1; j <= 1; j++)
+          for (let i = -1; i <= 1; i++) {
+            const bucket = cells.get(key + side * j + i);
+            if (!bucket) continue;
+            for (const q of bucket) {
+              const dx = p.x - q.x,
+                dy = p.y - q.y;
+              const d2 = dx * dx + dy * dy;
+              if (d2 >= gap * gap || d2 === 0) continue;
+              const k = (gap / Math.sqrt(d2) - 1) * 0.5;
+              p.x += dx * k;
+              p.y += dy * k;
+              if (q !== points[0]) {
+                q.x -= dx * k;
+                q.y -= dy * k;
+              }
+            }
+          }
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push(p);
+      }
+    }
+    let extent = 1;
+    for (const p of points) extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y));
+    for (const p of points) {
+      p.x /= extent;
+      p.y /= extent;
+    }
   }
 
   // Lay out the small graph or one group of siblings. The first is the parent's landmark: fixing
@@ -139,7 +207,11 @@ const LibraryMapModel = (() => {
       }
     }
     const extent = Math.max(1, ...points.map((p) => Math.hypot(p.x, p.y)));
-    return points.map((p) => ({ x: p.x / extent, y: p.y / extent }));
+    return points.map((p) => {
+      const scale =
+        key === 'all' && points.length > 8 ? 1 + 0.6 * (1 - Math.hypot(p.x, p.y) / extent) : 1;
+      return { x: (p.x * scale) / extent, y: (p.y * scale) / extent };
+    });
   }
 
   function project(tree, key, nodes, edges) {
@@ -189,6 +261,30 @@ const LibraryMapModel = (() => {
       isolated: [...owner.keys()].filter((id) => !connected.has(id)).length,
     };
   }
-  return { build, project };
-})();
+  // A dense overview represents every connection once in a world-space
+  // raster. Count overlapping strokes with a soft ceiling so hubs do not
+  // turn into opaque wedges. Individual edges are drawn live above this.
+  function density(positions, edges) {
+    if (edges.length <= 1400) return null;
+    const width = 1024,
+      height = 640;
+    const pixels = new Uint8ClampedArray(width * height);
+    const pixel = (p) => ({ x: (1 + p.x) * (width - 1) * 0.5, y: (1 + p.y) * (height - 1) * 0.5 });
+    for (const e of edges) {
+      const a = pixel(positions.get(e.from)),
+        b = pixel(positions.get(e.to));
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))));
+      const dx = (b.x - a.x) / steps,
+        dy = (b.y - a.y) / steps;
+      for (let i = 0; i <= steps; i++) {
+        if (e.navigation && i % 10 >= 5) continue;
+        const k = Math.round(a.x + dx * i) + width * Math.round(a.y + dy * i);
+        if (pixels[k] < 255) pixels[k]++;
+      }
+    }
+    return { width, height, pixels };
+  }
+  return { build, project, density };
+}
+const LibraryMapModel = createLibraryMapModel();
 if (typeof module !== 'undefined' && module.exports) module.exports = LibraryMapModel;

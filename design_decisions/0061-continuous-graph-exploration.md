@@ -5,6 +5,7 @@
 - Implementation: Implemented in the Graph/Library viewer
 - Related: [0026](0026-live-offline-graph-filters.md), [0050](0050-owner-local-library-authoring.md)
 - Supersedes: [0047](0047-unified-knowledge-library-and-graph-exploration.md) only for the primary graph layout and the transition to overview
+- Superseded in part by [0062](0062-whole-graph-zoom.md) for the unselected landing view, grouped counts and drawing limits.
 
 ## Context
 

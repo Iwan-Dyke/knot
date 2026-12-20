@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { build, project } = require('../src/knot/presentation/library_map_model.js');
+const { build, project, density } = require('../src/knot/presentation/library_map_model.js');
 const nodes = Array.from({ length: 121 }, (_, i) => ({ id: 'n' + i, title: 'Record ' + i }));
 const edges = nodes.slice(1, -2).map((n, i) => ({ id: 'e' + i, from: 'n0', to: n.id }));
 edges.push({ id: 'reverse', from: 'n1', to: 'n0' }, { id: 'loop', from: 'n1', to: 'n1' });
@@ -52,40 +52,45 @@ assert.ok(
 
 // Zoom is continuous. A band controls only how many names the viewport can
 // support. A small reversal must not remove newly revealed names.
-const { place, intersects, levelFor } = require('../src/knot/presentation/library_map_layout.js');
+const {
+  view,
+  place,
+  intersects,
+  levelFor,
+} = require('../src/knot/presentation/library_map_layout.js');
 assert.equal(levelFor(1, 0), 0);
 assert.equal(levelFor(0.9, 0), 1);
 assert.equal(levelFor(0.94, 1), 1);
 assert.equal(levelFor(1, 1), 0);
 
-const points = nodes.map((record, rank) => ({
-  ...geography.get(record.id),
-  id: record.id,
-  rank,
-  linked: rank > 0,
-  note: rank % 2 === 1,
-}));
+function marks(tree) {
+  return new Map(
+    tree.regions
+      .get('all')
+      .ids.map((id, rank) => [id, { ...tree.positions.get(id), id, rank, note: rank % 2 === 1 }]),
+  );
+}
+const points = marks(tree);
 const home = { x: 0, y: 0, radius: 1 };
 for (const [width, height] of [
   [1160, 500],
   [358, 366],
   [288, 312],
 ]) {
-  const frame = {
-    width,
-    height,
-    points,
+  const frame = view(width, height, home, tree, points);
+  const options = {
     selected: 'n0',
-    measure: () => ({ w: Math.min(width * 0.4, 146), h: 36 }),
+    neighbours: new Map(),
+    measure: (ids) => new Map(ids.map((id) => [id, { w: Math.min(width * 0.4, 146), h: 36 }])),
   };
-  const initial = place(frame, home);
+  const initial = place(frame, options);
   assert.equal(initial.shown[0].id, 'n0');
-  assert.equal(initial.grouped + initial.shown.length, points.length);
-  assert.ok(initial.shown.length >= 3 && initial.grouped > 0);
-  const closer = place(frame, { ...home, radius: 0.9 }, initial.saved);
+  assert.ok(initial.shown.length >= 3 && initial.shown.length < points.size);
+  const next = view(width, height, { ...home, radius: 0.85 }, tree, points);
+  const closer = place(next, options, initial.saved);
   assert.ok(closer.shown.some((p) => !initial.shown.some((q) => p.id === q.id)));
   assert.ok(closer.shown.length <= initial.shown.length + 2);
-  const restored = place(frame, { ...home, radius: 0.9 }, structuredClone(closer.saved));
+  const restored = place(next, options, structuredClone(closer.saved));
   assert.deepEqual(restored.shown, closer.shown);
   for (const scene of [initial, closer, restored]) {
     for (const [i, a] of scene.shown.entries()) {
@@ -93,37 +98,53 @@ for (const [width, height] of [
         a.box.left >= 0 && a.box.right <= width && a.box.top >= 0 && a.box.bottom <= height,
       );
       for (const b of scene.shown.slice(i + 1)) assert.ok(!intersects(a.box, b.box));
+      const projected = (scene === initial ? frame : next).project(points.get(a.id));
+      assert.deepEqual({ x: a.x, y: a.y }, projected, 'Names never move a mark');
     }
   }
+  for (const p of points.values()) {
+    const { x, y } = frame.project(p);
+    assert.equal(
+      frame.nearest(x, y, 8).id,
+      p.id,
+      'Every mark is individually selectable at overview',
+    );
+  }
+  const filtered = view(width, height, home, tree, new Map([['n0', points.get('n0')]]));
+  const other = frame.project(points.get('n1'));
+  assert.equal(filtered.nearest(other.x, other.y, 1), undefined);
 }
-console.log('Continuous map grouping, hysteresis, spacing and restoration passed');
+console.log('Continuous map, picking, hysteresis, spacing and restoration passed');
 
-// A tight viewport full of long names must not try to measure every record
-// when there is no room left. Spatial badges still account for every record.
+// A tight viewport full of long names must not measure every record.
+// Include the all-isolated case, with no connections to drive placement.
 let measured = 0;
-const packed = Array.from({ length: 15000 }, (_, id) => ({
-  id: String(id),
-  x: (id % 100) / 100,
-  y: (id % 150) / 150,
-  linked: true,
-  note: id % 2 === 0,
+const packed = Array.from({ length: 15000 }, (_, i) => ({
+  id: String(i),
+  title: 'Long synthetic name ' + i,
 }));
-const packedView = place(
-  {
-    width: 320,
-    height: 330,
-    points: packed,
-    selected: '0',
-    measure() {
-      measured++;
-      return { w: 135, h: 52 };
-    },
+const large = build(packed, []);
+const packedView = view(320, 330, home, large, marks(large));
+const visible = place(packedView, {
+  selected: '0',
+  neighbours: new Map(),
+  measure(ids) {
+    measured += ids.length;
+    return new Map(ids.map((id) => [id, { w: 135, h: 52 }]));
   },
-  home,
-);
+});
 assert.ok(measured <= 12);
+assert.equal(visible.shown[0].id, '0');
+assert.equal(packedView.points.size, packed.length);
 assert.equal(
-  packedView.shown.reduce((n, p) => n + 1 + p.grouped, 0),
+  new Set([...large.positions.values()].map((p) => p.x + ',' + p.y)).size,
   packed.length,
 );
-for (const p of tree.positions.values()) assert.ok(Math.max(Math.abs(p.x), Math.abs(p.y)) <= 1);
+for (const p of large.positions.values()) assert.ok(Math.max(Math.abs(p.x), Math.abs(p.y)) <= 1);
+const overview = density(
+  large.positions,
+  packed.slice(1).map(({ id }) => ({ from: '0', to: id })),
+);
+assert.ok(overview.pixels.some((v) => v > 0));
+assert.equal(density(geography, edges), null);
+console.log('Whole-map coverage, bounded label measurements and dense connections passed');

@@ -8,7 +8,8 @@ const assert = require('node:assert/strict');
 
 async function offlineContext(browser, report, label) {
   const context = await browser.newContext({
-    viewport: { width: 1500, height: 1000 }, serviceWorkers: 'block',
+    viewport: { width: 1500, height: 1000 },
+    serviceWorkers: 'block',
   });
   await context.route(/https?:\/\//, (route) => {
     report.blocked_requests.push({ context: label, url: route.request().url() });
@@ -48,6 +49,7 @@ async function main() {
       );
       const runs = {
         startup: [],
+        overview: [],
         metadata: [],
         body: [],
         reader: [],
@@ -67,6 +69,15 @@ async function main() {
             () => performance.getEntriesByName('knot-library-ready')[0].startTime,
           ),
         );
+        await page.waitForSelector('.map-stage .map-base');
+        runs.overview.push(
+          await page.evaluate(async () => {
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            );
+            return performance.now();
+          }),
+        );
         assert.equal(await page.evaluate(() => knotLibrary.graph.network), null);
         assert.deepEqual(errors, []);
         await context.close();
@@ -76,8 +87,12 @@ async function main() {
         page = await context.newPage();
       await page.goto(pathToFileURL(file).href);
       await page.waitForFunction(() => window.knotLibrary);
+      const stage = await page.waitForSelector('.map-stage');
+      await stage.waitForSelector('.map-density');
+      const renderer = await stage.getAttribute('data-renderer');
       const warm = await page.evaluate(async () => {
         const values = {
+          zoomFrames: [],
           metadata: [],
           body: [],
           reader: [],
@@ -87,6 +102,30 @@ async function main() {
         };
         const painted = () =>
           new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        // Sample display-frame intervals across six wheel sweeps at the hub.
+        // Each interval uses two successive animation callback timestamps.
+        const stage = document.querySelector('.map-stage');
+        const rect = stage.getBoundingClientRect();
+        const clientX = rect.left + rect.width / 2,
+          clientY = rect.top + rect.height / 2;
+        await painted();
+        const nextFrame = () => new Promise(requestAnimationFrame);
+        let last = await nextFrame();
+        for (const sign of [-1, 1, -1, 1, -1, 1]) {
+          for (let i = 0; i < 15; i++) {
+            stage.dispatchEvent(
+              new WheelEvent('wheel', { clientX, clientY, deltaY: sign * 90, cancelable: true }),
+            );
+            const now = await nextFrame();
+            values.zoomFrames.push(now - last);
+            last = now;
+            if (stage.querySelectorAll('.map-landmark').length > 40)
+              throw Error('Map label budget exceeded');
+          }
+        }
+        const camera = knotLibrary.graph.getState().mapOpen.camera;
+        if (Math.abs(camera.radius - 1) > 1e-5) throw Error('Zoom did not return to overview');
+        await painted();
         for (let i = 0; i < 50; i++) {
           let start = performance.now();
           knotLibrary.index.search('Historic ' + i);
@@ -103,10 +142,11 @@ async function main() {
           await painted();
           values.graph.push(performance.now() - start);
           if (
-            knotLibrary.graph.visible.nodes.length > 100 ||
+            !document.querySelector('.map-landmark[aria-current=true]') ||
+            knotLibrary.graph.visible.nodes.length > 40 ||
             knotLibrary.graph.visible.edges.length > 300
           )
-            throw Error('Graph bounds exceeded');
+            throw Error('Graph selection or detail bounds failed');
           start = performance.now();
           document.getElementById('view-library').click();
           await painted();
@@ -121,6 +161,7 @@ async function main() {
       const p95 = (values) =>
         [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1] ?? null;
       report.profiles[profile] = {
+        renderer,
         bytes: (await fs.stat(file)).size,
         runs,
         p95: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, p95(v)])),

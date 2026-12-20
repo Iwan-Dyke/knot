@@ -171,6 +171,7 @@ print(json.dumps({'plain': plain['note'], 'revision': plain['revision'], 'org': 
     assert.equal(history(created)[0].body, original);
     assert.equal(history(created).at(-1).navigation.links[0].reason, 'Expanded context.');
     await page.locator('#explore-selection').click();
+    await page.locator('.map-stage .map-landmark[aria-current=true]').waitFor();
     assert.equal(
       await page.evaluate(
         (id) => knotLibrary.graph.visible.nodes.find((n) => n.id === id).title,

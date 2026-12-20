@@ -26,9 +26,9 @@ opens offline without Python or Pandoc. The generator refuses a nonempty destina
 and does not select it as your normal dataset, commit, push or change personal data.
 
 `knot view example` opens the graph on **Community garden project**, with its
-connected notes and entities already visible. Ordinary `knot view` still starts
-with search/selection. An explicit URL fragment or `--focus SEARCH` overrides the
-demo's starting record.
+ring marking the starting record among all 14 points. Ordinary `knot view`
+opens the whole graph with no record selected. An explicit URL fragment or
+`--focus SEARCH` overrides the demo's starting record.
 
 The generated collection contains eight notes and six entities, with nine active
 source-backed claims plus saved note links and associations. Markdown and Org,

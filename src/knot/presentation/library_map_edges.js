@@ -41,7 +41,8 @@ const LibraryMapEdges = (() => {
           const curve = route(a, b, bend);
           if (avoid && crosses(selection, curve.start, curve.control, curve.tip)) continue;
           const label = size && labelPosition(curve, size, boxes, width, height);
-          if (!line || label) line = { ...curve, edge, parallel, label, primary: primary(edge) };
+          if (!line || label)
+            line = { ...curve, edge, parallel, label, primary: !selected || primary(edge) };
           if (!size) break;
           if (label) {
             boxes.push(label);

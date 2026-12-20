@@ -17,7 +17,7 @@ operate them. The [release checklist](../docs/release.md) tracks pending deliver
 | Evidence-grounded research and synthesis | [0060](0060-evidence-grounded-research-and-synthesis.md) (Proposed; opt-in termination correction implemented) |
 | Authoring and AI access | [0021](0021-scoped-local-mcp-server.md), [0025](0025-owner-local-note-cli.md), [0032](0032-guided-zettelkasten-authoring.md), [0033](0033-owner-mcp-authoring-and-runtime-diagnostics.md), [0050](0050-owner-local-library-authoring.md) |
 | Curation and naming | [0027](0027-source-preserving-knowledge-curation.md), [0028](0028-meaningful-entity-names-and-value-presentation.md), [0030](0030-continuous-knowledge-curation.md), [0046](0046-guided-source-backed-curation.md) |
-| Viewer and navigation | [0061](0061-continuous-graph-exploration.md), [0047](0047-unified-knowledge-library-and-graph-exploration.md), [0026](0026-live-offline-graph-filters.md), [0035](0035-notes-in-the-unified-graph.md), [0044](0044-extensible-visual-and-knowledge-themes.md), [0045](0045-persistent-visual-themes-and-css-palettes.md) |
+| Viewer and navigation | [0062](0062-whole-graph-zoom.md), [0061](0061-continuous-graph-exploration.md), [0047](0047-unified-knowledge-library-and-graph-exploration.md), [0026](0026-live-offline-graph-filters.md), [0035](0035-notes-in-the-unified-graph.md), [0044](0044-extensible-visual-and-knowledge-themes.md), [0045](0045-persistent-visual-themes-and-css-palettes.md) |
 | Implemented module boundaries | [0036](0036-modular-retrieval-and-shared-boundaries.md), [0037](0037-feature-packages-for-the-whole-application.md), [0049](0049-explicit-workflow-and-presentation-boundaries.md) |
 
 ## Status and history
@@ -49,7 +49,8 @@ Important relationships:
   0049 separates terminal workflows and presentation state within those packages.
 - 0047 makes Graph/Library the default viewer, retaining 0026/0035's earlier viewer
   through `--legacy` and reusing its knowledge/filtering contracts. 0061 updates
-  the primary graph layout and overview navigation.
+  the primary graph layout and overview navigation. 0062 shows the whole graph
+  on entry and separates record positions from zoom-dependent labels.
 - 0051 proposes reviewed ontology changes, drawing on COA. 0052 accepts a
   STRIDE-inspired bounded evaluator and initial coverage rule, with later
   capabilities requiring separate decisions. Coverage CLI and scoped MCP are
@@ -136,6 +137,7 @@ not current command references; use the linked guides for today's behaviour.
 | [0059](0059-related-reviewed-question-navigation.md) | Offer reviewed questions without interpreting unsupported wording | Accepted for read-only navigation | Implemented bounded alternatives, source/access checks and revalidation |
 | [0060](0060-evidence-grounded-research-and-synthesis.md) | Evaluate evidence-grounded research before adding orchestration | Proposed | Opt-in client finalisation implemented; broader protocol unvalidated |
 | [0061](0061-continuous-graph-exploration.md) | Follow a record and its evidence on one continuous map | Accepted | Implemented in Graph/Library |
+| [0062](0062-whole-graph-zoom.md) | Show the whole graph and reveal detail on zoom | Accepted | Implemented in Graph/Library |
 
 ## Add or revise a decision
 

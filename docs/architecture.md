@@ -128,7 +128,9 @@ whole-dataset transactional publication protocol has been introduced.
 [ADR 0047](../design_decisions/0047-unified-knowledge-library-and-graph-exploration.md)
 adds one offline snapshot opening in Graph View, with a Library button
 for reading and browsing. [ADR 0061](../design_decisions/0061-continuous-graph-exploration.md)
-uses one map for record selection and overview. `knot view` and `just visualise` open that single page;
+uses one map for record selection and overview.
+[ADR 0062](../design_decisions/0062-whole-graph-zoom.md) fits every record on
+entry and reveals details continuously. `knot view` and `just visualise` open that single page;
 `knot browse` keeps an export-only default. The old viewer remains available through
 `knot view --legacy`.
 The snapshot builder checks input signatures before and after verification and
@@ -153,7 +155,9 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/library_reader.js` | Readable notes, entities, pinned evidence, backlinks and review/history context |
 | `presentation/library_graph.js` | Shared inspector, filters, keyboard list and optional vis-network layouts reused by Idle |
 | `presentation/library_map.js` and `library_map_scene.js` | Map lifecycle, camera input, previews, drawing and overview list |
-| `presentation/library_map_model.js`, `library_map_layout.js` and `library_map_edges.js` | Stable geography, label placement, grouping and directed edge paths |
+| `presentation/library_map_worker.js` and `library_map_model.js` | Offline worker, stable positions, spatial index and dense connection background |
+| `presentation/library_map_base.js` | WebGL point and line buffers, Canvas 2D fallback and context loss recovery |
+| `presentation/library_map_layout.js` and `library_map_edges.js` | Camera projection, point selection, label placement and directed edge paths |
 | `presentation/library_graph_style.js` | Pure manual and Idle style strategies, including complete mode resets and per-frame fades |
 | `presentation/library_layout.js` | Static coordinate spacing and optional network physics; the graph adapter pauses motion when hidden or reading, without changing knowledge |
 | `presentation/library_idle_model.js` | Read-only excerpt selection, filtered tour policy, bounded visit history and a cancellable phase clock |
@@ -165,8 +169,9 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/library.js` | DOM composition, search/tree/reader controls and session-only recents |
 
 [ADR 0048](../design_decisions/0048-idle-mode-autonomous-knowledge-exploration.md)
-adds manually started Idle exploration. Graph and Idle share the graph adapter's
-rendering function and one vis-network instance per window. Idle has its own traversal
+adds manually started Idle exploration. The optional branch and live layouts
+share the graph adapter's vis-network instance with Idle. The continuous map
+draws on its own canvases. Idle has its own traversal
 and layout state; the navigation controller saves manual context through shell
 callbacks on entry and restores it on exit.
 Automatic steps bypass ordinary history and recents. Idle does not mutate the shared

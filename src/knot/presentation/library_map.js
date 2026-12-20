@@ -5,7 +5,8 @@ const LibraryMap = (() => {
   function create(index, { navigate, relationship, inspect, moved, onFrame, fit }) {
     const $ = (id) => document.getElementById(id);
     const panel = $('network-map');
-    let tree, source, scene, lastSelection, picked, preview;
+    const base = LibraryMapBase.create();
+    let tree, source, scene, lastSelection, picked, preview, pending, cancel;
     function snapshot() {
       if (!scene) return null;
       const bundles = [...panel.querySelectorAll('details[data-bundle][open]')].map(
@@ -14,39 +15,62 @@ const LibraryMap = (() => {
       return { ...scene.snapshot(), bundles, via: lastSelection.via };
     }
     function stop() {
+      pending = null;
       scene?.stop();
       scene = null;
     }
     function follow(destination) {
-      if (destination.id === lastSelection.id && !lastSelection.map) {
+      if (lastSelection && destination.id === lastSelection.id && !lastSelection.map) {
         if (!$('active-relationship').hidden) inspect(null);
         return;
       }
-      if (
-        scene &&
-        [...panel.querySelectorAll('.map-landmark')].some(
-          (el) => el.dataset.record === destination.id,
-        )
-      )
-        picked = { ...snapshot(), via: lastSelection.id };
+      if (scene?.contains(destination.id)) picked = { ...snapshot(), via: lastSelection.id };
       navigate(destination);
     }
     function render(selection, filtered, inspected, saved) {
       if (source !== index.nodes) {
-        tree = LibraryMapModel.build(index.nodes, index.edges);
-        source = index.nodes;
+        cancel?.();
         stop();
+        source = index.nodes;
+        tree = picked = lastSelection = null;
+        cancel = LibraryMapWorker.prepare(index, (layout) => {
+          tree = layout;
+          cancel = null;
+          // A filter, a new selection, Library or Idle can supersede the
+          // original request while layout runs. Mount only the latest view.
+          if (!pending) return;
+          const request = pending;
+          const focus = document.activeElement === $('selection-title');
+          render(...request);
+          if (focus)
+            (
+              panel.querySelector('.map-landmark[aria-current="true"]') ||
+              panel.querySelector('.map-stage')
+            )?.focus({ preventScroll: true });
+          moved();
+        });
       }
+      const content = $('map-contents');
+      if (!tree) {
+        pending = [selection, filtered, inspected, saved];
+        content.setAttribute('aria-busy', 'true');
+        content.replaceChildren(
+          element('p', 'Laying out ' + counted(index.nodes.length, 'record') + '…', 'map-loading'),
+        );
+        $('map-browse').replaceChildren();
+        $('map-zoom').replaceChildren();
+        $('map-sheet').hidden = !inspected;
+        return;
+      }
+      content.removeAttribute('aria-busy');
       const previous = snapshot();
       const same = lastSelection?.id === selection.id && lastSelection?.map === selection.map;
       saved ??= picked ?? (same ? previous : null);
       picked = null;
       lastSelection = { ...selection, via: saved?.via };
       stop();
-      // A record starts one step closer than overview. Legacy region links
-      // still open at their original scale, even on deeply nested datasets.
+      // Legacy region links still open directly on the requested area.
       const region = tree.regions.get(selection.map || 'all');
-      const content = $('map-contents');
       content.replaceChildren();
       $('map-browse').replaceChildren();
       $('map-zoom').replaceChildren();
@@ -59,7 +83,14 @@ const LibraryMap = (() => {
         return;
       }
       if (!filtered.nodes.length && !tree.byId.has(selection.id)) {
-        content.append(element('p', 'No records match the current filters.'));
+        content.append(
+          element(
+            'p',
+            index.nodes.length
+              ? 'No records match the current filters.'
+              : 'This snapshot has no records.',
+          ),
+        );
         return;
       }
       const stage = element('div', undefined, 'map-stage');
@@ -77,7 +108,7 @@ const LibraryMap = (() => {
         element('span', 'Navigation', 'map-link-key'),
       );
       content.append(stage, legend);
-      const edges = new Map(filtered.connections.map((e) => [e.id, e]));
+      const edges = base.prepare(tree, filtered, selection.id);
       const neighbours = filtered.adjacent.get(selection.id) || [];
       const sheet = $('map-sheet');
       sheet.hidden = false;
@@ -141,18 +172,18 @@ const LibraryMap = (() => {
           body.append(
             element(
               'p',
-              'Choose a name to follow its connections, or an arrow to inspect its source.',
+              'Zoom in for names and relationships. Drag to pan or select any mark to follow it.',
             ),
           );
       }
       preview = () => show(null);
       preview();
       scene = LibraryMapScene.create(stage, $('map-zoom'), {
+        base,
         tree,
         filtered,
         region,
         selected: selection.id,
-        overview: selection.map === 'all',
         navigate: follow,
         inspect,
         preview: show,
@@ -163,7 +194,7 @@ const LibraryMap = (() => {
         saved,
         inspected,
       });
-      if (!selection.map) return;
+      if (!selection.map && selection.id) return;
       const all = $('map-browse');
       // The complete, paged text alternative is independent of visual grouping.
       const list = details('Browse all connections', !!saved?.bundles?.length);
@@ -210,9 +241,13 @@ const LibraryMap = (() => {
       stop,
       fit: () => scene?.fit(),
       select(id) {
+        if (pending) {
+          pending[2] = id;
+          $('map-sheet').hidden = !id;
+        }
         scene?.select(id);
         $('map-preview').hidden = !!id;
-        if (!id) preview?.();
+        if (!pending && !id) preview?.();
       },
     };
   }

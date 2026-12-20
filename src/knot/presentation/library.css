@@ -1199,7 +1199,7 @@ body.idle-active,
 .map-stage {
   position: relative;
   isolation: isolate;
-  height: clamp(22rem, 50vh, 52rem);
+  height: clamp(22rem, 100vh - 26rem, 60rem);
   background: radial-gradient(var(--glow) 0.8px, transparent 1px) 0 0 / 21px 21px;
   overflow: hidden;
   cursor: grab;
@@ -1220,8 +1220,7 @@ body.idle-active,
   pointer-events: none;
 }
 .map-landmark,
-.map-verb,
-.map-pile {
+.map-verb {
   position: absolute;
   inset: 0 auto auto 0;
   width: max-content;
@@ -1239,6 +1238,7 @@ body.idle-active,
   font-weight: 650;
   color: var(--text);
   text-wrap: balance;
+  overflow-wrap: anywhere;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -1248,12 +1248,11 @@ body.idle-active,
   color: var(--navigation-text);
   font-weight: 500;
 }
-.map-pile {
-  color: var(--navigation-text);
-  font-size: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  pointer-events: none;
+.map-loading {
+  min-height: 18rem;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
 }
 .map-verb {
   color: var(--muted);
@@ -1416,7 +1415,7 @@ body.idle-active,
     margin: 0 0.65rem;
   }
   .map-stage {
-    height: clamp(19rem, 40vh, 32rem);
+    height: clamp(19rem, 100vh - 30rem, 36rem);
   }
   .map-landmark {
     font-size: 0.83rem;
