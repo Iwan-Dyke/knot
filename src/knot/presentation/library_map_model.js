@@ -1,12 +1,16 @@
 /* A deterministic display hierarchy. Every record has exactly one leaf location. */
 function createLibraryMapModel() {
-  function build(nodes, edges) {
+  // This factory is serialized into a worker. Keep every dependency inside it.
+  /** @param {LayoutNode[]} nodes @param {LayoutLink[]} edges */
+  function hierarchy(nodes, edges) {
     const byId = new Map(nodes.map((n) => [n.id, n]));
+    /** @type {Map<string,Set<string>>} */
     const neighbours = new Map(nodes.map((n) => [n.id, new Set()]));
     for (const e of edges) {
       neighbours.get(e.from).add(e.to);
       neighbours.get(e.to).add(e.from);
     }
+    /** @param {string} a @param {string} b */
     function rank(a, b) {
       return (
         neighbours.get(b).size - neighbours.get(a).size ||
@@ -15,9 +19,20 @@ function createLibraryMapModel() {
         a.localeCompare(b)
       );
     }
-    const regions = new Map(),
-      leaf = new Map();
+
+    /** @type {Map<string,MapRegion>} */
+    const regions = new Map();
+    /** @type {Map<string,string>} */
+    const leaf = new Map();
+    /**
+     * @param {string[]} ids
+     * @param {string} key
+     * @param {string | null} parent
+     * @param {string} title
+     * @returns {MapRegion}
+     */
     function partition(ids, key, parent, title) {
+      /** @type {MapRegion} */
       const region = { key, parent, title, ids, children: [] };
       regions.set(key, region);
       if (ids.length <= (parent === null ? 24 : 8)) {
@@ -56,15 +71,32 @@ function createLibraryMapModel() {
       return region;
     }
     const root = partition([...byId.keys()].sort(rank), 'all', null, 'Whole map');
+
+    return { root, regions, leaf, byId };
+  }
+
+  /** @param {MapRegion} root @param {LayoutLink[]} edges */
+  function placeRegions(root, edges) {
+    /** @type {Map<string,Point>} */
     const positions = new Map();
+    /**
+     * @param {MapRegion} region
+     * @param {number} x
+     * @param {number} y
+     * @param {number} radius
+     * @param {LayoutLink[]} links
+     */
     function place(region, x, y, radius, links) {
       Object.assign(region, { x, y, radius });
       const children = region.children;
       const members = children.length ? children.map((c) => c.ids) : region.ids.map((id) => [id]);
+      /** @type {Map<string,number>} */
       const owner = new Map();
       members.forEach((ids, i) => ids.forEach((id) => owner.set(id, i)));
+      /** @type {number[][]} */
       const weights = members.map(() => Array(members.length).fill(0));
-      const internal = members.map(() => []);
+      /** @type {LayoutLink[][]} */
+      const internal = members.map(() => /** @type {LayoutLink[]} */ ([]));
       for (const edge of links) {
         const a = owner.get(edge.from),
           b = owner.get(edge.to);
@@ -90,6 +122,16 @@ function createLibraryMapModel() {
       });
     }
     place(root, 0, 0, 1, edges);
+    return positions;
+  }
+
+  /**
+   * @param {MapRegion} root
+   * @param {Map<string,MapRegion>} regions
+   * @param {Map<string,Point>} positions
+   * @param {number} count
+   */
+  function fitRegions(root, regions, positions, count) {
     if (root.children.length) {
       spread(root.ids.map((id) => positions.get(id)));
       for (const region of regions.values()) {
@@ -104,15 +146,26 @@ function createLibraryMapModel() {
         }
         region.radius = Math.min(
           regions.get(region.parent).radius * 0.95,
-          Math.max(radius, 1 / Math.sqrt(nodes.length)),
+          Math.max(radius, 1 / Math.sqrt(count)),
         );
       }
     }
+  }
+
+  /**
+   * @param {MapRegion} root
+   * @param {Map<string,Point>} positions
+   * @param {number} count
+   */
+  function spatialGrids(root, positions, count) {
     // Rank order is fixed in world space. At any zoom a cell can yield a
     // representative name without measuring or sorting all its occupants.
+    /** @type {SpatialGrid[]} */
     const grids = [];
-    for (let side = 8; side <= 256 && side * side <= nodes.length * 8; side *= 2) {
+    for (let side = 8; side <= 256 && side * side <= count * 8; side *= 2) {
+      /** @type {Map<number,number[]>} */
       const cells = new Map();
+      /** @param {number} value */
       const cell = (value) => Math.min(side - 1, Math.floor(((value + 1) * side) / 2));
       root.ids.forEach((id, rank) => {
         const p = positions.get(id);
@@ -122,16 +175,26 @@ function createLibraryMapModel() {
       });
       grids.push({ side, cells });
     }
+    return grids;
+  }
+
+  /** @param {LayoutNode[]} nodes @param {LayoutLink[]} edges */
+  function build(nodes, edges) {
+    const { root, regions, leaf, byId } = hierarchy(nodes, edges);
+    const positions = placeRegions(root, edges);
+    fitRegions(root, regions, positions, nodes.length);
+    const grids = spatialGrids(root, positions, nodes.length);
     return { regions, leaf, byId, positions, grids };
   }
 
   // Nested groups shrink faster than the number of records they contain.
   // Spread each axis by rank, preserving local order, then separate close
   // neighbours with a short, bounded grid pass. Never run physics on zoom.
+  /** @param {Point[]} points */
   function spread(points) {
     const gap = 1.32 / Math.sqrt(points.length);
     const side = Math.ceil(2 / gap) + 2;
-    for (const axis of ['x', 'y']) {
+    for (const axis of /** @type {const} */ (['x', 'y'])) {
       const ordered = [...points].sort((a, b) => a[axis] - b[axis]);
       ordered.forEach((p, i) => {
         p[axis] = 0.24 * p[axis] + 0.76 * ((2 * i + 1) / points.length - 1);
@@ -144,6 +207,7 @@ function createLibraryMapModel() {
     }
     points[0].x = points[0].y = 0;
     for (let pass = 0; pass < 14; pass++) {
+      /** @type {Map<number,Point[]>} */
       const cells = new Map();
       for (const p of points) {
         const key = Math.floor((p.x + 1) / gap) + side * Math.floor((p.y + 1) / gap);
@@ -179,6 +243,7 @@ function createLibraryMapModel() {
 
   // Lay out the small graph or one group of siblings. The first is the parent's landmark: fixing
   // it at the origin gives the same record one position at every zoom level.
+  /** @param {number[][]} weights @param {string} key */
   function arrange(weights, key) {
     const turn = [...key].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0) * 0.01;
     const points = weights.map((_, i) => ({
@@ -214,12 +279,27 @@ function createLibraryMapModel() {
     });
   }
 
+  /**
+   * @param {Pick<MapTree,'regions'> & {byId:Map<string,LayoutNode>}} tree
+   * @param {string} key
+   * @param {LayoutNode[]} nodes
+   * @param {LibraryEdge[]} edges
+   */
   function project(tree, key, nodes, edges) {
     const region = tree.regions.get(key);
     if (!region) return null;
-    const allowed = new Set(nodes.map((n) => n.id)),
-      owner = new Map();
+
+    const allowed = new Set(nodes.map((n) => n.id));
+    /** @type {Map<string,string>} */
+    const owner = new Map();
+    /** @type {{key:string;title:string;count:number; record:string | null}[]} */
     const groups = [];
+    /**
+     * @param {string} key
+     * @param {string} title
+     * @param {string[]} ids
+     * @param {string | null} record
+     */
     function add(key, title, ids, record) {
       const members = ids.filter((id) => allowed.has(id));
       if (!members.length) return;
@@ -231,8 +311,10 @@ function createLibraryMapModel() {
     } else {
       for (const id of region.ids) add(id, tree.byId.get(id).title, [id], id);
     }
-    const pairs = new Map(),
-      connected = new Set();
+
+    /** @type {Map<string,{ends:string[];edges:LibraryEdge[]}>} */
+    const pairs = new Map();
+    const connected = new Set();
     let inside = 0,
       crossing = 0;
     for (const e of edges) {
@@ -264,11 +346,13 @@ function createLibraryMapModel() {
   // A dense overview represents every connection once in a world-space
   // raster. Count overlapping strokes with a soft ceiling so hubs do not
   // turn into opaque wedges. Individual edges are drawn live above this.
+  /** @param {Map<string,Point>} positions @param {LayoutLink[]} edges */
   function density(positions, edges) {
     if (edges.length <= 1400) return null;
     const width = 1024,
       height = 640;
     const pixels = new Uint8ClampedArray(width * height);
+    /** @param {Point} p */
     const pixel = (p) => ({ x: (1 + p.x) * (width - 1) * 0.5, y: (1 + p.y) * (height - 1) * 0.5 });
     for (const e of edges) {
       const a = pixel(positions.get(e.from)),

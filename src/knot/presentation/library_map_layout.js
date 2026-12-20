@@ -1,11 +1,13 @@
 /* World positions come from the layout. Only names compete for screen space. */
 const LibraryMapLayout = (() => {
+  /** @param {LabelBox} a @param {LabelBox} b */
   const intersects = (a, b, pad = 0) =>
     a.left < b.right + pad &&
     a.right + pad > b.left &&
     a.top < b.bottom + pad &&
     a.bottom + pad > b.top;
 
+  /** @param {number} radius @param {number} last */
   function levelFor(radius, last) {
     const level = Math.log(1 / radius) / Math.log(1.12);
     if (last == null) return Math.max(0, Math.round(level));
@@ -14,22 +16,39 @@ const LibraryMapLayout = (() => {
 
   // Shared by the GPU, the accessible labels, pointer picking and the
   // software renderer. Overview leaves enough room around the outer marks.
+  /**
+   * @param {number} width
+   * @param {number} height
+   * @param {MapCamera} camera
+   * @param {Pick<MapTree,'regions'|'grids'>} tree
+   * @param {MapPoints} points
+   */
   function view(width, height, camera, tree, points, live = false) {
     const scale = 0.86 / camera.radius;
     const sx = (width * scale) / 2,
       sy = (height * scale) / 2;
     const ids = tree.regions.get('all').ids;
     const grids = tree.grids;
+    /** @param {Point} p */
     const project = (p) => ({
       x: width / 2 + (p.x - camera.x) * sx,
       y: height / 2 + (p.y - camera.y) * sy,
     });
+    /**
+     * @param {SpatialGrid | null} grid
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {VisitMark} each
+     */
     function visit(grid, x, y, w, h, each) {
       if (!grid) {
         for (const p of points.values()) each(p);
         return;
       }
       const { side, cells } = grid;
+      /** @param {number} n */
       const cell = (n) => Math.floor(((n + 1) * side) / 2);
       const x0 = Math.max(0, cell(x - w)),
         x1 = Math.min(side - 1, cell(x + w));
@@ -45,7 +64,13 @@ const LibraryMapLayout = (() => {
           }
         }
     }
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} radius
+     */
     function nearest(x, y, radius) {
+      /** @type {MapMark | undefined} */
       let best,
         distance = radius * radius;
       visit(
@@ -67,6 +92,7 @@ const LibraryMapLayout = (() => {
       );
       return best;
     }
+    /** @param {VisitMark} each */
     function candidates(each) {
       if (live && points.size > 160) {
         // Moving points invalidate the static grids. Sample the first usable
@@ -106,15 +132,17 @@ const LibraryMapLayout = (() => {
     };
   }
 
-  function place(frame, { selected, neighbours, measure, aim, hovered, connections }, saved) {
-    const { width, height, camera, points, project } = frame;
-    const level = levelFor(camera.radius, saved?.level);
-    const budget = Math.min(
-      40,
-      Math.max(4, Math.floor((width * height) / 76000)) + Math.min(24, level * 2),
-    );
+  /**
+   * @param {MapFrame} frame
+   * @param {LabelOptions} options
+   * @param {LabelLayout} [saved]
+   */
+  function labelCandidates(frame, { selected, neighbours, aim, hovered }, saved) {
+    const { width, height, points, project } = frame;
     const previous = new Map(saved?.slots.map((slot, i) => [slot.id, { ...slot, order: i }]));
+    /** @type {Map<string,LabelCandidate>} */
     const candidates = new Map();
+    /** @param {MapMark} point */
     function include(point) {
       if (!point) return false;
       const { id, rank, note } = point;
@@ -145,12 +173,24 @@ const LibraryMapLayout = (() => {
     // samples identify its visible neighbours instead of sorting them all.
     if (neighbours.size <= 512) for (const id of neighbours.keys()) include(points.get(id));
     frame.candidates(include);
+
+    return { candidates, include };
+  }
+
+  /**
+   * @param {LabelCandidate[]} ranked
+   * @param {MapFrame} frame
+   * @param {number} budget
+   * @param {Map<string,number>} neighbours
+   */
+  function distribute(ranked, frame, budget, neighbours) {
+    const { width, height, points } = frame;
     // Give every part of a busy view a name before using more slots in
     // one cluster. Rank, pointer and prior names still win within an area.
-    let ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
     if (points.size > 24) {
       const columns = Math.max(3, Math.ceil(Math.sqrt((budget * width) / height)));
       const rows = Math.max(3, Math.ceil(budget / columns));
+      /** @type {Map<number,number>} */
       const occupied = new Map();
       for (const p of ranked) {
         const area =
@@ -161,35 +201,70 @@ const LibraryMapLayout = (() => {
       }
       ranked.sort((a, b) => a.priority - b.priority);
     }
+  }
+
+  /**
+   * @param {MapFrame} frame
+   * @param {LabelCandidate[]} ranked
+   * @param {Map<string,LibraryEdge[]>} connections
+   * @param {number} level
+   * @param {ReturnType<typeof labelCandidates>} pool
+   */
+  function connectedLabels(frame, ranked, connections, level, pool) {
+    const { points, project, width, height } = frame;
+    const { include, candidates } = pool;
     // On a dense live network the highest ranked names may be unrelated.
     // As space opens, favour a connected endpoint near each leading name.
     // Only actual filtered links can supply these additional candidates.
-    if (connections && level > 0 && points.size > 24) {
-      const desired = Math.min(width, height) * 0.45;
-      for (const p of ranked.slice(0, Math.min(5, level + 1))) {
-        let best,
-          error = Infinity;
-        const edges = connections.get(p.id) || [];
-        for (let i = 0; i < Math.min(512, edges.length); i++) {
-          const e = edges[i];
-          const q = points.get(e.from === p.id ? e.to : e.from);
-          const { x, y } = project(q);
-          if (x < 11 || y < 11 || x > width - 11 || y > height - 11) continue;
-          const d = Math.hypot(p.x - x, p.y - y);
-          if (d > 70 && Math.abs(desired - d) < error) {
-            best = q;
-            error = Math.abs(desired - d);
-          }
-        }
-        if (best && include(best)) {
-          const q = candidates.get(best.id);
-          q.priority = Math.min(q.priority, Math.max(0, p.priority) + 0.5);
+    const desired = Math.min(width, height) * 0.45;
+    for (const p of ranked.slice(0, Math.min(5, level + 1))) {
+      let best,
+        error = Infinity;
+      const edges = connections.get(p.id) || [];
+      for (let i = 0; i < Math.min(512, edges.length); i++) {
+        const e = edges[i];
+        const q = points.get(e.from === p.id ? e.to : e.from);
+        const { x, y } = project(q);
+        if (x < 11 || y < 11 || x > width - 11 || y > height - 11) continue;
+        const d = Math.hypot(p.x - x, p.y - y);
+        if (d > 70 && Math.abs(desired - d) < error) {
+          best = q;
+          error = Math.abs(desired - d);
         }
       }
+      if (best && include(best)) {
+        const q = candidates.get(best.id);
+        q.priority = Math.min(q.priority, Math.max(0, p.priority) + 0.5);
+      }
+    }
+  }
+
+  /**
+   * @param {MapFrame} frame
+   * @param {LabelOptions} options
+   * @param {LabelLayout} [saved]
+   */
+  function place(frame, options, saved) {
+    const { selected, measure, aim, hovered, neighbours, connections } = options;
+    const { width, height, camera, points } = frame;
+    const level = levelFor(camera.radius, saved?.level);
+    const budget = Math.min(
+      40,
+      Math.max(4, Math.floor((width * height) / 76000)) + Math.min(24, level * 2),
+    );
+
+    const pool = labelCandidates(frame, options, saved);
+    const { candidates } = pool;
+    let ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
+
+    distribute(ranked, frame, budget, neighbours);
+    if (connections && level > 0 && points.size > 24) {
+      connectedLabels(frame, ranked, connections, level, pool);
       ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
     }
     const ordered = ranked.slice(0, budget * 3);
     const sizes = measure(ordered.map((p) => p.id));
+    /** @type {MapLabel[]} */
     const shown = [];
     for (const p of ordered) {
       if (shown.length >= budget) break;

@@ -1,17 +1,159 @@
 /* The map and its text equivalents share one selection and one inspector. */
 const LibraryMap = (() => {
-  const { element, paged, routeLink, details } = LibraryDOM;
+  const { element, paged, routeLink, details, byId: $ } = LibraryDOM;
+  /** @param {number} n @param {string} noun */
   const counted = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
+  /**
+   * @param {HTMLElement} body
+   * @param {LibraryIndex} index
+   * @param {LibraryEdge} edge
+   */
+  function appendEdge(body, index, edge) {
+    const claim = index.model.claims[edge.id],
+      pin = claim?.evidence?.[0];
+    const sentence =
+      index.byId.get(edge.from).title +
+      ' → ' +
+      LibraryMapEdges.verb(edge) +
+      ' → ' +
+      index.byId.get(edge.to).title;
+    body.append(
+      element('strong', sentence),
+      element('small', LibraryConnections.description(edge)),
+    );
+    if (pin) body.append(element('blockquote', pin.quote));
+    if (claim?.rationale || edge.reason) body.append(element('p', claim?.rationale || edge.reason));
+  }
+
+  /**
+   * @param {HTMLElement} body
+   * @param {LibrarySnapshot} model
+   * @param {LibraryRecord} record
+   * @param {number} total
+   * @param {LibraryEdge[]} related
+   */
+  function appendRecord(body, model, record, total, related) {
+    const type = record.role === 'note' ? 'Note' : record.entityTypes.join(' · ');
+    body.append(
+      element('strong', record.title),
+      element('small', type + ' · ' + counted(total, 'connection')),
+    );
+    const note = model.bodies[record.body];
+    let text = note?.text;
+    if (record.role === 'note' && note?.html?.[record.format]) {
+      // Use only text from the same allowlisted projection as the reader.
+      const template = element('template');
+      template.innerHTML = note.html[record.format];
+      text = template.content.querySelector('p')?.textContent || text;
+    }
+    body.append(
+      element(
+        'p',
+        text ||
+          (related.length > 1
+            ? 'More than one connection. Inspect each arrow for its own evidence.'
+            : 'Follow a name to read a preview. Inspect an arrow to see its source.'),
+      ),
+    );
+  }
+
+  /**
+   * @param {LibraryIndex} index
+   * @param {LibraryRoute} selection
+   * @param {EligibleGraph} filtered
+   * @param {Map<string,LibraryEdge>} edges
+   * @param {string} via
+   */
+  function createPreview(index, selection, filtered, edges, via) {
+    const neighbours = filtered.adjacent.get(selection.id) || [];
+    const sheet = $('map-sheet');
+    sheet.hidden = false;
+    const body = $('map-preview');
+    /** @param {string} id */
+    const between = (id) => neighbours.filter((e) => e.from === id || e.to === id);
+    const linked = via && via !== selection.id ? between(via) : [];
+    /** @param {MapItem} item */
+    function show(item) {
+      if (!$('active-relationship').hidden) return;
+      const record = index.byId.get(item?.record || selection.id);
+      const related = item?.record && item.record !== selection.id ? between(item.record) : linked;
+      const edge =
+        edges.get(item?.edge) ||
+        (record?.role === 'entity' && related.length === 1 ? related[0] : null);
+      body.replaceChildren();
+
+      if (edge) appendEdge(body, index, edge);
+      else if (record)
+        appendRecord(
+          body,
+          index.model,
+          record,
+          filtered.adjacent.get(record.id)?.length || 0,
+          related,
+        );
+      else
+        body.append(
+          element(
+            'p',
+            'Zoom in for names and relationships. Drag to pan or select any mark to follow it.',
+          ),
+        );
+    }
+    return show;
+  }
+
+  /** @param {HTMLElement} content @param {boolean} moving */
+  function createStage(content, moving) {
+    const stage = element('div', undefined, 'map-stage');
+    stage.setAttribute('role', 'group');
+    stage.setAttribute(
+      'aria-label',
+      'Knowledge graph. Arrow keys pan, plus and minus zoom, and Home fits the graph.',
+    );
+    stage.tabIndex = 0;
+    const legend = element('div', undefined, 'map-legend');
+    if (moving) legend.append(element('span', 'Live network · Drag a record to move it'));
+    legend.append(
+      element('span', 'Entity', 'map-entity-key'),
+      element('span', 'Note', 'map-note-key'),
+      element('span', 'Claim', 'map-claim-key'),
+      element('span', 'Navigation', 'map-link-key'),
+    );
+    content.append(stage, legend);
+    return { stage, legend };
+  }
+
+  /** @param {LibraryIndex} index @param {MapActions} actions */
   function create(index, { navigate, relationship, inspect, moved, onFrame, fit }) {
-    const $ = (id) => document.getElementById(id);
     const panel = $('network-map');
     const base = LibraryMapBase.create();
-    let tree, source, scene, lastSelection, picked, preview, pending, cancel, live, emptyPose;
+    /** @type {MapTree} */
+    let tree;
+    /** @type {LibraryNode[]} */
+    let source;
+    /** @type {ReturnType<typeof LibraryMapScene.create>} */
+    let scene;
+    /** @type {LibraryRoute & {via?:string}} */
+    let lastSelection;
+    /** @type {MapPose} */
+    let picked;
+    /** @type {()=>void} */
+    let preview;
+    /** @type {Parameters<typeof render>} */
+    let pending;
+    /** @type {()=>void} */
+    let cancel;
+    /** @type {LiveNetwork} */
+    let live;
+    /** @type {MapPose} */
+    let emptyPose;
+    /** @type {MapMotion} */
     let motion = [false, 100, null];
+    /** @returns {MapPose | null} */
     function snapshot() {
       if (!scene) return emptyPose || null;
-      const bundles = [...panel.querySelectorAll('details[data-bundle][open]')].map(
-        (d) => d.dataset.bundle,
+      const bundles = [...panel.querySelectorAll('details[data-bundle][open]')].map((d) =>
+        d.getAttribute('data-bundle'),
       );
       return {
         ...scene.snapshot(),
@@ -29,6 +171,7 @@ const LibraryMap = (() => {
       live?.stop();
       live = null;
     }
+    /** @param {LibraryRoute} destination */
     function follow(destination) {
       if (lastSelection && destination.id === lastSelection.id && !lastSelection.map) {
         if (!$('active-relationship').hidden) inspect(null);
@@ -37,8 +180,7 @@ const LibraryMap = (() => {
       if (scene?.contains(destination.id)) picked = { ...snapshot(), via: lastSelection.id };
       navigate(destination);
     }
-    function render(selection, filtered, inspected, saved, liveFilters) {
-      const moving = !!liveFilters;
+    function prepareLayout() {
       if (source !== index.nodes) {
         cancel?.();
         stop();
@@ -53,27 +195,34 @@ const LibraryMap = (() => {
           const request = pending;
           const focus = document.activeElement === $('selection-title');
           render(...request);
-          if (focus)
-            (
+          if (focus) {
+            const target =
               panel.querySelector('.map-landmark[aria-current="true"]') ||
-              panel.querySelector('.map-stage')
-            )?.focus({ preventScroll: true });
+              panel.querySelector('.map-stage');
+            if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+          }
           moved();
         });
       }
-      const content = $('map-contents');
-      if (!tree) {
-        pending = [selection, filtered, inspected, saved, liveFilters];
-        content.setAttribute('aria-busy', 'true');
-        content.replaceChildren(
-          element('p', 'Laying out ' + counted(index.nodes.length, 'record') + '…', 'map-loading'),
-        );
-        $('map-browse').replaceChildren();
-        $('map-zoom').replaceChildren();
-        $('map-sheet').hidden = !inspected;
-        return;
-      }
-      content.removeAttribute('aria-busy');
+    }
+
+    /** @param {HTMLElement} content @param {string} inspected */
+    function showLoading(content, inspected) {
+      content.setAttribute('aria-busy', 'true');
+      content.replaceChildren(
+        element('p', 'Laying out ' + counted(index.nodes.length, 'record') + '…', 'map-loading'),
+      );
+      $('map-browse').replaceChildren();
+      $('map-zoom').replaceChildren();
+      $('map-sheet').hidden = !inspected;
+    }
+
+    /**
+     * @param {LibraryRoute} selection
+     * @param {MapPose} saved
+     * @param {boolean} moving
+     */
+    function restorePose(selection, saved, moving) {
       const previous = snapshot();
       if (moving && saved && saved.id !== selection.id) saved = { live: saved.live };
       const restored = saved?.live;
@@ -85,51 +234,35 @@ const LibraryMap = (() => {
       pending = null;
       scene?.stop();
       scene = null;
-      // Legacy region links still open directly on the requested area.
-      const region = tree.regions.get(selection.map || 'all');
-      content.replaceChildren();
-      $('map-browse').replaceChildren();
-      $('map-zoom').replaceChildren();
-      $('map-sheet').hidden = true;
-      if (!region) {
-        stop();
-        content.append(
-          element('p', 'This area is unavailable.'),
-          routeLink('Return to overview', { view: 'graph', map: 'all' }, navigate),
-        );
-        return;
-      }
-      if (!filtered.nodes.length && !tree.byId.has(selection.id)) {
-        stop();
-        if (moving) emptyPose = saved;
-        content.append(
-          element(
-            'p',
-            index.nodes.length
-              ? 'No records match the current filters.'
-              : 'This snapshot has no records.',
-          ),
-        );
-        return;
-      }
-      const stage = element('div', undefined, 'map-stage');
-      stage.setAttribute('role', 'group');
-      stage.setAttribute(
-        'aria-label',
-        'Knowledge graph. Arrow keys pan, plus and minus zoom, and Home fits the graph.',
+      return { previous, saved, restored };
+    }
+
+    /**
+     * @param {HTMLElement} content
+     * @param {boolean} moving
+     * @param {MapPose} saved
+     */
+    function showEmpty(content, moving, saved) {
+      stop();
+      if (moving) emptyPose = saved;
+      content.append(
+        element(
+          'p',
+          index.nodes.length
+            ? 'No records match the current filters.'
+            : 'This snapshot has no records.',
+        ),
       );
-      stage.tabIndex = 0;
-      const legend = element('div', undefined, 'map-legend');
-      if (moving) legend.append(element('span', 'Live network · Drag a record to move it'));
-      legend.append(
-        element('span', 'Entity', 'map-entity-key'),
-        element('span', 'Note', 'map-note-key'),
-        element('span', 'Claim', 'map-claim-key'),
-        element('span', 'Navigation', 'map-link-key'),
-      );
-      content.append(stage, legend);
-      const edges = base.prepare(tree, filtered, selection.id, moving);
-      if (base.sampled) legend.append(element('span', 'Background lines sampled'));
+    }
+
+    /**
+     * @param {boolean} moving
+     * @param {LivePositions} restored
+     * @param {MapPose} previous
+     * @param {EligibleGraph} filtered
+     * @param {LibraryFilters} liveFilters
+     */
+    function syncSimulation(moving, restored, previous, filtered, liveFilters) {
       // A selection or inspection can keep the running solver. A different
       // projection needs new springs. History restores its exact saved pose.
       if (!moving || restored || live?.points !== base.points) {
@@ -139,94 +272,10 @@ const LibraryMap = (() => {
           ? LibraryLive.create(tree, base.points, filtered.connections, seed, liveFilters)
           : null;
       }
-      const neighbours = filtered.adjacent.get(selection.id) || [];
-      const sheet = $('map-sheet');
-      sheet.hidden = false;
-      const body = $('map-preview');
-      const via = saved?.via;
-      const between = (id) => neighbours.filter((e) => e.from === id || e.to === id);
-      const linked = via && via !== selection.id ? between(via) : [];
-      function show(item) {
-        if (!$('active-relationship').hidden) return;
-        const record = tree.byId.get(item?.record || selection.id);
-        const related =
-          item?.record && item.record !== selection.id ? between(item.record) : linked;
-        const edge =
-          edges.get(item?.edge) ||
-          (record?.role === 'entity' && related.length === 1 ? related[0] : null);
-        body.replaceChildren();
-        if (edge) {
-          const claim = index.model.claims[edge.id],
-            pin = claim?.evidence?.[0];
-          const sentence =
-            tree.byId.get(edge.from).title +
-            ' → ' +
-            LibraryMapEdges.verb(edge) +
-            ' → ' +
-            tree.byId.get(edge.to).title;
-          body.append(
-            element('strong', sentence),
-            element(
-              'small',
-              edge.navigation ? 'Saved navigation' : 'Claim · ' + edge.status + ' · ' + edge.origin,
-            ),
-          );
-          if (pin) body.append(element('blockquote', pin.quote));
-          if (claim?.rationale || edge.reason)
-            body.append(element('p', claim?.rationale || edge.reason));
-        } else if (record) {
-          const total = filtered.adjacent.get(record.id)?.length || 0;
-          const type = record.role === 'note' ? 'Note' : record.entityTypes.join(' · ');
-          body.append(
-            element('strong', record.title),
-            element('small', type + ' · ' + counted(total, 'connection')),
-          );
-          const note = index.model.bodies[record.body];
-          let text = note?.text;
-          if (note?.html?.[record.format]) {
-            // Use only text from the same allowlisted projection as the reader.
-            const template = element('template');
-            template.innerHTML = note.html[record.format];
-            text = template.content.querySelector('p')?.textContent || text;
-          }
-          body.append(
-            element(
-              'p',
-              text ||
-                (related.length > 1
-                  ? 'More than one connection. Inspect each arrow for its own evidence.'
-                  : 'Follow a name to read a preview. Inspect an arrow to see its source.'),
-            ),
-          );
-        } else
-          body.append(
-            element(
-              'p',
-              'Zoom in for names and relationships. Drag to pan or select any mark to follow it.',
-            ),
-          );
-      }
-      preview = () => show(null);
-      preview();
-      scene = LibraryMapScene.create(stage, $('map-zoom'), {
-        base,
-        live,
-        tree,
-        filtered,
-        region,
-        selected: selection.id,
-        navigate: follow,
-        inspect,
-        preview: show,
-        moved,
-        onFrame,
-        fit,
-        start: saved ? null : previous?.camera,
-        saved,
-        inspected,
-      });
-      live?.update(...motion);
-      if (!selection.map && selection.id) return;
+    }
+
+    /** @param {EligibleGraph} filtered @param {MapPose} saved */
+    function browse(filtered, saved) {
       const all = $('map-browse');
       // The complete, paged text alternative is independent of visual grouping.
       const list = details('Browse all connections', !!saved?.bundles?.length);
@@ -251,8 +300,7 @@ const LibraryMap = (() => {
         if (!bundles.length) list.append(element('p', 'No connections match the current filters.'));
         for (const bundle of bundles) {
           const [a, b] = bundle.ends;
-          const title =
-            a === b ? 'Within ' + titles.get(a) : titles.get(a) + ' ↔ ' + titles.get(b);
+          const title = a === b ? 'Within ' + titles.get(a) : titles.get(a) + ' ↔ ' + titles.get(b);
           const group = details(title + ' · ' + counted(bundle.edges.length, 'connection'));
           group.dataset.bundle = JSON.stringify(bundle.ends);
           group.open = !!saved?.bundles?.includes(group.dataset.bundle);
@@ -266,16 +314,87 @@ const LibraryMap = (() => {
       list.addEventListener('toggle', load);
       load();
     }
+
+    /**
+     * @param {LibraryRoute} selection
+     * @param {EligibleGraph} filtered
+     * @param {string} inspected
+     * @param {MapPose | null} saved
+     * @param {LibraryFilters | null} liveFilters
+     */
+    function render(selection, filtered, inspected, saved, liveFilters) {
+      const moving = !!liveFilters;
+      prepareLayout();
+      const content = $('map-contents');
+      if (!tree) {
+        pending = [selection, filtered, inspected, saved, liveFilters];
+
+        showLoading(content, inspected);
+        return;
+      }
+      content.removeAttribute('aria-busy');
+      const pose = restorePose(selection, saved, moving);
+      saved = pose.saved;
+      // Legacy region links still open directly on the requested area.
+      const region = tree.regions.get(selection.map || 'all');
+      content.replaceChildren();
+      $('map-browse').replaceChildren();
+      $('map-zoom').replaceChildren();
+      $('map-sheet').hidden = true;
+      if (!region) {
+        stop();
+        content.append(
+          element('p', 'This area is unavailable.'),
+          routeLink('Return to overview', { view: 'graph', map: 'all' }, navigate),
+        );
+        return;
+      }
+      if (!filtered.nodes.length && !tree.byId.has(selection.id)) {
+        showEmpty(content, moving, saved);
+        return;
+      }
+      const { stage, legend } = createStage(content, moving);
+      const edges = base.prepare(tree, filtered, selection.id, moving);
+      if (base.sampled) legend.append(element('span', 'Background lines sampled'));
+
+      syncSimulation(moving, pose.restored, pose.previous, filtered, liveFilters);
+      const show = createPreview(index, selection, filtered, edges, saved?.via);
+      preview = () => show(null);
+      preview();
+      scene = LibraryMapScene.create(stage, $('map-zoom'), {
+        base,
+        live,
+        tree,
+        filtered,
+        region,
+        selected: selection.id,
+        navigate: follow,
+        inspect,
+        preview: show,
+        moved,
+        onFrame,
+        fit,
+        start: saved ? null : pose.previous?.camera,
+        saved,
+        inspected,
+      });
+      live?.update(...motion);
+      if (!selection.map && selection.id) return;
+
+      browse(filtered, saved);
+    }
     return {
       render,
       snapshot,
       follow,
       stop,
+      /** @param {MapMotion} next */
       syncMotion(...next) {
         motion = next;
         live?.update(...motion);
       },
       fit: () => scene?.fit(),
+      /** @param {string} id */
       select(id) {
         if (pending) {
           pending[2] = id;

@@ -1,5 +1,10 @@
 /* Fixed time steps in world coordinates. The same kernel runs in the offline
    worker and in the fallback. Only numeric positions and endpoints enter it. */
+/**
+ * @param {Float32Array} positions
+ * @param {Uint32Array} links
+ * @returns {(percent:number,pin?:DragPin | null)=>boolean}
+ */
 function createLibraryForces(positions, links) {
   const count = positions.length / 2;
   const settleSteps = 240,
@@ -19,11 +24,24 @@ function createLibraryForces(positions, links) {
       1.18 + Math.min(1.2, Math.log2(Math.max(degree[links[i]], degree[links[i + 1]])) * 0.15);
 
   const next = new Int32Array(count);
-  let head, side, gap, spacing, age, quiet, rest, bias;
+
+  /** @type {Int32Array} */
+  let head;
+  /** @type {Float32Array | null} */
+  let rest;
+  /** @type {Float32Array | null} */
+  let bias;
+  /** @type {number} */
+  let spacing;
+  let side = 0,
+    gap = 0,
+    age = 0,
+    quiet = 0;
   function separate() {
     // Each point only repels neighbours within one cell. Bound each bucket
     // walk even if many records start at exactly the same coordinates.
     head.fill(-1);
+    /** @param {number} v */
     const cell = (v) => Math.min(side - 2, Math.max(1, Math.floor(v / gap + side / 2)));
     for (let i = 0; i < count; i++) {
       const a = 2 * i,
@@ -76,37 +94,47 @@ function createLibraryForces(positions, links) {
       force[b + 1] -= fy / degree[to];
     }
   }
-  return function step(percent, pin) {
-    const cold = !spacing || quiet >= quietSteps || age >= settleSteps;
-    if (spacing !== percent) {
-      rest = bias = null;
-      age = quiet = 0;
-      spacing = percent;
-      gap = (Math.min(0.72, 1.6 / Math.sqrt(count)) * spacing) / 100;
-      side = Math.ceil(4 / gap) + 4;
-      head = new Int32Array(side * side);
-    }
-    const held = pin ? 2 * pin.index : -2;
-    if (pin) {
-      if (cold) {
-        // After cooling, only changes in spring tension or contact should
-        // propagate. Cancel the residual force at the settled pose so that
-        // pulling one group doesn't restart unrelated parts of the graph.
-        rest = positions.slice();
-        velocity.fill(0);
-        force.fill(0);
-        separate();
-        attract();
-        bias = force.slice();
-      }
-      age = quiet = 0;
-      positions[held] = pin.x;
-      positions[held + 1] = pin.y;
-      velocity[held] = velocity[held + 1] = 0;
-    }
+
+  function accumulate() {
     force.fill(0);
     separate();
     attract();
+  }
+
+  /** @param {number} percent */
+  function resize(percent) {
+    rest = bias = null;
+    age = quiet = 0;
+    spacing = percent;
+    gap = (Math.min(0.72, 1.6 / Math.sqrt(count)) * spacing) / 100;
+    side = Math.ceil(4 / gap) + 4;
+    head = new Int32Array(side * side);
+  }
+
+  /**
+   * @param {DragPin} pin
+   * @param {number} held
+   * @param {boolean} cold
+   */
+  function applyPin(pin, held, cold) {
+    if (cold) {
+      // After cooling, only changes in spring tension or contact should
+      // propagate. Cancel the residual force at the settled pose so that
+      // pulling one group doesn't restart unrelated parts of the graph.
+      rest = positions.slice();
+      velocity.fill(0);
+
+      accumulate();
+      bias = force.slice();
+    }
+    age = quiet = 0;
+    positions[held] = pin.x;
+    positions[held + 1] = pin.y;
+    velocity[held] = velocity[held + 1] = 0;
+  }
+
+  /** @param {number} held */
+  function integrate(held) {
     // Damping removes oscillation. Cool the tail of a long adjustment so
     // even a frustrated cluster eventually settles and stops requesting work.
     const heat = Math.max(0, 1 - (age / settleSteps) ** 2);
@@ -126,6 +154,15 @@ function createLibraryForces(positions, links) {
     }
     quiet = fastest < gap * 0.001 ? quiet + 1 : 0;
     return ++age < settleSteps && quiet < quietSteps;
+  }
+
+  return function step(percent, pin) {
+    const cold = !spacing || quiet >= quietSteps || age >= settleSteps;
+    if (spacing !== percent) resize(percent);
+    const held = pin ? 2 * pin.index : -2;
+    if (pin) applyPin(pin, held, cold);
+    accumulate();
+    return integrate(held);
   };
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = createLibraryForces;

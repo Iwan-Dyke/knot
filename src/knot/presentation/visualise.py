@@ -306,10 +306,9 @@ def write_view(
     footer = """<footer class="knot-footer"><div class="knot-legend">
 <span class="accepted">━ ACCEPTED</span><span class="unreviewed">━ UNREVIEWED</span>
 <span class="inferred">┄ INFERRED</span><span class="navigation">▭ NOTE · NOTE CONNECTION</span><span>◇ THEME (SEPARATE REVIEW)</span></div><span>DRAG TO EXPLORE · SCROLL TO ZOOM · SELECT FOR EVIDENCE</span></footer>"""
-    script = (
-        Path(__file__).with_name('graph_filters.js').read_text()
-        + '\n'
-        + Path(__file__).with_name('viewer.js').read_text()
+    script = '\n'.join(
+        Path(__file__).with_name(name).read_text()
+        for name in ('graph_filters.js', 'viewer_dom.js', 'viewer_inspector.js', 'viewer.js')
     )
     # Evidence is literal text. Escaping '<' also prevents a quotation from closing
     # this inert JSON element and injecting markup into the offline document.

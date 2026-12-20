@@ -153,14 +153,18 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/viewer_assets.py` | Verified bundled assets and complete software notices shared by both exporters |
 | `presentation/browser.py` | Shared local/WSL browser launching |
 | `presentation/graph_filters.js` | Existing pure graph filter semantics shared by both interfaces |
-| `presentation/library_model.js` | Canonical indexes, search, virtual membership, routes and bounded traversal; no DOM |
-| `presentation/library_dom.js` | Literal-text DOM helpers and pagination |
-| `presentation/library_reader.js` | Readable notes, entities, pinned evidence, backlinks and review/history context |
-| `presentation/library_graph.js` | Layout selection, shared inspector, filters, keyboard list and the vis-network adapter for Branch and Idle |
+| `presentation/viewer_dom.js` | Literal-text elements and buttons shared by both viewers |
+| `presentation/viewer.js` and `viewer_inspector.js` | Legacy PyVis controls, selection and evidence |
+| `presentation/library_model.js` and `library_exploration.js` | Canonical indexes, search, virtual membership, routes and bounded traversal |
+| `presentation/library_dom.js` | Library links, details and pagination |
+| `presentation/library_search.js` and `library_folders.js` | Search controls, recent records, folder tree and collection selection |
+| `presentation/library_reader.js` and `library_evidence.js` | Readable notes, entities, pinned evidence, backlinks and review history |
+| `presentation/library_graph.js` | Layout selection and the vis-network adapter for Branch and Idle |
+| `presentation/library_graph_controls.js` and `library_connections.js` | Graph controls and filters, keyboard list and relationship inspector |
 | `presentation/library_map.js` and `library_map_scene.js` | Map lifecycle, camera input, previews, drawing and overview list |
 | `presentation/library_map_worker.js` and `library_map_model.js` | Offline worker, stable positions, spatial index and dense connection background |
 | `presentation/library_forces.js` and `library_live.js` | Fixed-step forces, offline physics worker, drag constraints and session positions for Live network |
-| `presentation/library_map_base.js` | WebGL point and line buffers, Canvas 2D fallback and context loss recovery |
+| `presentation/library_map_base.js` and `library_map_gl.js` | WebGL point and line buffers, Canvas 2D fallback and context loss recovery |
 | `presentation/library_map_layout.js` and `library_map_edges.js` | Camera projection, point selection, label placement and directed edge paths |
 | `presentation/library_graph_style.js` | Pure manual and Idle style strategies, including complete mode resets and per-frame fades |
 | `presentation/library_layout.js` | Branch spacing and optional vis-network physics |
@@ -168,9 +172,9 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/library_idle_scene.js` | Session geography, stable incremental placement, easing and bounded neighbourhood unions |
 | `presentation/library_idle.js` | Focus/read/travel sequence, gradual neighbourhood fades, controls and visibility/full-screen handling |
 | `presentation/library_navigation.js` | Route transitions, selection, browser history and saved manual context across Idle entry/exit |
-| `presentation/library_authoring.js` | Optional modal editor, preview, draft/conflict handling and save/refresh separation |
+| `presentation/library_authoring.js` and `library_editor.js` | Optional modal editor, session requests, draft text, preview, conflicts and refresh after save |
 | `presentation/library_organisation.js` | Draft note links and theme memberships, existing-note search and fresh catalogue choices |
-| `presentation/library.js` | DOM composition, search/tree/reader controls and session-only recents |
+| `presentation/library.js` | DOM composition, reader controls and session state |
 
 [ADR 0048](../design_decisions/0048-idle-mode-autonomous-knowledge-exploration.md)
 adds manually started Idle exploration. Branch layout shares a vis-network

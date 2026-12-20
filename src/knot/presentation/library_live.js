@@ -2,6 +2,7 @@
    takes at most one request at a time, paced by the map's animation frame. */
 const LibraryLive = (() => {
   const stepMs = 1000 / 60;
+  /** @param {SimulationInput} input @returns {Simulation} */
   function simulation({ positions, links }) {
     const step = createLibraryForces(positions, links);
     return ({ spacing, pin, steps, output }) => {
@@ -15,8 +16,12 @@ const LibraryLive = (() => {
     };
   }
 
-  function create(tree, points, edges, saved, filters) {
-    const list = [...points.values()];
+  /**
+   * @param {MapTree} tree
+   * @param {MapMark[]} list
+   * @param {LivePositions} saved
+   */
+  function restorePositions(tree, list, saved) {
     // Index snapshots by stable rank, including temporarily filtered records.
     // Only visible records and eligible springs participate in the simulation.
     const stored = saved?.positions || new Float32Array(tree.positions.size * 2);
@@ -30,7 +35,36 @@ const LibraryLive = (() => {
       p.x = stored[2 * p.rank];
       p.y = stored[2 * p.rank + 1];
     }
-    let links, stage, schedule, worker, fallback, pending, request, pin;
+    return stored;
+  }
+
+  /**
+   * @param {MapTree} tree
+   * @param {MapPoints} points
+   * @param {LibraryEdge[]} edges
+   * @param {LivePositions} saved
+   * @param {LibraryFilters} filters
+   */
+  function create(tree, points, edges, saved, filters) {
+    const list = [...points.values()];
+
+    const stored = restorePositions(tree, list, saved);
+    /** @type {Uint32Array} */
+    let links;
+    /** @type {HTMLElement} */
+    let stage;
+    /** @type {()=>void} */
+    let schedule;
+    /** @type {Worker} */
+    let worker;
+    /** @type {Simulation} */
+    let fallback;
+    /** @type {SimulationFrame} */
+    let pending;
+    /** @type {SimulationStep} */
+    let request;
+    /** @type {DragPin} */
+    let pin;
     let enabled = false,
       dragging = false,
       last = 0,
@@ -44,6 +78,7 @@ const LibraryLive = (() => {
       worker = fallback = request = pending = null;
       last = 0;
     }
+    /** @param {SimulationFrame} result */
     function receive(result) {
       pending = result;
       schedule();
@@ -89,10 +124,12 @@ const LibraryLive = (() => {
         worker.onmessage = (e) => {
           if (worker === current) receive(e.data);
         };
-        worker.onerror = worker.onmessageerror = (e) => {
+        /** @param {Event} e */
+        function recover(e) {
           e.preventDefault();
           if (worker === current) local();
-        };
+        }
+        worker.onerror = worker.onmessageerror = recover;
         worker.postMessage(init());
         stage.dataset.physics = 'worker';
       } catch {
@@ -101,26 +138,30 @@ const LibraryLive = (() => {
         if (url) URL.revokeObjectURL(url);
       }
     }
-    function tick(now) {
-      if (!enabled || settled) return;
-      if (pending) {
-        output = pending.output;
-        // Pointer events between dispatch and paint take precedence.
-        for (let i = 0; i < list.length; i++) {
-          if (i === pin?.index) continue;
-          list[i].x = output[2 * i];
-          list[i].y = output[2 * i + 1];
-        }
-        if (pin === request.pin && !dragging) pin = null;
-        settled = !pending.moving && !pin && request.spacing === spacing;
-        request = pending = null;
-        if (settled) {
-          dispose();
-          stage.dataset.physics = 'settled';
-          return true;
-        }
+
+    function applyFrame() {
+      output = pending.output;
+      // Pointer events between dispatch and paint take precedence.
+      for (let i = 0; i < list.length; i++) {
+        if (i === pin?.index) continue;
+        list[i].x = output[2 * i];
+        list[i].y = output[2 * i + 1];
       }
-      if (request) return;
+      if (pin === request.pin && !dragging) pin = null;
+      settled = !pending.moving && !pin && request.spacing === spacing;
+      request = pending = null;
+      if (settled) {
+        dispose();
+        stage.dataset.physics = 'settled';
+      }
+      return settled;
+    }
+    /** @param {number} now */
+    function tick(now) {
+      if (!enabled || settled) return false;
+
+      if (pending && applyFrame()) return true;
+      if (request) return false;
       if (!worker && !fallback) start();
       // Integrate at 60 Hz with a short catch-up limit. A hidden tab must
       // never enqueue a backlog or fling records ahead when it reappears.
@@ -129,14 +170,20 @@ const LibraryLive = (() => {
       const steps = Math.floor((elapsed + 0.2) / stepMs);
       if (!steps) {
         schedule();
-        return;
+        return false;
       }
       last = now - Math.max(0, elapsed - steps * stepMs);
       if (!output.length) output = new Float32Array(list.length * 2);
       request = { spacing, pin, steps, output };
       if (worker) worker.postMessage(request, [output.buffer]);
       else receive(fallback(request));
+      return false;
     }
+    /**
+     * @param {boolean} active
+     * @param {number} percent
+     * @param {string} selected
+     */
     function update(active, percent, selected) {
       if (percent !== spacing) {
         if (!active) {
@@ -159,6 +206,7 @@ const LibraryLive = (() => {
     }
     return {
       points,
+      /** @param {HTMLElement} parent @param {()=>void} redraw */
       attach(parent, redraw) {
         stage = parent;
         schedule = redraw;
@@ -166,6 +214,11 @@ const LibraryLive = (() => {
       },
       tick,
       update,
+      /**
+       * @param {MapMark} point
+       * @param {number} x
+       * @param {number} y
+       */
       drag(point, x, y) {
         // Seed a sleeping solver from the pose before the first displacement.
         if (enabled && settled) start();

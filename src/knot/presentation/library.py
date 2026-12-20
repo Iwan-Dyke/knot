@@ -45,12 +45,16 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
         '/* LIBRARY_SCRIPT */': '\n'.join(
             (ASSETS / name).read_text()
             for name in (
+                'library_exploration.js',
                 'library_model.js',
                 'library_idle_model.js',
                 'library_idle_scene.js',
+                'viewer_dom.js',
                 'library_dom.js',
+                'library_evidence.js',
                 'library_reader.js',
                 'library_folders.js',
+                'library_search.js',
                 'library_layout.js',
                 'library_graph_style.js',
                 'library_graph_labels.js',
@@ -58,17 +62,20 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'library_map_worker.js',
                 'library_forces.js',
                 'library_live.js',
+                'library_map_gl.js',
                 'library_map_base.js',
                 'library_map_layout.js',
                 'library_map_edges.js',
                 'library_map_scene.js',
+                'library_connections.js',
                 'library_map.js',
+                'library_graph_controls.js',
                 'library_graph.js',
                 'library_idle.js',
                 'library_navigation.js',
             )
             + (
-                ('library_organisation.js', 'library_authoring.js')
+                ('library_editor.js', 'library_organisation.js', 'library_authoring.js')
                 if model.get('authoring')
                 else ()
             )

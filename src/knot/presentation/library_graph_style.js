@@ -1,5 +1,10 @@
 /* Complete render styles reset properties when the shared canvas changes mode. */
 const LibraryGraphStyle = (() => {
+  /**
+   * @param {string} id
+   * @param {number} opacity
+   * @param {number} strength
+   */
   function frameNode(id, opacity, strength) {
     return {
       id,
@@ -25,9 +30,11 @@ const LibraryGraphStyle = (() => {
       },
     };
   }
+  /** @param {number} opacity @param {boolean} highlighted */
   function edgeColor(opacity, highlighted) {
     return { color: '#42bb87', opacity: opacity * (highlighted ? 0.95 : 0.5) };
   }
+  /** @param {LibraryRecord} n */
   function nodeBase(n) {
     return {
       id: n.id,
@@ -40,6 +47,7 @@ const LibraryGraphStyle = (() => {
       margin: 10,
     };
   }
+  /** @param {LibraryEdge} e */
   function edgeBase(e) {
     return {
       id: e.id,
@@ -52,10 +60,12 @@ const LibraryGraphStyle = (() => {
       smooth: { enabled: true, type: 'curvedCW', roundness: 0.12 },
     };
   }
+  /** @param {ViewerPalette} palette */
   function create(palette) {
     const colors = palette.colors;
     return {
       manual: {
+        /** @param {LibraryRecord} n @param {string} selected */
         node(n, selected) {
           const note = n.role === 'note';
           return {
@@ -71,6 +81,7 @@ const LibraryGraphStyle = (() => {
             borderWidth: n.id === selected ? 3 : 1,
           };
         },
+        /** @param {LibraryEdge} e */
         edge(e) {
           return {
             ...edgeBase(e),
@@ -88,6 +99,7 @@ const LibraryGraphStyle = (() => {
         },
       },
       idle: {
+        /** @param {LibraryRecord & {opacity?:number}} n @param {string} selected */
         node(n, selected) {
           return {
             ...nodeBase(n),
@@ -98,6 +110,7 @@ const LibraryGraphStyle = (() => {
             ...frameNode(n.id, n.opacity ?? 1, n.id === selected ? 1 : 0),
           };
         },
+        /** @param {LibraryEdge & {opacity?:number}} e @param {string} highlighted */
         edge(e, highlighted) {
           return {
             ...edgeBase(e),
@@ -111,6 +124,11 @@ const LibraryGraphStyle = (() => {
           };
         },
         frameNode,
+        /**
+         * @param {LibraryEdge} e
+         * @param {(id:string)=>number} opacity
+         * @param {string} highlighted
+         */
         frameEdge(e, opacity, highlighted) {
           return {
             id: e.id,

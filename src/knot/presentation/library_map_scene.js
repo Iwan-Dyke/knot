@@ -1,6 +1,114 @@
 /* One camera for overview, selected records and live neighbourhood detail. */
 const LibraryMapScene = (() => {
   const { element, button, routeLink } = LibraryDOM;
+  /**
+   * @param {HTMLElement} stage
+   * @param {MapTree} tree
+   * @param {string} selected
+   * @param {Navigate} navigate
+   * @param {MapActions['inspect']} inspect
+   */
+  function createLabels(stage, tree, selected, navigate, inspect) {
+    /** @type {Map<string,HTMLAnchorElement>} */
+    const labels = new Map();
+    /** @type {Map<string,HTMLButtonElement>} */
+    const verbs = new Map();
+    /** @type {Map<string,LabelSize>} */
+    const sizes = new Map();
+    /** @param {string} id */
+    function labelFor(id) {
+      let link = labels.get(id);
+      if (!link) {
+        const record = tree.byId.get(id);
+        link = routeLink(record.title, { view: 'graph', id }, navigate);
+        link.className = 'map-landmark';
+        link.title = record.title;
+        link.setAttribute('aria-label', record.title + ', ' + record.role);
+        link.dataset.record = id;
+        link.dataset.role = record.role;
+        link.draggable = false;
+        link.setAttribute('aria-current', String(id === selected));
+        labels.set(id, link);
+        stage.append(link);
+      }
+      return link;
+    }
+    /** @param {LibraryEdge} edge @param {boolean} parallel */
+    function verbFor(edge, parallel) {
+      let el = verbs.get(edge.id);
+      if (!el) {
+        const verb = LibraryMapEdges.verb(edge);
+        el = button(verb, () => inspect(edge.id));
+        el.className = 'map-verb';
+        el.dataset.edge = edge.id;
+        el.dataset.kind = edge.navigation ? 'navigation' : 'claim';
+        const review = edge.navigation ? 'Saved navigation' : edge.status + ' · ' + edge.origin;
+        if (parallel) el.append(element('small', edge.navigation ? 'Navigation' : edge.status));
+        el.setAttribute(
+          'aria-label',
+          'Inspect ' +
+            tree.byId.get(edge.from).title +
+            ' → ' +
+            verb +
+            ' → ' +
+            tree.byId.get(edge.to).title +
+            ' · ' +
+            review,
+        );
+        verbs.set(edge.id, el);
+        stage.append(el);
+      }
+      return el;
+    }
+    // Append first, then read dimensions together to avoid forcing layout
+    // for every new label on a wheel frame. Cache until the width changes.
+    /** @param {string[]} ids */
+    function measure(ids) {
+      const fresh = ids.filter((id) => !sizes.has(id)).map(labelFor);
+      for (const el of fresh)
+        sizes.set(el.dataset.record, { w: el.offsetWidth, h: el.offsetHeight });
+      return sizes;
+    }
+    /** @param {LibraryEdge} edge @param {boolean} parallel */
+    function verbSize(edge, parallel) {
+      const key = JSON.stringify([edge.label, !!edge.navigation, parallel && edge.status]);
+      if (!sizes.has(key)) {
+        const el = verbFor(edge, parallel);
+        sizes.set(key, { w: el.offsetWidth, h: el.offsetHeight });
+      }
+      return sizes.get(key);
+    }
+    /**
+     * @param {HTMLElement} el
+     * @param {number} left
+     * @param {number} top
+     * @param {number} opacity
+     */
+    function position(el, left, top, opacity) {
+      el.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
+      el.style.opacity = String(opacity);
+    }
+    /**
+     * @param {Map<string,HTMLElement>} elements
+     * @param {{has(id:string):boolean}} wanted
+     */
+    function retire(elements, wanted) {
+      for (const [id, el] of elements) {
+        if (wanted.has(id)) continue;
+        if (el === document.activeElement) stage.focus({ preventScroll: true });
+        el.remove();
+        elements.delete(id);
+      }
+    }
+
+    return { labels, verbs, sizes, labelFor, verbFor, measure, verbSize, position, retire };
+  }
+
+  /**
+   * @param {HTMLElement} stage
+   * @param {HTMLElement} tools
+   * @param {SceneOptions} options
+   */
   function create(
     stage,
     tools,
@@ -27,6 +135,7 @@ const LibraryMapScene = (() => {
     stage.append(canvas);
     const ctx = canvas.getContext('2d'),
       colors = getComputedStyle(stage);
+    /** @param {string} name */
     const color = (name) => colors.getPropertyValue('--' + name).trim();
     const palette = {
       node: color('entity'),
@@ -36,14 +145,16 @@ const LibraryMapScene = (() => {
       accent: color('accent'),
     };
     const points = base.points;
+    /** @type {Map<string,number>} */
     const neighbours = new Map();
     for (const e of filtered.adjacent.get(selected) || []) {
       const other = e.from === selected ? e.to : e.from;
       if (!neighbours.has(other) || !e.navigation) neighbours.set(other, e.navigation ? 1 : 0);
     }
-    const labels = new Map(),
-      verbs = new Map(),
-      sizes = new Map();
+
+    const { labels, verbs, sizes, labelFor, verbFor, measure, verbSize, position, retire } =
+      createLabels(stage, tree, selected, navigate, inspect);
+    /** @type {MapFrame} */
     let viewport;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     const minimum = Math.min(0.12, 0.6 / Math.sqrt(tree.positions.size));
@@ -54,23 +165,32 @@ const LibraryMapScene = (() => {
     const goal =
       saved?.camera ||
       (region.key === 'all' ? home() : { x: region.x, y: region.y, radius: region.radius });
+
     let target = { ...goal },
       camera = { ...(reducedMotion.matches ? goal : start || goal) },
-      frame = null,
       lastFrame = 0,
       direct = false,
       firstPaint = true,
-      hovered = null,
-      layout = saved?.layout,
-      aim,
-      shown = [],
-      drawnEdges = [],
-      width,
-      height;
+      layout = saved?.layout;
+    /** @type {number | null} */
+    let frame = null;
+    /** @type {MapItem | null} */
+    let hovered = null;
+    /** @type {MapAim} */
+    let aim;
+    /** @type {MapLabel[]} */
+    let shown = [];
+    /** @type {MapLine[]} */
+    let drawnEdges = [];
+    let width = 0,
+      height = 0;
+    /** @type {Map<number,Point>} */
     const pointers = new Map();
-    let dragDistance = 0,
-      grab,
-      touchLink = null;
+    let dragDistance = 0;
+    /** @type {Point & {point:MapMark; start:Point}} */
+    let grab;
+    /** @type {HTMLElement} */
+    let touchLink = null;
     const zoomIn = button('+', () => zoom(1.15));
     const zoomOut = button('−', () => zoom(1 / 1.15));
     zoomIn.setAttribute('aria-label', 'Zoom in');
@@ -86,6 +206,7 @@ const LibraryMapScene = (() => {
     function schedule() {
       if (frame === null) frame = requestAnimationFrame(tick);
     }
+    /** @param {number} now */
     function tick(now) {
       frame = null;
       // Keep the aimed record under the wheel as its neighbours settle.
@@ -128,12 +249,19 @@ const LibraryMapScene = (() => {
       else lastFrame = 0;
     }
     // Save the last target for Forward without cloning the graph on every frame.
+    /** @type {ReturnType<typeof setTimeout>} */
     let pendingMove;
     function move() {
       schedule();
       clearTimeout(pendingMove);
       pendingMove = setTimeout(moved, 120);
     }
+    /**
+     * @param {number} factor
+     * @param {number} [x]
+     * @param {number} [y]
+     * @param {string} [record]
+     */
     function zoom(factor, x, y, record) {
       const anchor =
         x == null ? points.get(selected) : points.get(record) || viewport.nearest(x, y, 9);
@@ -156,99 +284,15 @@ const LibraryMapScene = (() => {
       target.radius = radius;
       move();
     }
+    /** @param {number} dx @param {number} dy */
     function pan(dx, dy) {
       target.x -= (dx * target.radius) / (viewport.sx * camera.radius);
       target.y -= (dy * target.radius) / (viewport.sy * camera.radius);
       aim = null;
       move();
     }
-    function labelFor(id) {
-      let link = labels.get(id);
-      if (!link) {
-        const record = tree.byId.get(id);
-        link = routeLink(record.title, { view: 'graph', id }, navigate);
-        link.className = 'map-landmark';
-        link.title = record.title;
-        link.setAttribute('aria-label', record.title + ', ' + record.role);
-        link.dataset.record = id;
-        link.dataset.role = record.role;
-        link.draggable = false;
-        link.setAttribute('aria-current', String(id === selected));
-        labels.set(id, link);
-        stage.append(link);
-      }
-      return link;
-    }
-    function verbFor(edge, parallel) {
-      let el = verbs.get(edge.id);
-      if (!el) {
-        const verb = LibraryMapEdges.verb(edge);
-        el = button(verb, () => inspect(edge.id));
-        el.className = 'map-verb';
-        el.dataset.edge = edge.id;
-        el.dataset.kind = edge.navigation ? 'navigation' : 'claim';
-        const review = edge.navigation ? 'Saved navigation' : edge.status + ' · ' + edge.origin;
-        if (parallel) el.append(element('small', edge.navigation ? 'Navigation' : edge.status));
-        el.setAttribute(
-          'aria-label',
-          'Inspect ' +
-            tree.byId.get(edge.from).title +
-            ' → ' +
-            verb +
-            ' → ' +
-            tree.byId.get(edge.to).title +
-            ' · ' +
-            review,
-        );
-        verbs.set(edge.id, el);
-        stage.append(el);
-      }
-      return el;
-    }
-    // Append first, then read dimensions together to avoid forcing layout
-    // for every new label on a wheel frame. Cache until the width changes.
-    function measure(ids) {
-      const fresh = ids.filter((id) => !sizes.has(id)).map(labelFor);
-      for (const el of fresh)
-        sizes.set(el.dataset.record, { w: el.offsetWidth, h: el.offsetHeight });
-      return sizes;
-    }
-    function verbSize(edge, parallel) {
-      const key = JSON.stringify([edge.label, !!edge.navigation, parallel && edge.status]);
-      if (!sizes.has(key)) {
-        const el = verbFor(edge, parallel);
-        sizes.set(key, { w: el.offsetWidth, h: el.offsetHeight });
-      }
-      return sizes.get(key);
-    }
-    function position(el, left, top, opacity) {
-      el.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
-      el.style.opacity = opacity;
-    }
-    function retire(elements, wanted) {
-      for (const [id, el] of elements) {
-        if (wanted.has(id)) continue;
-        if (el === document.activeElement) stage.focus({ preventScroll: true });
-        el.remove();
-        elements.delete(id);
-      }
-    }
-    function paint(dt) {
-      if (width !== stage.clientWidth) sizes.clear();
-      width = stage.clientWidth;
-      height = stage.clientHeight;
-      if (!width || !height) return;
-      const ratio = devicePixelRatio || 1;
-      if (
-        canvas.width !== Math.round(width * ratio) ||
-        canvas.height !== Math.round(height * ratio)
-      ) {
-        canvas.width = Math.round(width * ratio);
-        canvas.height = Math.round(height * ratio);
-      }
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-      viewport = LibraryMapLayout.view(width, height, camera, tree, points, !!live);
+    /** @param {number} dt */
+    function placeLabels(dt) {
       const placement = LibraryMapLayout.place(
         viewport,
         {
@@ -263,6 +307,7 @@ const LibraryMapScene = (() => {
       );
       layout = placement.saved;
       const opacity = new Map(shown.map((p) => [p.id, p.opacity]));
+      /** @type {Map<string,MapLabel>} */
       const visible = new Map();
       shown = placement.shown;
       const step = firstPaint || reducedMotion.matches ? 1 : dt / 125;
@@ -276,6 +321,11 @@ const LibraryMapScene = (() => {
         position(label, p.left, p.top, p.opacity);
       }
       retire(labels, visible);
+      return { visible, fading };
+    }
+
+    /** @param {Map<string,MapLabel>} visible */
+    function drawConnections(visible) {
       drawnEdges = LibraryMapEdges.curves(
         shown,
         filtered.adjacent,
@@ -284,6 +334,7 @@ const LibraryMapScene = (() => {
         width,
         height,
       );
+      /** @type {Set<string>} */
       const named = new Set();
       base.draw(viewport, drawnEdges, hovered?.record || selected, shown);
       for (const line of [...drawnEdges].reverse()) {
@@ -303,6 +354,9 @@ const LibraryMapScene = (() => {
         }
       }
       retire(verbs, named);
+    }
+
+    function drawMarkers() {
       for (const p of shown) {
         ctx.globalAlpha = p.opacity;
         const active = p.id === selected;
@@ -322,6 +376,9 @@ const LibraryMapScene = (() => {
         }
       }
       ctx.globalAlpha = 1;
+    }
+
+    function updateCounts() {
       const scale = 1 / camera.radius;
       const message = scale >= 10 ? Math.round(scale) + '×' : Math.round(scale * 100) + '%';
       if (counts.textContent !== message) counts.textContent = message;
@@ -339,12 +396,47 @@ const LibraryMapScene = (() => {
         shown.map((p) => tree.byId.get(p.id)),
         drawnEdges.map((l) => l.edge),
       );
+    }
+
+    /** @param {number} dt */
+    function paint(dt) {
+      if (width !== stage.clientWidth) sizes.clear();
+      width = stage.clientWidth;
+      height = stage.clientHeight;
+      if (!width || !height) return false;
+      const ratio = devicePixelRatio || 1;
+      if (
+        canvas.width !== Math.round(width * ratio) ||
+        canvas.height !== Math.round(height * ratio)
+      ) {
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+      }
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      viewport = LibraryMapLayout.view(width, height, camera, tree, points, !!live);
+
+      const { visible, fading } = placeLabels(dt);
+      drawConnections(visible);
+      drawMarkers();
+      updateCounts();
       return fading;
     }
+
+    /** @param {Event} event */
+    function targetElement(event) {
+      return /** @type {HTMLElement} */ (event.target);
+    }
+    /** @param {Event} event */
+    function actionElement(event) {
+      return /** @type {HTMLElement | null} */ (targetElement(event).closest('a,button'));
+    }
+    /** @param {MouseEvent} e */
     function local(e) {
       const r = stage.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     }
+    /** @param {Point} p */
     function at(p) {
       const node = viewport.nearest(p.x, p.y, 11);
       if (node) return { record: node.id };
@@ -353,6 +445,7 @@ const LibraryMapScene = (() => {
       const line = drawnEdges.find((l) => ctx.isPointInStroke(l.path, p.x * ratio, p.y * ratio));
       return line ? { edge: line.edge.id } : null;
     }
+    /** @param {Point} p */
     function choose(p) {
       const item = at(p);
       if (item?.record) navigate({ view: 'graph', id: item.record });
@@ -369,7 +462,7 @@ const LibraryMapScene = (() => {
           Math.exp(-Math.max(-165, Math.min(165, delta)) * 0.00105),
           p.x,
           p.y,
-          e.target.dataset.record,
+          targetElement(e).dataset.record,
         );
         if (live && hovered?.record && aim?.id) highlight({ record: aim.id });
       },
@@ -383,7 +476,7 @@ const LibraryMapScene = (() => {
         ArrowDown: [0, -70],
         ArrowUp: [0, 70],
       }[e.key];
-      if (delta) pan(...delta);
+      if (delta) pan(delta[0], delta[1]);
       else if (e.key === '+' || e.key === '=') zoom(1.15);
       else if (e.key === '-') zoom(1 / 1.15);
       else if (e.key === 'Home') fit();
@@ -394,7 +487,7 @@ const LibraryMapScene = (() => {
       e.preventDefault();
     });
     stage.addEventListener('pointerdown', (e) => {
-      const link = e.target.closest('a,button');
+      const link = actionElement(e);
       const movable = live && link?.dataset.record && !e.ctrlKey && !e.metaKey && !e.shiftKey;
       if (e.button !== 0 || (link && e.pointerType !== 'touch' && !movable)) return;
       const p = local(e);
@@ -414,6 +507,7 @@ const LibraryMapScene = (() => {
       pointers.set(e.pointerId, p);
       stage.setPointerCapture(e.pointerId);
     });
+    /** @param {MapItem | null} item */
     function highlight(item) {
       if (item?.record === hovered?.record && item?.edge === hovered?.edge) return;
       hovered = item;
@@ -422,14 +516,15 @@ const LibraryMapScene = (() => {
     }
     stage.addEventListener('pointerleave', () => highlight(null));
     stage.addEventListener('focusin', (e) => {
-      if (e.target.dataset.edge || e.target.matches(':focus-visible')) highlight(e.target.dataset);
+      const target = targetElement(e);
+      if (target.dataset.edge || target.matches(':focus-visible')) highlight(target.dataset);
     });
     stage.addEventListener('focusout', () => highlight(null));
     stage.addEventListener('pointermove', (e) => {
       const old = pointers.get(e.pointerId);
       if (!old) {
         if (!pointers.size && e.pointerType === 'mouse') {
-          const item = e.target.closest('a,button')?.dataset || at(local(e));
+          const item = actionElement(e)?.dataset || at(local(e));
           stage.style.cursor = item ? 'pointer' : '';
           highlight(item);
         }
@@ -476,6 +571,7 @@ const LibraryMapScene = (() => {
       }
       release();
     });
+    /** @param {PointerEvent} e */
     function cancel(e) {
       if (pointers.delete(e.pointerId)) release();
     }
@@ -487,6 +583,7 @@ const LibraryMapScene = (() => {
     if (start) schedule();
     return {
       snapshot: () => ({ camera: { ...target }, layout }),
+      /** @param {string} id */
       contains(id) {
         if (!viewport || !points.has(id)) return false;
         const { x, y } = viewport.project(points.get(id));
@@ -497,6 +594,7 @@ const LibraryMapScene = (() => {
         layout = aim = null;
         move();
       },
+      /** @param {string} id */
       select(id) {
         inspected = id;
         schedule();

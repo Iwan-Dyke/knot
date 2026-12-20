@@ -1,10 +1,22 @@
 /* Paint manual graph labels in screen pixels so camera fit cannot fade or shrink them. */
 const LibraryGraphLabels = (() => {
+  /** @param {HTMLElement} canvas @param {ViewerPalette} palette */
   function create(canvas, palette) {
-    let ordered = [],
-      boxes = [];
+    /** @type {LibraryRecord[]} */
+    let ordered = [];
+    /** @type {(Point & {id:string; w:number; h:number})[]} */
+    let boxes = [];
+    /** @type {Map<string,{count:number;label:string}>} */
     const context = new Map();
+    /** @type {Map<string,{title:string;width:number}>} */
     const text = new Map();
+    /**
+     * @param {LibraryRecord[]} nodes
+     * @param {string} selected
+     * @param {string} seed
+     * @param {LibraryEdge} edge
+     * @param {LibraryEdge[]} edges
+     */
     function prepare(nodes, selected, seed, edge, edges) {
       // Only summarise drawn, direct relationships to the selected record.
       context.clear();
@@ -24,6 +36,32 @@ const LibraryGraphLabels = (() => {
       const priority = new Set([selected, seed, edge?.from, edge?.to]);
       ordered = [...nodes].sort((a, b) => Number(priority.has(b.id)) - Number(priority.has(a.id)));
     }
+
+    /** @param {CanvasRenderingContext2D} ctx @param {string} fullTitle */
+    function measure(ctx, fullTitle) {
+      const cached = text.get(fullTitle);
+      if (cached) return cached;
+      let title = fullTitle;
+      if (ctx.measureText(title).width > 168) {
+        let low = 0,
+          high = title.length;
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2);
+          if (ctx.measureText(title.slice(0, mid) + '…').width <= 168) low = mid;
+          else high = mid - 1;
+        }
+        title = title.slice(0, low) + '…';
+      }
+
+      const label = { title, width: Math.ceil(ctx.measureText(title).width) + 8 };
+      text.set(fullTitle, label);
+      return label;
+    }
+    /**
+     * @param {CanvasRenderingContext2D} ctx
+     * @param {VisNetwork} network
+     * @param {number} fitScale
+     */
     function paint(ctx, network, fitScale) {
       const width = canvas.clientWidth,
         height = canvas.clientHeight;
@@ -43,22 +81,8 @@ const LibraryGraphLabels = (() => {
         if (!node) continue;
         const point = network.canvasToDOM(node);
         if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) continue;
-        let label = text.get(record.title);
-        if (!label) {
-          let title = record.title;
-          if (ctx.measureText(title).width > 168) {
-            let low = 0,
-              high = title.length;
-            while (low < high) {
-              const mid = Math.ceil((low + high) / 2);
-              if (ctx.measureText(title.slice(0, mid) + '…').width <= 168) low = mid;
-              else high = mid - 1;
-            }
-            title = title.slice(0, low) + '…';
-          }
-          label = { title, width: Math.ceil(ctx.measureText(title).width) + 8 };
-          text.set(record.title, label);
-        }
+
+        const label = measure(ctx, record.title);
         const relation = zoom > fitScale * 1.05 && context.get(record.id);
         const detail = !relation
           ? ''
@@ -99,6 +123,7 @@ const LibraryGraphLabels = (() => {
       }
       ctx.restore();
     }
+    /** @param {Point} p */
     function hit(p) {
       return boxes.find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h)
         ?.id;

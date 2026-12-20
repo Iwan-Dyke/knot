@@ -1,16 +1,26 @@
 /* Route each visible relationship independently. A screen-space lane is
    disposable. Its identity, direction and review fields belong to the edge. */
 const LibraryMapEdges = (() => {
+  /** @param {LibraryEdge} edge */
   function verb(edge) {
     return edge.label === 'about'
       ? 'is about'
       : edge.label.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   }
 
+  /**
+   * @param {MapLabel[]} shown
+   * @param {Map<string, LibraryEdge[]>} adjacent
+   * @param {string} selected
+   * @param {(edge:LibraryEdge,parallel:boolean)=>LabelSize} measure
+   * @param {number} width
+   * @param {number} height
+   */
   function curves(shown, adjacent, selected, measure, width, height) {
     const visible = new Map(shown.map((p) => [p.id, p]));
     const selection = visible.get(selected)?.box;
     const boxes = shown.map((p) => p.box);
+    /** @type {Map<string,LibraryEdge[]>} */
     const pairs = new Map();
     for (const a of shown) {
       for (const e of adjacent.get(a.id) || []) {
@@ -20,8 +30,11 @@ const LibraryMapEdges = (() => {
         pairs.get(key).push(e);
       }
     }
+    /** @param {LibraryEdge} e */
     const primary = (e) => e.from === selected || e.to === selected;
+    /** @param {LibraryEdge[]} pair */
     const score = ([e]) => (e.navigation ? 2 : 0) + (primary(e) ? 0 : 1);
+    /** @type {MapLine[]} */
     const lines = [];
     for (const pair of [...pairs.values()].sort((a, b) => score(a) - score(b))) {
       for (const [i, edge] of pair.entries()) {
@@ -59,6 +72,13 @@ const LibraryMapEdges = (() => {
   // connects to that record. Test the quadratic's bounding box, subdividing
   // only near the selection. If no bend fits, leave that secondary edge to
   // the connections list. Edges to or from the selection always take priority.
+  /**
+   * @param {LabelBox} box
+   * @param {Point} a
+   * @param {Point} control
+   * @param {Point} b
+   * @returns {boolean}
+   */
   function crosses(box, a, control, b, depth = 5) {
     if (
       Math.max(a.x, control.x, b.x) < box.left - 5 ||
@@ -68,6 +88,7 @@ const LibraryMapEdges = (() => {
     )
       return false;
     if (!depth) return true;
+    /** @param {Point} p @param {Point} q */
     const middle = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
     const left = middle(a, control),
       right = middle(control, b),
@@ -75,6 +96,11 @@ const LibraryMapEdges = (() => {
     return crosses(box, a, left, mid, depth - 1) || crosses(box, mid, right, b, depth - 1);
   }
 
+  /**
+   * @param {MapLabel} a
+   * @param {MapLabel} b
+   * @param {number} bend
+   */
   function route(a, b, bend) {
     const dx = b.x - a.x,
       dy = b.y - a.y,
@@ -88,6 +114,7 @@ const LibraryMapEdges = (() => {
       control.x -= 68 + Math.abs(bend);
       control.y -= 96;
     }
+    /** @param {MapLabel} p */
     const end = (p) => {
       const angle = Math.atan2(control.y - p.y, control.x - p.x);
       const x = Math.cos(angle),
@@ -112,7 +139,15 @@ const LibraryMapEdges = (() => {
     return { start, control, tip, path };
   }
 
+  /**
+   * @param {MapCurve} curve
+   * @param {LabelSize} size
+   * @param {LabelBox[]} boxes
+   * @param {number} width
+   * @param {number} height
+   */
   function labelPosition({ start, control, tip }, { w, h }, boxes, width, height) {
+    /** @param {keyof Point} key @param {number} t */
     const at = (key, t) =>
       start[key] * (1 - t) ** 2 + control[key] * 2 * t * (1 - t) + tip[key] * t ** 2;
     for (const t of [0.5, 0.36, 0.64, 0.24, 0.76]) {
@@ -125,6 +160,13 @@ const LibraryMapEdges = (() => {
     return null;
   }
 
+  /**
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {MapLine} line
+   * @param {MapColors} palette
+   * @param {boolean} highlighted
+   * @param {number} opacity
+   */
   function paint(ctx, line, palette, highlighted, opacity) {
     const { edge, control, tip, path } = line;
     ctx.globalAlpha = opacity * (highlighted ? 1 : line.primary ? 0.84 : 0.39);

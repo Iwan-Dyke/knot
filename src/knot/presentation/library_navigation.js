@@ -2,6 +2,11 @@
 const LibraryNavigation = (() => {
   const modelRoutes =
     typeof module !== 'undefined' && module.exports ? require('./library_model.js') : LibraryModel;
+  /**
+   * @param {LibraryRoute} current
+   * @param {LibraryRoute} route
+   * @param {LibraryRoute | null} [manual]
+   */
   function transition(current, route, manual = null) {
     if (route.view === 'idle' && current.view === 'idle')
       return { kind: 'stay', selection: { ...current } };
@@ -33,21 +38,28 @@ const LibraryNavigation = (() => {
       },
     };
   }
+  /**
+   * @param {LibraryIndex} index
+   * @param {LibraryGraphController} graph
+   * @param {NavigationActions} actions
+   */
   function create(
     index,
     graph,
     { idle, capture, apply, render, resetReader, resetScroll, resumeReading, visit },
   ) {
-    const $ = (id) => document.getElementById(id),
-      model = index.model,
-      sessions = new Map(),
-      currentRoute = () => LibraryModel.route(location.hash, model.initial_record);
+    const $ = LibraryDOM.byId;
+    const model = index.model;
+    /** @type {Map<number,LibrarySessionState>} */
+    const sessions = new Map();
+    const currentRoute = () => LibraryModel.route(location.hash, model.initial_record);
+    /** @type {LibrarySessionState} */
+    let idleReturn = null;
+    /** @type {HTMLElement} */
+    let idleFocus = null;
     let selection = currentRoute(),
-      idleReturn = null,
-      idleFocus = null,
       serial = 0,
       restoring = false;
-
     function save() {
       if (restoring || selection.view === 'idle') return;
       // Reopening the identical fragment can create an entry without a
@@ -61,6 +73,7 @@ const LibraryNavigation = (() => {
         previousKey: history.state.previousKey,
       });
     }
+    /** @param {LibrarySessionState} saved */
     function applyState(saved) {
       selection = { ...saved.selection };
       apply(structuredClone(saved));
@@ -131,38 +144,8 @@ const LibraryNavigation = (() => {
       }
       idle().enter({ seed: idleReturn?.selection.id, filters });
     }
-    function navigate(route, { focus = false, reading } = {}) {
-      const plan = transition(selection, route, idleReturn?.selection);
-      if (plan.kind === 'stay') return;
-      const previous = selection;
-      if (plan.kind === 'leave') leaveIdle();
-      else save();
-      if (plan.kind === 'enter') {
-        idleReturn = structuredClone(capture(true));
-        idleFocus = document.activeElement;
-      }
-      const key = history.state?.knotKey;
-      const readingKey = previous.view === 'library' ? key : history.state?.readingKey;
-      const returnKey = plan.kind === 'enter' ? history.state?.knotKey : undefined;
-      selection = plan.selection;
-      history[plan.history + 'State'](
-        {
-          knotKey: ++serial,
-          fingerprint: model.manifest.fingerprint,
-          idleReturnKey: returnKey,
-          previousKey: plan.kind === 'leave' ? history.state?.idleReturnKey : key,
-          readingKey,
-        },
-        '',
-        LibraryModel.hash(selection),
-      );
-      if (plan.kind === 'leave') {
-        resetReader();
-        paint();
-        save();
-        restoreFocus();
-        return;
-      }
+    /** @param {LibraryRoute} previous @param {boolean} focus */
+    function prepareGraph(previous, focus) {
       if (selection.view === 'graph' && selection.id && !index.byId.has(selection.id)) {
         graph.setState({
           seed: null,
@@ -203,6 +186,43 @@ const LibraryNavigation = (() => {
           camera: null,
         });
       }
+    }
+
+    /** @param {LibraryRoute} route @param {NavigateOptions} [options] */
+    function navigate(route, { focus = false, reading } = {}) {
+      const plan = transition(selection, route, idleReturn?.selection);
+      if (plan.kind === 'stay') return;
+      const previous = selection;
+      if (plan.kind === 'leave') leaveIdle();
+      else save();
+      if (plan.kind === 'enter') {
+        idleReturn = structuredClone(capture(true));
+        idleFocus = /** @type {HTMLElement} */ (document.activeElement);
+      }
+      const key = history.state?.knotKey;
+      const readingKey = previous.view === 'library' ? key : history.state?.readingKey;
+      const returnKey = plan.kind === 'enter' ? history.state?.knotKey : undefined;
+      selection = plan.selection;
+      history[/** @type {'pushState' | 'replaceState'} */ (plan.history + 'State')](
+        {
+          knotKey: ++serial,
+          fingerprint: model.manifest.fingerprint,
+          idleReturnKey: returnKey,
+          previousKey: plan.kind === 'leave' ? history.state?.idleReturnKey : key,
+          readingKey,
+        },
+        '',
+        LibraryModel.hash(selection),
+      );
+      if (plan.kind === 'leave') {
+        resetReader();
+        paint();
+        save();
+        restoreFocus();
+        return;
+      }
+
+      prepareGraph(previous, focus);
       if (
         previous.revision !== selection.revision ||
         previous.map !== selection.map ||
@@ -214,14 +234,15 @@ const LibraryNavigation = (() => {
       if (reading) resumeReading(reading);
       paint();
       save();
-      const target =
+      const target = /** @type {HTMLElement} */ (
         selection.view === 'idle'
           ? $('idle-toggle')
           : (selection.view === 'graph' &&
               graph.onMap &&
               ($('network-map').querySelector('.map-landmark[aria-current="true"]') ||
                 $('network-map').querySelector('.map-stage'))) ||
-            $('selection-title');
+            $('selection-title')
+      );
       if (target.tagName !== 'A' && !target.matches('.map-stage'))
         target.tabIndex = selection.view === 'idle' ? 0 : -1;
       target.focus({ preventScroll: true });
@@ -283,13 +304,13 @@ const LibraryNavigation = (() => {
       else if (saved && selection.view === 'graph' && graph.onMap) {
         const map = $('network-map');
         const landmark = [...map.querySelectorAll('.map-landmark')].find(
-          (link) => link.dataset.record === previous.id,
+          (link) => link.getAttribute('data-record') === previous.id,
         );
-        (
+        /** @type {HTMLElement} */ (
           landmark ||
-          map.querySelector('details[open] summary, .map-landmark[aria-current="true"]') ||
-          map.querySelector('.map-stage') ||
-          $('focused-graph')
+            map.querySelector('details[open] summary, .map-landmark[aria-current="true"]') ||
+            map.querySelector('.map-stage') ||
+            $('focused-graph')
         ).focus({ preventScroll: true });
       }
     }
@@ -302,6 +323,7 @@ const LibraryNavigation = (() => {
       save,
       restore,
       exitIdle,
+      /** @param {string} view */
       switchView(view) {
         if (selection.view === view) return;
         if (view === 'library' && selection.view === 'graph' && selection.id) {
