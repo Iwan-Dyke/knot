@@ -17,6 +17,17 @@ class NoteCliTests(unittest.TestCase):
         self.directory = Path(self.tmp.name)
         self.root = self.directory / 'data'
 
+    def test_no_arguments_shows_command_help(self):
+        command = [sys.executable, '-m', 'knot.interfaces.note_cli']
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        help_result = subprocess.run([*command, '--help'], capture_output=True, text=True)
+        self.assertEqual(result.stdout, help_result.stdout)
+        self.assertIn('usage: knot ', result.stdout)
+        for name in ('add', 'save', 'show', 'history', 'dataset'):
+            self.assertRegex(result.stdout, rf'(?m)^  +{name} +\S')
+
     def test_delegated_commands_preserve_arguments_and_dataset_prefix(self):
         from knot.interfaces.note_cli import main
 

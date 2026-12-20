@@ -1,4 +1,4 @@
-"""Capture and read native notes through the owner-local note API."""
+"""Manage local datasets, capture notes and explore your knowledge."""
 
 import argparse
 import importlib
@@ -183,9 +183,13 @@ HANDLERS = {
 
 
 def _parser():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data-root', type=Path)
-    commands = parser.add_subparsers(dest='action', required=True)
+    parser = argparse.ArgumentParser(
+        prog='knot', description=__doc__, epilog='Run knot COMMAND --help for command options.'
+    )
+    parser.add_argument('--data-root', type=Path, help='Use this dataset for the command')
+    commands = parser.add_subparsers(
+        dest='action', required=True, title='commands', metavar='COMMAND'
+    )
     for name, (_, _, help_text) in DELEGATES.items():
         commands.add_parser(name, help=help_text)
     commands.add_parser('push', help='Commit knowledge data and push to the configured upstream')
@@ -205,14 +209,20 @@ def _parser():
     task = commands.add_parser('agent-task', help='Print a task for a separately invoked CLI agent')
     task.add_argument('note')
     task.add_argument('--revision')
-    for action in ('show', 'history'):
-        command = commands.add_parser(action)
+    for action, help_text in (
+        ('show', 'Read a note or a specific revision'),
+        ('history', 'List revisions of a note'),
+    ):
+        command = commands.add_parser(action, help=help_text)
         command.add_argument('note', help='Logical note IRI')
         if action == 'show':
             command.add_argument('--revision', help='Read an exact committed revision IRI')
             command.add_argument('--body-only', action='store_true', help='Write exact body bytes')
-    for action in ('add', 'save'):
-        command = commands.add_parser(action)
+    for action, help_text in (
+        ('add', 'Create a note interactively, from a file or from stdin'),
+        ('save', 'Save a new revision of an existing note'),
+    ):
+        command = commands.add_parser(action, help=help_text)
         if action == 'add':
             command.add_argument(
                 '--writing-only',
@@ -270,7 +280,7 @@ def main(argv=None):
         # Keep optional MCP and viewer dependencies lazy for ordinary note commands.
         return importlib.import_module(module).main(forwarded)
     parser = _parser()
-    args = parser.parse_args(arguments)
+    args = parser.parse_args(arguments or ['--help'])
     if not hasattr(args, 'handler'):
         parser.error(f"Use knot {args.action} --help for this command's options")
     args.data_root = cli_data_root(parser, args.data_root)
