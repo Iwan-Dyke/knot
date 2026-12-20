@@ -1,5 +1,7 @@
 """Answer supported questions through checked routing and artifact selection."""
 
+from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path
@@ -8,7 +10,7 @@ from knot.evaluation.answering import answer, revalidate
 from knot.shared.datasets import cli_data_root
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-root', type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)

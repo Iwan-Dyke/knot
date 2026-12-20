@@ -1,12 +1,16 @@
 """Terminal prompts shared by owner-local interactive commands."""
 
+from __future__ import annotations
+
 import json
 import sys
+from collections.abc import Sequence
+from typing import Any, Literal, overload
 
 from knot.shared.vocabulary import KINDS
 
 
-def _ask(prompt, *, end='\n'):
+def _ask(prompt: str, *, end: str = '\n') -> str:
     print(prompt, file=sys.stderr, flush=True, end=end)
     line = sys.stdin.readline()
     if not line:
@@ -14,7 +18,7 @@ def _ask(prompt, *, end='\n'):
     return line.rstrip('\r\n')
 
 
-def _wizard(metadata, *, confirm=True, curated=False):
+def _wizard(metadata: dict[str, Any], *, confirm: bool = True, curated: bool = False) -> str:
     if metadata.get('format', 'markdown') != 'markdown' or (
         'derivation' in metadata and not curated
     ):
@@ -66,7 +70,21 @@ def _wizard(metadata, *, confirm=True, curated=False):
     return body
 
 
-def _choose(prompt, choices, *, multiple=False):
+@overload
+def _choose[T](
+    prompt: str, choices: Sequence[tuple[str, T]], *, multiple: Literal[True]
+) -> list[T]: ...
+
+
+@overload
+def _choose[T](
+    prompt: str, choices: Sequence[tuple[str, T]], *, multiple: Literal[False] = False
+) -> T | None: ...
+
+
+def _choose[T](
+    prompt: str, choices: Sequence[tuple[str, T]], *, multiple: bool = False
+) -> list[T] | T | None:
     if not choices:
         print('No choices available; skipping this step.', file=sys.stderr)
         return [] if multiple else None
@@ -88,14 +106,14 @@ def _choose(prompt, choices, *, multiple=False):
             print('Use the displayed number(s), separated by commas.', file=sys.stderr)
 
 
-def _required(prompt):
+def _required(prompt: str) -> str:
     while True:
         value = _ask(prompt).strip()
         if value:
             return value
 
 
-def _evidence(body, *, name='note'):
+def _evidence(body: str, *, name: str = 'note') -> tuple[str, int] | None:
     while True:
         quote = _ask(f'Paste an exact supporting passage from the {name} (Enter to cancel):')
         if not quote:

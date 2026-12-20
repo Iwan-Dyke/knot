@@ -1,17 +1,22 @@
 """Read-only access to deterministic question routing and artifact selection."""
 
+from __future__ import annotations
+
+from pathlib import Path
 from typing import Annotated, Any
 
+from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from knot.evaluation.answering import answer, budget_abstention, revalidate
 from knot.evaluation.revalidation import revalidation_report
+from knot.interfaces.access import AccessScope
 from knot.interfaces.mcp_evaluation import Budget, _encode
 
 
-def register_answer_tool(server, root, scope, ceiling):
+def register_answer_tool(server: MCPServer, root: Path, scope: AccessScope, ceiling: int) -> None:
     @server.tool(
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
         structured_output=False,
@@ -58,11 +63,13 @@ def register_answer_tool(server, root, scope, ceiling):
         ):
             raise ToolError('Supply question with optional selection, or receipt alone.')
         try:
-            result = (
-                answer(root, question, explanation_revision=explanation_revision, scope=scope)
-                if question is not None
-                else revalidate(root, receipt, scope=scope)
-            )
+            if question is not None:
+                result = answer(
+                    root, question, explanation_revision=explanation_revision, scope=scope
+                )
+            else:
+                assert receipt is not None
+                result = revalidate(root, receipt, scope=scope)
         except Exception:
             raise ToolError(
                 'KNOT checked answer unavailable; check the local dataset, scope and arguments.'

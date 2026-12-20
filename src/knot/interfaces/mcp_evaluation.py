@@ -156,6 +156,7 @@ def register_evaluation_tool(
             elif question is not None:
                 result = answer_question(root, question, scope=scope)
             else:
+                assert request is not None
                 typed = CoverageRequest.from_dict(request.model_dump())
                 result = evaluate(root, typed, scope=scope)
         except Exception:

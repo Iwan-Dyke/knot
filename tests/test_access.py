@@ -169,3 +169,14 @@ class TestAccess:
         from knot.retrieval import _prepare
 
         return _prepare(self.root)
+
+
+class TestRevisionPins:
+    def test_the_same_revision_cannot_be_granted_twice_with_different_hashes(self):
+        revision = 'urn:revision:example'
+        with pytest.raises(ValueError, match='unique immutable pairs'):
+            AccessScope(revisions=((revision, 'a' * 64), (revision, 'b' * 64)))
+
+    def test_whole_dataset_access_cannot_be_combined_with_a_pin(self):
+        with pytest.raises(ValueError, match='Choose revision pins'):
+            AccessScope(revisions=(('urn:revision:example', 'a' * 64),), whole_dataset=True)

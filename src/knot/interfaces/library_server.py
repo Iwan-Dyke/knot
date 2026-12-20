@@ -8,14 +8,16 @@ import secrets
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from knot.presentation.browser import open_url
 from knot.presentation.library import render_snapshot
-from knot.presentation.library_snapshot import build_snapshot, input_signature
+from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
 from knot.presentation.markup import render_markup
 from knot.presentation.styles import selected_theme
 from knot.shared.datasets import cli_data_root
@@ -27,14 +29,14 @@ AGENT = 'knot-library'
 
 
 class RequestError(ValueError):
-    def __init__(self, status: int, message: str, *, current: dict | None = None):
+    def __init__(self, status: int, message: str, *, current: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.current = current
 
 
 def _fields(
-    data: dict, required: set[str], optional: set[str] | frozenset[str] = frozenset()
+    data: dict[str, Any], required: set[str], optional: set[str] | frozenset[str] = frozenset()
 ) -> None:
     if (
         not isinstance(data, dict)
@@ -58,7 +60,7 @@ def _note_id(value: str) -> str:
     return value
 
 
-def _editable(note: dict) -> dict:
+def _editable(note: Mapping[str, Any]) -> dict[str, Any]:
     if note.get('derivation') is not None:
         raise RequestError(422, 'Curated notes use the source-backed curation workflow')
     return {
@@ -69,7 +71,9 @@ def _editable(note: dict) -> dict:
     }
 
 
-def _navigation_changes(data: dict, previous: dict | None = None) -> dict:
+def _navigation_changes(
+    data: dict[str, Any], previous: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     if 'navigation' not in data:
         return {}
     supplied = data['navigation']
@@ -86,11 +90,11 @@ def _navigation_changes(data: dict, previous: dict | None = None) -> dict:
     return {'navigation': navigation} if old is not None or any(navigation.values()) else {}
 
 
-def _receipt(note: dict) -> dict:
+def _receipt(note: Mapping[str, Any]) -> dict[str, Any]:
     return {key: note[key] for key in ('note', 'revision')}
 
 
-def _conflict(note: dict) -> RequestError:
+def _conflict(note: Mapping[str, Any]) -> RequestError:
     return RequestError(
         409, 'This note changed. Your draft has not been saved.', current=_editable(note)
     )
@@ -101,7 +105,7 @@ class LibraryServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, root: Path, *, port: int = 0, visual_theme: str = 'matrix'):
+    def __init__(self, root: Path, *, port: int = 0, visual_theme: str = 'matrix') -> None:
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError('Select a dataset directory')
@@ -109,11 +113,11 @@ class LibraryServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.base = '/' + self.token + '/'
         self.lock = threading.Lock()
-        self.cached: dict | None = None
+        self.cached: Snapshot | None = None
         super().__init__(('127.0.0.1', port), LibraryHandler)
         self.origin = f'http://127.0.0.1:{self.server_port}'
 
-    def snapshot(self) -> dict:
+    def snapshot(self) -> Snapshot:
         before = input_signature(self.root)
         if self.cached is not None and self.cached['manifest']['fingerprint'] == before:
             return self.cached
@@ -124,7 +128,7 @@ class LibraryServer(ThreadingHTTPServer):
         self.cached = model
         return model
 
-    def create(self, data: dict) -> dict:
+    def create(self, data: dict[str, Any]) -> dict[str, Any]:
         _fields(data, {'note', 'body', 'format'}, {'title', 'author', 'navigation'})
         note_id = _note_id(data['note'])
         fields = {
@@ -151,17 +155,20 @@ class LibraryServer(ThreadingHTTPServer):
                 if str(collision) != 'Note identifier already exists':
                     raise
                 saved = read_note(self.root, note_id)
+        existing: Mapping[str, Any] = saved
         # Recognise a lost response even when the catalogue changed after the write.
         if (
             saved['parent'] is not None
             or saved['agent'] != AGENT
             or saved.get('navigation') != fields.get('navigation')
-            or any(saved[key] != value for key, value in {**fields, 'body': data['body']}.items())
+            or any(
+                existing[key] != value for key, value in {**fields, 'body': data['body']}.items()
+            )
         ):
             raise _conflict(saved)
         return _receipt(saved)
 
-    def save(self, data: dict) -> dict:
+    def save(self, data: dict[str, Any]) -> dict[str, Any]:
         _fields(data, {'note', 'expected', 'body', 'title'}, {'navigation'})
         current = read_note(self.root, _note_id(data['note']))
         _editable(current)
@@ -209,8 +216,8 @@ class LibraryHandler(BaseHTTPRequestHandler):
         # Paths contain a session capability; request bodies can contain private notes.
         pass
 
-    def respond(self, status: int, data: dict | str, *, html: bool = False) -> None:
-        body = (data if html else json.dumps(data, ensure_ascii=False)).encode('utf-8')
+    def respond(self, status: int, data: Mapping[str, Any] | str, *, html: bool = False) -> None:
+        body = (cast(str, data) if html else json.dumps(data, ensure_ascii=False)).encode('utf-8')
         self.send_response(status)
         self.send_header(
             'Content-Type',
@@ -228,7 +235,7 @@ class LibraryHandler(BaseHTTPRequestHandler):
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         self.respond(code, {'error': 'Unsupported or malformed request'})
 
-    def _route(self) -> tuple[str, dict]:
+    def _route(self) -> tuple[str, dict[str, list[str]]]:
         if self.headers.get_all('Host') != [self.server.origin.removeprefix('http://')]:
             raise RequestError(403, 'Invalid local host')
         if self.headers.get('Sec-Fetch-Site') not in (None, 'none', 'same-origin'):
@@ -252,7 +259,7 @@ class LibraryHandler(BaseHTTPRequestHandler):
             raise RequestError(403, 'Same-origin requests are required')
         return route, parse_qs(parts.query, strict_parsing=True)
 
-    def _json(self) -> dict:
+    def _json(self) -> dict[str, Any]:
         if self.headers.get('Content-Type') != 'application/json':
             raise RequestError(415, 'Send application/json')
         lengths = self.headers.get_all('Content-Length', [])
@@ -269,7 +276,8 @@ class LibraryHandler(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         try:
             route, query = self._route()
-            data = self._json() if self.command == 'POST' else None
+            data = self._json() if self.command == 'POST' else {}
+            result: Mapping[str, Any]
             with self.server.lock:
                 if self.command == 'GET' and route == '' and not query:
                     model = {

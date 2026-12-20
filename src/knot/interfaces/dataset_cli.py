@@ -1,5 +1,7 @@
 """Create, select or clone a dataset; no automatic commits or pushes."""
 
+from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path
@@ -8,7 +10,7 @@ from knot.shared.datasets import config_path, read_config, resolve_data_root
 from knot.writing.datasets import clone, initialise, select
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('init', 'use'):

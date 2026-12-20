@@ -4,11 +4,23 @@ The host supplies an async model callback; KNOT supplies no model integration.
 Only calls dispatched here are budgeted. Source verification stays in the server.
 """
 
+from __future__ import annotations
+
 import asyncio
 import copy
 import math
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from mcp import Client
+
+type _Session = dict[str, Any]
+type _Action = dict[str, Any]
+type _Decision = Callable[[dict[str, Any]], Awaitable[_Action]]
+
 
 READ_TOOLS = frozenset(
     {'knot_lookup', 'knot_retrieve', 'knot_answer', 'knot_evaluate', 'knot_explain'}
@@ -48,7 +60,7 @@ class Limits:
     seconds: float = 600
     finalisation_seconds: float = 60
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for name in ('calls', 'graph_calls', 'expansions', 'characters', 'decisions'):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
@@ -71,50 +83,58 @@ class Investigation:
     retains partial state even after cancellation. It is not a resumable session.
     """
 
-    def __init__(self, client, decide, *, limits=Limits()):
+    def __init__(self, client: Client, decide: _Decision, *, limits: Limits = Limits()) -> None:
         self._client, self._decide, self._limits = client, decide, limits
-        self._state = None
+        self._state: _Session | None = None
 
-    def snapshot(self):
+    def snapshot(self) -> _Session | None:
         """Return a detached copy; never reuse this cache under another scope."""
         return copy.deepcopy(self._state)
 
-    def _remaining(self, *, research=False):
+    @property
+    def _active(self) -> _Session:
+        """Internal operations run only after the original question is set."""
+        assert self._state is not None
+        return self._state
+
+    def _remaining(self, *, research: bool = False) -> float:
         remaining = self._limits.seconds - (time.monotonic() - self._started)
         return remaining - (self._limits.finalisation_seconds if research else 0)
 
-    def _event(self, event, **fields):
-        self._state['events'].append({'event': event, **fields})
+    def _event(self, event: str, **fields: Any) -> None:
+        self._active['events'].append({'event': event, **fields})
 
-    def _complete(self, status, reason):
-        self._event('transition', previous=self._state['phase'], phase='complete', reason=reason)
-        self._state.update(phase='complete', status=status, stop_reason=reason)
+    def _complete(self, status: str, reason: str) -> None:
+        self._event('transition', previous=self._active['phase'], phase='complete', reason=reason)
+        self._active.update(phase='complete', status=status, stop_reason=reason)
 
-    def _close(self, reason, *, rejected=None):
-        self._state.update(research_stop_reason=reason, rejected_action=copy.deepcopy(rejected))
+    def _close(self, reason: str, *, rejected: _Action | None = None) -> None:
+        self._active.update(research_stop_reason=reason, rejected_action=copy.deepcopy(rejected))
         self._event('transition', previous='research_open', phase='research_closed', reason=reason)
-        self._state['phase'] = 'research_closed'
+        self._active['phase'] = 'research_closed'
 
-    def _request(self, tools):
-        final = self._state['phase'] == 'finalisation'
+    def _request(self, tools: list[dict[str, Any]]) -> dict[str, Any]:
+        final = self._active['phase'] == 'finalisation'
         return {
             'instructions': self._instructions
             + '\n'
             + ACTION_INSTRUCTIONS
             + ('\n' + FINAL_INSTRUCTIONS if final else ''),
-            'original_question': self._state['original_question'],
-            'phase': self._state['phase'],
-            'history': copy.deepcopy(self._state['history']),
-            'gaps': copy.deepcopy(self._state['gaps']),
-            'rejected_action': copy.deepcopy(self._state['rejected_action']),
-            'research_stop_reason': self._state['research_stop_reason'],
+            'original_question': self._active['original_question'],
+            'phase': self._active['phase'],
+            'history': copy.deepcopy(self._active['history']),
+            'gaps': copy.deepcopy(self._active['gaps']),
+            'rejected_action': copy.deepcopy(self._active['rejected_action']),
+            'research_stop_reason': self._active['research_stop_reason'],
             'tools': [] if final else copy.deepcopy(tools),
-            'usage': copy.deepcopy(self._state['usage']),
+            'usage': copy.deepcopy(self._active['usage']),
             'limits': asdict(self._limits),
             'remaining_seconds': max(0, self._remaining()),
         }
 
-    def _reserve(self, name, arguments):
+    def _reserve(
+        self, name: str | None, arguments: object
+    ) -> tuple[dict[str, Any], None] | tuple[None, str]:
         """Check *all* allowances before charging or dispatching an MCP attempt."""
         args = copy.deepcopy(arguments)
         if name not in self._available or not isinstance(args, dict):
@@ -132,7 +152,7 @@ class Investigation:
         # An explicit revision selects a source even without a seed. Seed plus
         # revision identifies one note read, not two selected expansions.
         expansions = len(subjects) + int(bool(args.get('seed') or args.get('note_revision')))
-        usage, limits = self._state['usage'], self._limits
+        usage, limits = self._active['usage'], self._limits
         for field, charge in (('calls', 1), ('graph_calls', graph), ('expansions', expansions)):
             if usage[field] + charge > getattr(limits, field):
                 return None, field + '_budget'
@@ -150,7 +170,7 @@ class Investigation:
         usage['characters'] += args['max_chars']
         return args, None
 
-    async def _retrieve(self, action):
+    async def _retrieve(self, action: _Action) -> None:
         if self._remaining(research=True) <= 0:
             self._close('research_time_reserve', rejected=action)
             return
@@ -158,13 +178,18 @@ class Investigation:
         if reason:
             self._event('rejected_action', action=copy.deepcopy(action), reason=reason)
             if reason == 'unavailable_action':
-                self._state['rejected_action'] = copy.deepcopy(action)
+                self._active['rejected_action'] = copy.deepcopy(action)
                 self._complete('unable', reason)
             else:
                 self._close(reason, rejected=action)
             return
-        receipt = {'tool': action['tool'], 'arguments': args, 'transport_failure': True}
-        self._state['history'].append(receipt)
+        assert args is not None
+        receipt: dict[str, Any] = {
+            'tool': action['tool'],
+            'arguments': args,
+            'transport_failure': True,
+        }
+        self._active['history'].append(receipt)
         try:
             result = await asyncio.wait_for(
                 self._client.call_tool(action['tool'], args), self._remaining(research=True)
@@ -173,16 +198,16 @@ class Investigation:
             if self._remaining(research=True) <= 0:
                 self._close('research_time_reserve')
             else:
-                self._event('transport_failure', call=self._state['usage']['calls'], timeout=True)
+                self._event('transport_failure', call=self._active['usage']['calls'], timeout=True)
             return
         except Exception:
             # Do not expose transport exception strings or bypass denied grants.
-            self._event('transport_failure', call=self._state['usage']['calls'])
+            self._event('transport_failure', call=self._active['usage']['calls'])
             return
         from knot.interfaces.mcp_server import result_size
 
         size = result_size(result)
-        self._state['usage']['characters'] += size - args['max_chars']
+        self._active['usage']['characters'] += size - args['max_chars']
         receipt.update(characters=size, transport_failure=False)
         if size > args['max_chars']:
             self._complete('unable', 'response_limit_violation')
@@ -193,10 +218,10 @@ class Investigation:
         )
         receipt['tool_error'] = bool(result.is_error)
         self._event(
-            'tool_result', call=self._state['usage']['calls'], tool_error=bool(result.is_error)
+            'tool_result', call=self._active['usage']['calls'], tool_error=bool(result.is_error)
         )
 
-    async def run(self, question):
+    async def run(self, question: str) -> _Session:
         """Execute exploratory research; errors return explicit inability and cached state."""
         if self._state is not None:
             raise RuntimeError('Use a new investigation for each question; budgets cannot be reset')
@@ -226,7 +251,7 @@ class Investigation:
                 'finalisation_decisions': 0,
             },
         }
-        self._available = set()
+        self._available: set[str] = set()
         tools = []
         try:
             if self._remaining(research=True) > 0:
@@ -319,4 +344,6 @@ class Investigation:
                 self._state['answer'] = (
                     'Unable to answer the original question within the available evidence and execution limits.'
                 )
-        return self.snapshot()
+        result = self.snapshot()
+        assert result is not None
+        return result

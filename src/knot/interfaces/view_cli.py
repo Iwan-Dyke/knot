@@ -1,9 +1,11 @@
 """Open the Graph and Library together, or explicitly select the legacy viewer."""
 
+from __future__ import annotations
+
 import argparse
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--legacy', action='store_true')
     args, remaining = parser.parse_known_args(argv)

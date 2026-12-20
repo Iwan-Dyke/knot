@@ -1,5 +1,7 @@
 """Select a visual theme or create an editable palette in the user theme folder."""
 
+from __future__ import annotations
+
 import argparse
 import json
 
@@ -14,7 +16,7 @@ from knot.presentation.styles import (
 )
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('list')
@@ -24,6 +26,7 @@ def main(argv=None):
     creating.add_argument('name', help='New lowercase slug')
     creating.add_argument('--from', dest='source', default='matrix', help='Palette to copy')
     args = parser.parse_args(argv)
+    result: dict[str, str | list[str]]
     try:
         if args.command == 'create':
             result = {

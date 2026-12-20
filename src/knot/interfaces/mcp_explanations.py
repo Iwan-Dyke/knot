@@ -1,13 +1,18 @@
 """Read-only explanation reuse; approval is an explicit owner-local operation."""
 
+from __future__ import annotations
+
+from pathlib import Path
 from typing import Annotated, Any
 
+from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from knot.evaluation.explanations import abstention, answer, revalidate
 from knot.evaluation.revalidation import revalidation_report
+from knot.interfaces.access import AccessScope
 from knot.interfaces.mcp_evaluation import Budget, _encode
 
 
@@ -18,7 +23,9 @@ class ExplanationInput(BaseModel):
     question: Annotated[str, Field(min_length=1, max_length=2048)]
 
 
-def register_explanation_tool(server, root, scope, ceiling):
+def register_explanation_tool(
+    server: MCPServer, root: Path, scope: AccessScope, ceiling: int
+) -> None:
     @server.tool(
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
         structured_output=False,
@@ -49,11 +56,11 @@ def register_explanation_tool(server, root, scope, ceiling):
         if (request is None) == (receipt is None):
             raise ToolError('Supply exactly one of request or receipt.')
         try:
-            result = (
-                answer(root, request.model_dump(), scope=scope)
-                if request is not None
-                else revalidate(root, receipt, scope=scope)
-            )
+            if request is not None:
+                result = answer(root, request.model_dump(), scope=scope)
+            else:
+                assert receipt is not None
+                result = revalidate(root, receipt, scope=scope)
         except Exception:
             raise ToolError(
                 'KNOT explanation unavailable; check the local dataset, scope and arguments.'

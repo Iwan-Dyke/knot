@@ -1,16 +1,24 @@
 """Owner-local source selection for the shared, resumable note authoring workflow."""
 
+from __future__ import annotations
+
 import re
 import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from knot.curating.provenance import _Sources, source_pin
 from knot.shared.storage import atomic_json
 from knot.writing.curation_workflow import source_choices
 
+if TYPE_CHECKING:
+    from knot.interfaces.authoring_cli import Draft
+
+
 METHODS = [('Faithful restatement', 'faithful_restatement'), ('Synthesis', 'synthesis')]
 
 
-def _passage(text):
+def _passage(text: str) -> tuple[str, int] | None:
     from knot.interfaces.console import _ask, _choose, _evidence
 
     method = _choose(
@@ -33,7 +41,7 @@ def _passage(text):
         print('Choose an existing line or an inclusive range in order.', file=sys.stderr)
 
 
-def select_sources(root, draft, path):
+def select_sources(root: str | Path, draft: Draft, path: Path) -> None:
     from knot.interfaces.console import _ask, _choose
 
     choices = source_choices(root)
@@ -114,7 +122,7 @@ def select_sources(root, draft, path):
                 break
 
 
-def prepare_curation(root, draft, path):
+def prepare_curation(root: str | Path, draft: Draft, path: Path) -> None:
     from knot.interfaces.console import _choose, _required, _wizard
 
     metadata = draft['metadata']
@@ -143,7 +151,7 @@ def prepare_curation(root, draft, path):
         atomic_json(path, draft)
 
 
-def edit_curation(root, draft, path):
+def edit_curation(root: str | Path, draft: Draft, path: Path) -> None:
     from knot.interfaces.console import _ask, _choose
 
     select_sources(root, draft, path)

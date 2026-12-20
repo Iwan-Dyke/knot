@@ -1,20 +1,24 @@
 """Manage local datasets, capture notes and explore your knowledge."""
 
+from __future__ import annotations
+
 import argparse
 import importlib
 import json
 import shlex
 import sys
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 from knot.interfaces.console import _ask as _ask
 from knot.interfaces.console import _wizard
 from knot.shared.datasets import cli_data_root
 from knot.shared.vocabulary import KINDS
-from knot.writing.notes import create_note, list_notes, note_history, read_note, save_note
+from knot.writing.notes import Note, create_note, list_notes, note_history, read_note, save_note
 
 
-def _view_hint(result, data_root):
+def _view_hint(result: Mapping[str, Any], data_root: str | Path) -> None:
     if result.get('note') and result.get('revision'):
         command = shlex.join(['knot', 'view', '--data-root', str(data_root), '--open'])
         print(
@@ -56,7 +60,7 @@ DELEGATES = {
 }
 
 
-def _delegated_command(arguments):
+def _delegated_command(arguments: list[str]) -> tuple[str, list[str]] | None:
     prefix, routed = [], arguments
     if arguments and arguments[0] == '--data-root' and len(arguments) > 2:
         prefix, routed = arguments[:2], arguments[2:]
@@ -69,35 +73,35 @@ def _delegated_command(arguments):
     return None
 
 
-def _refresh(args):
+def _refresh(args: argparse.Namespace) -> None:
     from knot.writing.sync import refresh
 
     refresh(args.data_root)
 
 
-def _push(args):
+def _push(args: argparse.Namespace) -> None:
     from knot.writing.sync import push
 
     push(args.data_root)
 
 
-def _serve(args):
+def _serve(args: argparse.Namespace) -> None:
     from knot.interfaces.mcp_server import main
 
     main(['--data-root', str(args.data_root)])
 
 
-def _agent_task(args):
+def _agent_task(args: argparse.Namespace) -> None:
     from knot.writing.authoring import agent_task
 
     print(agent_task(args.data_root, args.note, revision=args.revision), end='')
 
 
-def _metadata(args, fields):
+def _metadata(args: argparse.Namespace, fields: Iterable[str]) -> dict[str, Any]:
     return {key: getattr(args, key) for key in fields if hasattr(args, key)}
 
 
-def _curate(args):
+def _curate(args: argparse.Namespace) -> dict[str, Any]:
     from knot.interfaces.authoring_cli import run_workflow
 
     return run_workflow(
@@ -105,7 +109,7 @@ def _curate(args):
     )
 
 
-def _resume(args):
+def _resume(args: argparse.Namespace) -> dict[str, Any] | None:
     from knot.interfaces.authoring_cli import choose_draft, run_workflow
 
     path = args.draft if args.draft is not None else choose_draft(args.data_root)
@@ -114,7 +118,7 @@ def _resume(args):
     return None
 
 
-def _write(args):
+def _write(args: argparse.Namespace) -> Note | dict[str, Any]:
     metadata = _metadata(args, ('format', 'title', 'author', 'kind', 'entities', 'agent', 'reason'))
     for field in ('navigation', 'derivation'):
         path = getattr(args, field)
@@ -124,6 +128,7 @@ def _write(args):
         from knot.interfaces.authoring_cli import run_workflow
 
         return run_workflow(args.data_root, metadata)
+    body: str | bytes
     if args.file is None:
         body = _wizard(metadata)
     elif args.file == '-':
@@ -138,7 +143,7 @@ def _write(args):
     return create_note(args.data_root, body, **metadata)
 
 
-def _show(args):
+def _show(args: argparse.Namespace) -> Note | None:
     result = read_note(args.data_root, args.note, revision=args.revision)
     if args.body_only:
         sys.stdout.buffer.write(result['body'].encode('utf-8'))
@@ -146,11 +151,11 @@ def _show(args):
     return result
 
 
-def _history(args):
+def _history(args: argparse.Namespace) -> list[Note]:
     return note_history(args.data_root, args.note)
 
 
-def _list(args):
+def _list(args: argparse.Namespace) -> list[Note]:
     result = list_notes(args.data_root)
     if args.theme:
         result = [
@@ -182,7 +187,7 @@ HANDLERS = {
 }
 
 
-def _parser():
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='knot', description=__doc__, epilog='Run knot COMMAND --help for command options.'
     )
@@ -272,7 +277,7 @@ def _parser():
     return parser
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     arguments = sys.argv[1:] if argv is None else argv
     delegated = _delegated_command(arguments)
     if delegated:

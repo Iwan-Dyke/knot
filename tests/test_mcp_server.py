@@ -389,6 +389,22 @@ class TestMCP:
             assert 'scope' not in retrieve_schema['properties']
 
     @pytest.mark.asyncio
+    async def test_each_server_keeps_its_own_advertised_character_limit(self):
+        small = create_server(self.root, AccessScope.all(), max_chars=4096)
+        large = create_server(self.root, AccessScope.all(), max_chars=12000)
+
+        for server, limit in ((small, 4096), (large, 12000)):
+            async with Client(server, cache=None) as client:
+                schemas = {
+                    tool.name: tool.input_schema for tool in (await client.list_tools()).tools
+                }
+                for name in ('knot_lookup', 'knot_retrieve'):
+                    choices = schemas[name]['properties']['max_chars']['anyOf']
+                    bounds = next(choice for choice in choices if choice['type'] == 'integer')
+                    assert bounds['minimum'] == 2048
+                    assert bounds['maximum'] == limit
+
+    @pytest.mark.asyncio
     async def test_scope_changes_do_not_leak_in_errors_or_payloads(self):
         store = load_store(self.root / 'graph')
         eid = values(store, CLAIM, DERIVED)[0]

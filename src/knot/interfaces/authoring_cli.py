@@ -1,13 +1,16 @@
 """Terminal orchestration of the shared draft and publication APIs."""
 
+from __future__ import annotations
+
 import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from knot.curating.rules import DOMAIN_PREDICATES, relationship_warnings
-from knot.graph.rdf import VOCAB, write_bytes
+from knot.graph.rdf import VOCAB, term_value, write_bytes
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.interfaces.console import _ask, _choose, _evidence, _required, _wizard
 from knot.retrieval_engine.context import lookup
@@ -24,8 +27,10 @@ from knot.writing.authoring import (
 from knot.writing.navigation import theme_choices
 from knot.writing.notes import list_notes, read_note
 
+type Draft = dict[str, Any]
 
-def _entities(root, draft):
+
+def _entities(root: str | Path, draft: Draft) -> None:
     navigation = draft['metadata']['navigation']
     while True:
         query = _ask('Find an entity by name (Enter when done):').strip()
@@ -70,7 +75,7 @@ def _entities(root, draft):
             draft['metadata']['entities'].append(selected)
 
 
-def _relationships(root, draft):
+def _relationships(root: str | Path, draft: Draft) -> None:
     from pyoxigraph import NamedNode, RdfFormat, Store
 
     ontology = Store()
@@ -85,7 +90,7 @@ def _relationships(root, draft):
                 None,
             )
         )
-        predicates.append((name + ': ' + comments[0].object.value, VOCAB + name))
+        predicates.append((name + ': ' + term_value(comments[0].object), VOCAB + name))
     metadata = draft['metadata']
     endpoints = [{'id': draft['note'], 'label': metadata.get('title') or 'This note'}]
     endpoints += [
@@ -99,7 +104,7 @@ def _relationships(root, draft):
         subject = _choose('Subject: the relationship starts here', choices)
         predicate = _choose('Relationship meaning', predicates)
         obj = _choose('Object: the relationship points here', choices)
-        if not all((subject, predicate, obj)):
+        if not subject or not predicate or not obj:
             continue
         print(
             f'{subject["label"]} → {predicate.removeprefix(VOCAB)} → {obj["label"]}',
@@ -159,7 +164,7 @@ def _relationships(root, draft):
             draft['relationships'].append(relation)
 
 
-def choose_draft(root):
+def choose_draft(root: str | Path) -> Path | None:
     root = Path(root).resolve()
     paths = sorted(
         (
@@ -187,7 +192,7 @@ def choose_draft(root):
     return _choose('Choose a draft to continue', choices)
 
 
-def _review_draft(root, draft):
+def _review_draft(root: str | Path, draft: Draft) -> None:
     metadata = draft['metadata']
     nav = metadata['navigation']
     lines = ['\nReview your note', f'Title: {metadata.get("title") or "Untitled"}']
@@ -226,13 +231,13 @@ def _review_draft(root, draft):
     print('\n'.join(lines), file=sys.stderr)
 
 
-def _select_themes(navigation, themes):
+def _select_themes(navigation: dict[str, Any], themes: list[tuple[str, dict[str, str]]]) -> None:
     selected = _choose('Choose themes (comma-separated numbers)', themes, multiple=True)
     if selected:
         navigation['themes'] = selected
 
 
-def _link_note(root, navigation):
+def _link_note(root: str | Path, navigation: dict[str, Any]) -> None:
     query = _ask('Find a related note by title or text:').casefold()
     choices = [
         (n['title'] or n['note'], n['note'])
@@ -247,7 +252,7 @@ def _link_note(root, navigation):
         ]
 
 
-def _edit_text(draft):
+def _edit_text(draft: Draft) -> None:
     metadata = draft['metadata']
     if metadata['navigation']['declarations'] or draft['relationships']:
         print(
@@ -260,7 +265,7 @@ def _edit_text(draft):
     draft['body'] = _wizard(metadata, confirm=False, curated=curated)
 
 
-def _remove_selection(draft):
+def _remove_selection(draft: Draft) -> None:
     metadata = draft['metadata']
     choices = [
         (f'{field}: {item}', (items, item))
@@ -276,7 +281,13 @@ def _remove_selection(draft):
         selected[0].remove(selected[1])
 
 
-def run_workflow(root, metadata, *, draft_path=None, curate=False):
+def run_workflow(
+    root: str | Path,
+    metadata: dict[str, Any],
+    *,
+    draft_path: str | Path | None = None,
+    curate: bool = False,
+) -> dict[str, Any]:
     from knot.interfaces.curation_cli import edit_curation
 
     if draft_path is not None:
