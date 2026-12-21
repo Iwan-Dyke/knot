@@ -1,6 +1,7 @@
 /* Route each visible relationship independently. A screen-space lane is
    disposable. Its identity, direction and review fields belong to the edge. */
 const LibraryMapEdges = (() => {
+  /** @typedef {LabelBox & {mark?:boolean}} Obstacle */
   /** @param {LibraryEdge} edge */
   function verb(edge) {
     return edge.label === 'about'
@@ -13,13 +14,23 @@ const LibraryMapEdges = (() => {
    * @param {Map<string, LibraryEdge[]>} adjacent
    * @param {string} selected
    * @param {(edge:LibraryEdge,parallel:boolean)=>LabelSize} measure
-   * @param {number} width
-   * @param {number} height
+   * @param {MapFrame} frame
    */
-  function curves(shown, adjacent, selected, measure, width, height) {
+  function curves(shown, adjacent, selected, measure, frame) {
+    const { width, height, points, project } = frame;
     const visible = new Map(shown.map((p) => [p.id, p]));
     const selection = visible.get(selected)?.box;
+    /** @type {Obstacle[]} */
     const boxes = shown.map((p) => p.box);
+    // On small maps keep every point available to the pointer. The four
+    // pixels of clearance around each obstacle also apply to these marks.
+    if (points.size <= 24) {
+      for (const point of points.values()) {
+        if (visible.has(point.id)) continue;
+        const { x, y } = project(point);
+        boxes.push({ left: x - 1, right: x + 1, top: y - 1, bottom: y + 1, mark: true });
+      }
+    }
     /** @type {Map<string,LibraryEdge[]>} */
     const pairs = new Map();
     for (const a of shown) {
@@ -44,9 +55,11 @@ const LibraryMapEdges = (() => {
         const parallel = pair.length > 1;
         const side = (edge.from === pair[0].from ? 1 : -1) * (i % 2 ? -1 : 1);
         const lane = side * (Math.floor(i / 2) + 1);
-        const bends = parallel ? [42, 66, 90].map((n) => n * lane) : [0, 28, -28, 56, -56];
+        const bends = parallel
+          ? [42, 66, 90, 118, 146].map((n) => n * lane)
+          : [0, 28, -28, 56, -56];
         const avoid = selection && !primary(edge);
-        if (avoid) bends.push(...(parallel ? [120 * lane] : [94, -94, 128, -128]));
+        if (avoid && !parallel) bends.push(94, -94, 128, -128);
         const labelNeeded = parallel || !edge.navigation || primary(edge);
         const size = labelNeeded && measure(edge, parallel);
         let line;
@@ -119,10 +132,7 @@ const LibraryMapEdges = (() => {
       const angle = Math.atan2(control.y - p.y, control.x - p.x);
       const x = Math.cos(angle),
         y = Math.sin(angle);
-      const textSide = p.top > p.y ? y > 0 : y < 0;
-      const dx = x < 0 ? p.box.left - p.x : p.box.right - p.x;
-      const dy = y < 0 ? p.box.top - p.y : p.box.bottom - p.y;
-      const r = textSide ? Math.min(Math.abs(dx / x), Math.abs(dy / y)) + 3 : 14;
+      const r = LibraryMapLayout.connectionDistance(p, x, y);
       return { x: p.x + x * r, y: p.y + y * r };
     };
     const start = end(a),
@@ -142,20 +152,33 @@ const LibraryMapEdges = (() => {
   /**
    * @param {MapCurve} curve
    * @param {LabelSize} size
-   * @param {LabelBox[]} boxes
+   * @param {Obstacle[]} boxes
    * @param {number} width
    * @param {number} height
    */
   function labelPosition({ start, control, tip }, { w, h }, boxes, width, height) {
+    if (w > width - 6 || h > height - 6) return null;
     /** @param {keyof Point} key @param {number} t */
     const at = (key, t) =>
       start[key] * (1 - t) ** 2 + control[key] * 2 * t * (1 - t) + tip[key] * t ** 2;
     for (const t of [0.5, 0.36, 0.64, 0.24, 0.76]) {
-      const left = at('x', t) - w / 2,
-        top = at('y', t) - h / 2;
+      const x = at('x', t),
+        y = at('y', t);
+      if (x < 6 || y < 6 || x > width - 6 || y > height - 6) continue;
+      // A curve near the rim can still carry a readable verb. Keep its
+      // attachment inside the button while nudging the text into view.
+      const left = Math.max(3, Math.min(width - w - 3, x - w / 2)),
+        top = Math.max(3, Math.min(height - h - 3, y - h / 2));
       const box = { left, top, right: left + w, bottom: top + h };
-      if (left < 3 || top < 3 || box.right > width - 3 || box.bottom > height - 3) continue;
-      if (!boxes.some((other) => LibraryMapLayout.intersects(other, box, 4))) return box;
+      const blocked = boxes.find((other) => LibraryMapLayout.intersects(other, box, 4));
+      if (!blocked) return box;
+      if (!blocked.mark) continue;
+      // Slide past a bare point only while the arrow still passes through
+      // the verb. That can save both review states on a narrow screen.
+      const shift = y < blocked.top ? blocked.top - 4 - h : blocked.bottom + 4;
+      if (shift < 3 || shift + h > height - 3 || shift > y - 3 || shift + h < y + 3) continue;
+      const moved = { ...box, top: shift, bottom: shift + h };
+      if (!boxes.some((other) => LibraryMapLayout.intersects(other, moved, 4))) return moved;
     }
     return null;
   }

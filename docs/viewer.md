@@ -175,13 +175,20 @@ carry no editing session or permission to write back to a dataset.
 
 ## Follow a connection on the graph
 
-Each note has a square and each entity has a circle. The legend counts the
-records on the map and the labels currently in view. Hover over a point to
-preview it. Select the point or its name to follow it in place. You can also
-choose a record in search or use **Explore connections** in Library.
-A ring marks your selection. The preview below the graph shows note text or
-the relationship you followed. The trail above the title lets you revisit
-recent steps.
+Squares mark notes and circles mark entities. On the continuous map and in
+Live network, each visible name is attached to its point. Select either to
+follow the record in place. A stronger outline marks your selection. The
+legend counts the records on the map and the names currently in view.
+
+If records share a name, look for the second line. In the public example,
+**Rainwater trial** can be an **Action** or a **Note · Hypothesis**. When
+the types also match, the map uses a saved alias or part of the record ID.
+These hints stay the same when you zoom or filter the map.
+
+Hover over a point or focus its name to preview the record. The panel below
+the graph shows the full name and note text or the relationship you followed.
+The trail above the title lets you revisit recent steps. You can also choose
+a record in search or use **Explore connections** in Library.
 
 Roll the wheel over an area or pinch to zoom. Points stay in the same locations
 relative to each other. As space opens up, names, arrows and relationship verbs
@@ -195,8 +202,9 @@ your steps. Forward restores the later camera. Existing `#view=graph&id=…`,
 
 Solid arrows represent claims and dashed arrows represent saved navigation.
 Read the arrow from its starting point towards the arrowhead. Hover over an
-arrow or focus its verb to preview the direction, review state, origin and
-available quotation and rationale. Select it for the inspection below the map.
+arrow or focus its verb to highlight both endpoints and preview the direction,
+review state, origin and available quotation and rationale. Select it for the
+inspection below the map.
 **Open pinned source** opens the cited revision. Use browser Back to return to
 the inspection. Escape closes it. Two arrows can cite the same passage and
 carry different review decisions. Repetition does not establish corroboration.

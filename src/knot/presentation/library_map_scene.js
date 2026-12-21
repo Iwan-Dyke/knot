@@ -1,109 +1,6 @@
 /* One camera for overview, selected records and live neighbourhood detail. */
 const LibraryMapScene = (() => {
-  const { element, button, routeLink } = LibraryDOM;
-  /**
-   * @param {HTMLElement} stage
-   * @param {MapTree} tree
-   * @param {string} selected
-   * @param {Navigate} navigate
-   * @param {MapActions['inspect']} inspect
-   */
-  function createLabels(stage, tree, selected, navigate, inspect) {
-    /** @type {Map<string,HTMLAnchorElement>} */
-    const labels = new Map();
-    /** @type {Map<string,HTMLButtonElement>} */
-    const verbs = new Map();
-    /** @type {Map<string,LabelSize>} */
-    const sizes = new Map();
-    /** @param {string} id */
-    function labelFor(id) {
-      let link = labels.get(id);
-      if (!link) {
-        const record = tree.byId.get(id);
-        link = routeLink(record.title, { view: 'graph', id }, navigate);
-        link.className = 'map-landmark';
-        link.title = record.title;
-        link.setAttribute('aria-label', record.title + ', ' + record.role);
-        link.dataset.record = id;
-        link.dataset.role = record.role;
-        link.draggable = false;
-        link.setAttribute('aria-current', String(id === selected));
-        labels.set(id, link);
-        stage.append(link);
-      }
-      return link;
-    }
-    /** @param {LibraryEdge} edge @param {boolean} parallel */
-    function verbFor(edge, parallel) {
-      let el = verbs.get(edge.id);
-      if (!el) {
-        const verb = LibraryMapEdges.verb(edge);
-        el = button(verb, () => inspect(edge.id));
-        el.className = 'map-verb';
-        el.dataset.edge = edge.id;
-        el.dataset.kind = edge.navigation ? 'navigation' : 'claim';
-        const review = edge.navigation ? 'Saved navigation' : edge.status + ' · ' + edge.origin;
-        if (parallel) el.append(element('small', edge.navigation ? 'Navigation' : edge.status));
-        el.setAttribute(
-          'aria-label',
-          'Inspect ' +
-            tree.byId.get(edge.from).title +
-            ' → ' +
-            verb +
-            ' → ' +
-            tree.byId.get(edge.to).title +
-            ' · ' +
-            review,
-        );
-        verbs.set(edge.id, el);
-        stage.append(el);
-      }
-      return el;
-    }
-    // Append first, then read dimensions together to avoid forcing layout
-    // for every new label on a wheel frame. Cache until the width changes.
-    /** @param {string[]} ids */
-    function measure(ids) {
-      const fresh = ids.filter((id) => !sizes.has(id)).map(labelFor);
-      for (const el of fresh)
-        sizes.set(el.dataset.record, { w: el.offsetWidth, h: el.offsetHeight });
-      return sizes;
-    }
-    /** @param {LibraryEdge} edge @param {boolean} parallel */
-    function verbSize(edge, parallel) {
-      const key = JSON.stringify([edge.label, !!edge.navigation, parallel && edge.status]);
-      if (!sizes.has(key)) {
-        const el = verbFor(edge, parallel);
-        sizes.set(key, { w: el.offsetWidth, h: el.offsetHeight });
-      }
-      return sizes.get(key);
-    }
-    /**
-     * @param {HTMLElement} el
-     * @param {number} left
-     * @param {number} top
-     * @param {number} opacity
-     */
-    function position(el, left, top, opacity) {
-      el.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
-      el.style.opacity = String(opacity);
-    }
-    /**
-     * @param {Map<string,HTMLElement>} elements
-     * @param {{has(id:string):boolean}} wanted
-     */
-    function retire(elements, wanted) {
-      for (const [id, el] of elements) {
-        if (wanted.has(id)) continue;
-        if (el === document.activeElement) stage.focus({ preventScroll: true });
-        el.remove();
-        elements.delete(id);
-      }
-    }
-
-    return { labels, verbs, sizes, labelFor, verbFor, measure, verbSize, position, retire };
-  }
-
+  const { element, button } = LibraryDOM;
   /**
    * @param {HTMLElement} stage
    * @param {HTMLElement} tools
@@ -152,8 +49,8 @@ const LibraryMapScene = (() => {
       if (!neighbours.has(other) || !e.navigation) neighbours.set(other, e.navigation ? 1 : 0);
     }
 
-    const { labels, verbs, sizes, labelFor, verbFor, measure, verbSize, position, retire } =
-      createLabels(stage, tree, selected, navigate, inspect);
+    const { labels, verbs, sizes, positionLabel, verbFor, measure, verbSize, position, retire } =
+      LibraryMapLabels.create(stage, tree, selected, navigate, inspect);
     /** @type {MapFrame} */
     let viewport;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -231,8 +128,7 @@ const LibraryMapScene = (() => {
       // zooming out. Keep any active pointer or keyboard target in place.
       const refreshNames =
         live &&
-        (settled || (!easing && scale > 0)) &&
-        points.size > 24 &&
+        (settled || (!easing && scale > 0 && points.size > 24)) &&
         target.radius >= 1 &&
         !aim &&
         !hovered &&
@@ -329,8 +225,7 @@ const LibraryMapScene = (() => {
         visible.set(p.id, p);
         p.opacity = Math.min(1, (opacity.get(p.id) || 0) + step);
         if (p.opacity < 1) fading = true;
-        const label = labelFor(p.id);
-        position(label, p.left, p.top, p.opacity);
+        positionLabel(p, hovered?.record === p.id);
       }
       retire(labels, visible);
       return { visible, fading };
@@ -338,25 +233,25 @@ const LibraryMapScene = (() => {
 
     /** @param {Map<string,MapLabel>} visible */
     function drawConnections(visible) {
-      drawnEdges = LibraryMapEdges.curves(
-        shown,
-        filtered.adjacent,
-        selected,
-        verbSize,
-        width,
-        height,
-      );
+      drawnEdges = LibraryMapEdges.curves(shown, filtered.adjacent, selected, verbSize, viewport);
       /** @type {Set<string>} */
       const named = new Set();
+      const traced = hovered?.edge || inspected;
+      const active = traced && drawnEdges.find((line) => line.edge.id === traced);
+      for (const [id, link] of labels) {
+        link.classList.toggle('map-endpoint', active?.edge.from === id || active?.edge.to === id);
+      }
       base.draw(viewport, drawnEdges, hovered?.record || selected, shown);
       for (const line of [...drawnEdges].reverse()) {
         const { edge, label, parallel } = line;
         const hot =
-          edge.id === inspected ||
-          edge.id === hovered?.edge ||
-          (hovered?.record && (edge.to === hovered.record || edge.from === hovered.record));
+          line === active ||
+          (!active &&
+            hovered?.record &&
+            (edge.to === hovered.record || edge.from === hovered.record));
         const alpha = Math.min(visible.get(edge.from).opacity, visible.get(edge.to).opacity);
-        LibraryMapEdges.paint(ctx, line, palette, hot, alpha);
+        if (line !== active)
+          LibraryMapEdges.paint(ctx, line, palette, hot, active ? alpha * 0.5 : alpha);
         if (label) {
           const el = verbFor(edge, parallel);
           el.classList.toggle('map-hot', !!hot);
@@ -365,29 +260,10 @@ const LibraryMapScene = (() => {
           named.add(edge.id);
         }
       }
+      // Keep the traced direction visible through crossings. Its verb and
+      // both endpoints stay in place for keyboard and pointer inspection.
+      if (active) LibraryMapEdges.paint(ctx, active, palette, true, 1);
       retire(verbs, named);
-    }
-
-    function drawMarkers() {
-      for (const p of shown) {
-        ctx.globalAlpha = p.opacity;
-        const active = p.id === selected;
-        const note = tree.byId.get(p.id).role === 'note';
-        const r = active ? 8 : 6;
-        ctx.fillStyle = note ? palette.note : palette.node;
-        ctx.beginPath();
-        if (note) ctx.rect(p.x - r, p.y - r, 2 * r, 2 * r);
-        else ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
-        ctx.fill();
-        if (active || p.id === hovered?.record) {
-          ctx.strokeStyle = active ? palette.accent : palette.edge;
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 4, 0, 2 * Math.PI);
-          ctx.stroke();
-        }
-      }
-      ctx.globalAlpha = 1;
     }
 
     function updateCounts() {
@@ -430,7 +306,6 @@ const LibraryMapScene = (() => {
 
       const { visible, fading } = placeLabels(dt);
       drawConnections(visible);
-      drawMarkers();
       updateCounts();
       return fading;
     }
@@ -474,7 +349,7 @@ const LibraryMapScene = (() => {
           Math.exp(-Math.max(-165, Math.min(165, delta)) * 0.00105),
           p.x,
           p.y,
-          targetElement(e).dataset.record,
+          actionElement(e)?.dataset.record,
         );
         if (live && hovered?.record && aim?.id) highlight({ record: aim.id });
       },

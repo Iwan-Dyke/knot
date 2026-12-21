@@ -67,6 +67,7 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'library_map_base.js',
                 'library_map_layout.js',
                 'library_map_edges.js',
+                'library_map_labels.js',
                 'library_map_scene.js',
                 'library_connections.js',
                 'library_map.js',

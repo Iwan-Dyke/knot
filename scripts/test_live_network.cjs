@@ -48,6 +48,7 @@ async function observeSimulation(page) {
       constructor(url, options) {
         super(url, options);
         this.addEventListener('message', ({ data }) => {
+          if (data.regions) window.layout = data;
           if (!this.live) return;
           probe.replies++;
           probe.pending--;
@@ -297,6 +298,38 @@ async function checkFilterRecovery({ page, file, open, stage, state }) {
   assert.deepEqual(await state(), all);
 }
 
+/** @param {LiveSession} session */
+async function checkSettledNames({ page, file, stage, state, open, ids }) {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(file('demo'));
+  await open();
+  await page.locator('.map-stage[data-physics="settled"]').waitFor();
+  await nextPaint(page);
+  for (const status of ['Accepted', 'Unreviewed'])
+    assert.ok(await stage.locator('.map-verb').filter({ hasText: status }).isVisible());
+  const obscured = await stage.evaluate((el) => {
+    const { camera, live } = knotLibrary.graph.getState().mapOpen;
+    const { left, top } = el.getBoundingClientRect();
+    const frame = LibraryMapLayout.view(el.clientWidth, el.clientHeight, camera, layout, new Map());
+    return layout.regions.get('all').ids.filter((id, rank) => {
+      const mark = frame.project({ x: live.positions[rank * 2], y: live.positions[rank * 2 + 1] });
+      const hit = document.elementFromPoint(left + mark.x, top + mark.y);
+      return hit !== el && hit?.closest('a')?.dataset.record !== id;
+    });
+  });
+  assert.deepEqual(obscured, [], 'Neither a name nor a verb covers another record');
+  // A narrow overview may have room for just one of the two namesakes.
+  const trial = stage.locator('.map-landmark').filter({ hasText: 'Rainwater trial' }).first();
+  const id = await trial.getAttribute('data-record');
+  assert.ok(id === ids.trial || id === ids.trial_note);
+  const type = id === ids.trial ? 'Action' : 'Note · Hypothesis';
+  assert.equal(await trial.locator('small').innerText(), type);
+  const pose = await state();
+  await trial.locator('.map-mark').click();
+  assert.equal(await page.evaluate(() => knotLibrary.selection.id), id);
+  assert.deepEqual(await state(), pose);
+}
+
 /** @param {LiveSession} session @param {number} width */
 async function checkClusterFit({ page, file, stage, state, open, tools }, width) {
   await page.setViewportSize({ width, height: width < 600 ? 800 : 900 });
@@ -368,6 +401,11 @@ async function checkLargeNetwork({ page, folder, file, open, stage, state }) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(file('scale'));
+  const shared = stage.locator('.map-landmark').filter({ hasText: 'Shared label' }).first();
+  const id = await shared.getAttribute('data-record');
+  const alias = await page.evaluate((id) => knotLibrary.index.byId.get(id).aliases[0], id);
+  assert.ok((await shared.locator('small').innerText()).includes(alias));
+  assert.ok((await shared.getAttribute('aria-label')).includes(alias));
   await open();
   await page.waitForFunction(() => probe.replies >= 3);
   const initial = await state();
@@ -427,6 +465,7 @@ module.exports = async function checkLiveNetwork(context, folder, ids) {
     await checkFilterRecovery(session);
     fixture(folder, 'clusters');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await checkSettledNames(session);
     for (const width of [1440, 360]) await checkClusterFit(session, width);
     await checkLargeNetwork(session);
     await checkCanvasFallback(session);

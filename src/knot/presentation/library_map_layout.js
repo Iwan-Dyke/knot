@@ -239,6 +239,58 @@ const LibraryMapLayout = (() => {
     }
   }
 
+  // The index is saved with the camera. Prefer centred names, then slide
+  // the name along its mark, and use the sides in tight vertical gaps.
+  const anchors = [
+    { side: 'below', align: 0.5 },
+    { side: 'above', align: 0.5 },
+    { side: 'below', align: 0.12 },
+    { side: 'above', align: 0.12 },
+    { side: 'below', align: 0.88 },
+    { side: 'above', align: 0.88 },
+    { side: 'right' },
+    { side: 'left' },
+  ];
+  const offset = 8;
+  /**
+   * @param {LabelCandidate} point
+   * @param {LabelSize} size
+   * @param {number} anchor
+   * @param {number} width
+   * @returns {MapLabel}
+   */
+  function anchored({ id, x, y }, { w, h }, anchor, width) {
+    const { side, align } = anchors[anchor];
+    let left, top;
+    if (side === 'left' || side === 'right') {
+      left = Math.round(side === 'left' ? x - offset - w : x + offset);
+      top = Math.round(y - h / 2);
+    } else {
+      left = Math.round(Math.max(3, Math.min(width - w - 3, x - w * align)));
+      top = Math.round(side === 'above' ? y - offset - h : y + offset);
+    }
+    // Reserve space for the whole link, including the mark and its outline.
+    const box = {
+      left: Math.min(left, x - 11),
+      right: Math.max(left + w, x + 11),
+      top: Math.min(top, y - 11),
+      bottom: Math.max(top + h, y + 11),
+    };
+    return { id, x, y, box, left, top, anchor };
+  }
+
+  // A ray can pass alongside the text, inside the combined bounding box.
+  // Clip at the name only when the ray actually enters it.
+  /** @param {MapLabel} p @param {number} x @param {number} y */
+  function connectionDistance(p, x, y) {
+    const dx = x < 0 ? p.box.left - p.x : p.box.right - p.x;
+    const dy = y < 0 ? p.box.top - p.y : p.box.bottom - p.y;
+    const extent = Math.min(Math.abs(dx / x), Math.abs(dy / y));
+    const side = anchors[p.anchor].side;
+    const toward = side === 'left' ? -x : side === 'right' ? x : side === 'above' ? -y : y;
+    return toward * extent >= offset ? extent + 3 : 14;
+  }
+
   /**
    * @param {MapFrame} frame
    * @param {LabelOptions} options
@@ -250,10 +302,13 @@ const LibraryMapLayout = (() => {
     const level = levelFor(camera.radius, saved?.level);
     const budget = Math.min(
       40,
-      Math.max(4, Math.floor((width * height) / 76000)) + Math.min(24, level * 2),
+      Math.max(4, Math.floor((width * height) / 54000)) + Math.min(24, level * 2),
     );
 
-    const pool = labelCandidates(frame, options, saved);
+    // A narrow label wraps differently. Reconsider available space on
+    // resize (including history restores) without changing the camera.
+    const sameSize = saved?.width === width && saved.height === height;
+    const pool = labelCandidates(frame, options, sameSize ? saved : undefined);
     const { candidates } = pool;
     let ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
 
@@ -264,12 +319,13 @@ const LibraryMapLayout = (() => {
     }
     const ordered = ranked.slice(0, budget * 3);
     const sizes = measure(ordered.map((p) => p.id));
+    const centre = candidates.get(selected)?.y ?? height / 2;
     /** @type {MapLabel[]} */
     const shown = [];
     for (const p of ordered) {
       if (shown.length >= budget) break;
       const { x, y, id } = p;
-      const { w, h } = sizes.get(id);
+      const size = sizes.get(id);
       if (
         shown.some(
           (other) =>
@@ -283,43 +339,48 @@ const LibraryMapLayout = (() => {
       let chosen,
         best = Infinity;
       // Try the last anchor first. A label can change side, a mark cannot.
-      for (const anchor of [p.old?.anchor, 0, 1, 2, 3, 4, 5]) {
-        if (anchor == null) continue;
-        const align = [0.5, 0.18, 0.82][Math.floor(anchor / 2)];
-        const left = Math.round(Math.max(3, Math.min(width - w - 3, x - w * align)));
-        const top = Math.round(anchor % 2 ? y - 13 - h : y + 13);
-        const box = {
-          left,
-          right: left + w,
-          top: Math.min(top, y - 11),
-          bottom: Math.max(top + h, y + 11),
-        };
-        if (box.top < 2 || box.bottom > height - 2 || shown.some((q) => intersects(q.box, box, 5)))
+      for (let i = -1; i < anchors.length; i++) {
+        const anchor = i < 0 ? p.old?.anchor : i;
+        if (!anchors[anchor] || (i >= 0 && i === p.old?.anchor)) continue;
+        const label = anchored(p, size, anchor, width);
+        const { box, left, top } = label;
+        if (
+          box.left < 2 ||
+          box.right > width - 2 ||
+          box.top < 2 ||
+          box.bottom > height - 2 ||
+          shown.some((q) => intersects(q.box, box, 4))
+        )
           continue;
-        let cost = anchor;
+        // Leave room for verbs between a selection and its neighbours.
+        // Prefer the outer side of each mark when both directions fit.
+        const inside = y < centre ? 'below' : 'above';
+        const inward = id !== selected && anchors[anchor].side === inside;
+        let cost = anchor + (inward ? 2 : 0);
         if (points.size <= 24) {
           // Leave the other, still unlabelled dots visible on small maps.
           for (const other of candidates.values()) {
             if (
               other.id !== id &&
               other.x > left - 7 &&
-              other.x < left + w + 7 &&
+              other.x < left + size.w + 7 &&
               other.y > top - 7 &&
-              other.y < top + h + 7
+              other.y < top + size.h + 7
             )
               cost += 10;
           }
         }
         if (cost >= best) continue;
-        chosen = { id, x, y, box, left, top, anchor };
+        chosen = label;
         best = cost;
         if (anchor === p.old?.anchor || !cost) break;
       }
       if (chosen && (best < 10 || id === selected || id === aim?.id || id === hovered))
         shown.push(chosen);
     }
-    return { shown, saved: { level, slots: shown.map(({ id, anchor }) => ({ id, anchor })) } };
+    const slots = shown.map(({ id, anchor }) => ({ id, anchor }));
+    return { shown, saved: { width, height, level, slots } };
   }
-  return { view, place, levelFor, intersects };
+  return { view, place, levelFor, intersects, connectionDistance };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LibraryMapLayout;

@@ -64,4 +64,3 @@ declare var probe: {
   seeds?: number[];
   output?: number;
 };
-declare var centres: [number, number][];

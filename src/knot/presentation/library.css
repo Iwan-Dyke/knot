@@ -1194,6 +1194,7 @@ body.idle-active,
   margin-left: 0.4rem;
 }
 #network-map {
+  --map-entity: color-mix(in srgb, var(--entity) 68%, var(--text));
   margin: 0 1.25rem;
 }
 .map-stage {
@@ -1233,10 +1234,35 @@ body.idle-active,
   text-decoration: none;
 }
 .map-landmark {
-  max-width: min(12rem, 42%);
-  font-size: 0.96rem;
+  --surface: var(--panel);
+  --rim: var(--border);
+  max-width: min(16.5rem, 48%);
+  min-height: 26px;
+  min-width: 26px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--rim);
+  font-size: 1rem;
   font-weight: 650;
   color: var(--text);
+}
+.map-mark {
+  box-sizing: content-box;
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 12px;
+  height: 12px;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: var(--map-entity);
+  box-shadow: 0 0 0 1px var(--rim);
+}
+.map-landmark[data-role='note'] .map-mark {
+  background: var(--navigation);
+  border-radius: 3px;
+}
+.map-name {
   text-wrap: balance;
   overflow-wrap: anywhere;
   overflow: hidden;
@@ -1246,7 +1272,16 @@ body.idle-active,
 }
 .map-landmark[data-role='note'] {
   color: var(--navigation-text);
+  font-weight: 600;
+}
+.map-landmark small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82rem;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .map-loading {
   min-height: 18rem;
@@ -1256,7 +1291,7 @@ body.idle-active,
 }
 .map-verb {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   min-height: 24px;
 }
 .map-verb small {
@@ -1267,14 +1302,31 @@ body.idle-active,
   color: var(--navigation);
 }
 .map-verb.map-hot,
-.map-landmark[aria-current='true'],
-.map-stage :is(a, button):hover,
-.map-stage :is(a, button):focus-visible {
+.map-verb:hover,
+.map-verb:focus-visible {
   background: var(--hover);
-  color: var(--accent);
+  color: var(--text);
 }
-.map-landmark:hover {
+.map-landmark:is(.map-hot, :hover, :focus-visible, [aria-current='true']) {
+  --rim: var(--accent);
+  --surface: var(--hover);
+  color: var(--text);
+}
+.map-landmark.map-endpoint {
+  --rim: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--hover);
+}
+.map-endpoint .map-mark,
+.map-landmark[aria-current='true'],
+.map-landmark[aria-current='true'] .map-mark {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.map-landmark[aria-current='true'] {
+  font-weight: 750;
+}
+.map-landmark:is(.map-hot, :hover, :focus-visible) .map-name {
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .map-legend {
   display: flex;
@@ -1297,7 +1349,7 @@ body.idle-active,
   background: var(--navigation);
 }
 .map-entity-key::before {
-  background: var(--entity);
+  background: var(--map-entity);
   border-radius: 50%;
 }
 .map-claim-key::before,
@@ -1418,10 +1470,18 @@ body.idle-active,
     height: clamp(19rem, 100vh - 30rem, 36rem);
   }
   .map-landmark {
-    font-size: 0.83rem;
+    padding: 2px 4px;
+    line-height: 1.2;
+    min-height: 24px;
+    font-size: max(14px, 0.93rem);
+  }
+  .map-landmark[aria-current='true'] {
+    max-width: min(16ch, 48%);
   }
   .map-verb {
-    font-size: 0.74rem;
+    padding: 1px 2px;
+    line-height: 1.2;
+    font-size: 0.8rem;
   }
   .map-legend {
     gap: 0.3rem 0.8rem;

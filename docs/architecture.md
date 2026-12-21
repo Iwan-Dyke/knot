@@ -162,6 +162,7 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/library_graph.js` | Layout selection and the vis-network adapter for Branch and Idle |
 | `presentation/library_graph_controls.js` and `library_connections.js` | Graph controls and filters, keyboard list and relationship inspector |
 | `presentation/library_map.js` and `library_map_scene.js` | Map lifecycle, camera input, previews, drawing and overview list |
+| `presentation/library_map_labels.js` | Name disambiguation, accessible record links and relationship buttons for both maps |
 | `presentation/library_map_worker.js` and `library_map_model.js` | Offline worker, stable positions, spatial index and dense connection background |
 | `presentation/library_forces.js` and `library_live.js` | Fixed-step forces, offline physics worker, drag constraints and session positions for Live network |
 | `presentation/library_map_base.js` and `library_map_gl.js` | WebGL point and line buffers, Canvas 2D fallback and context loss recovery |

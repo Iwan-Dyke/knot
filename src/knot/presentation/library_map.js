@@ -5,18 +5,19 @@ const LibraryMap = (() => {
   const counted = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
   /**
    * @param {HTMLElement} body
-   * @param {LibraryIndex} index
+   * @param {LibrarySnapshot} model
+   * @param {NamedMap} tree
    * @param {LibraryEdge} edge
    */
-  function appendEdge(body, index, edge) {
-    const claim = index.model.claims[edge.id],
+  function appendEdge(body, model, tree, edge) {
+    const claim = model.claims[edge.id],
       pin = claim?.evidence?.[0];
     const sentence =
-      index.byId.get(edge.from).title +
+      LibraryMapLabels.name(tree, edge.from) +
       ' → ' +
       LibraryMapEdges.verb(edge) +
       ' → ' +
-      index.byId.get(edge.to).title;
+      LibraryMapLabels.name(tree, edge.to);
     body.append(
       element('strong', sentence),
       element('small', LibraryConnections.description(edge)),
@@ -29,11 +30,11 @@ const LibraryMap = (() => {
    * @param {HTMLElement} body
    * @param {LibrarySnapshot} model
    * @param {LibraryRecord} record
+   * @param {string} type
    * @param {number} total
    * @param {LibraryEdge[]} related
    */
-  function appendRecord(body, model, record, total, related) {
-    const type = record.role === 'note' ? 'Note' : record.entityTypes.join(' · ');
+  function appendRecord(body, model, record, type, total, related) {
     body.append(
       element('strong', record.title),
       element('small', type + ' · ' + counted(total, 'connection')),
@@ -58,13 +59,14 @@ const LibraryMap = (() => {
   }
 
   /**
-   * @param {LibraryIndex} index
+   * @param {LibrarySnapshot} model
+   * @param {NamedMap} tree
    * @param {LibraryRoute} selection
    * @param {EligibleGraph} filtered
    * @param {Map<string,LibraryEdge>} edges
    * @param {string} via
    */
-  function createPreview(index, selection, filtered, edges, via) {
+  function createPreview(model, tree, selection, filtered, edges, via) {
     const neighbours = filtered.adjacent.get(selection.id) || [];
     const sheet = $('map-sheet');
     sheet.hidden = false;
@@ -75,19 +77,20 @@ const LibraryMap = (() => {
     /** @param {MapItem} item */
     function show(item) {
       if (!$('active-relationship').hidden) return;
-      const record = index.byId.get(item?.record || selection.id);
+      const record = tree.byId.get(item?.record || selection.id);
       const related = item?.record && item.record !== selection.id ? between(item.record) : linked;
       const edge =
         edges.get(item?.edge) ||
         (record?.role === 'entity' && related.length === 1 ? related[0] : null);
       body.replaceChildren();
 
-      if (edge) appendEdge(body, index, edge);
+      if (edge) appendEdge(body, model, tree, edge);
       else if (record)
         appendRecord(
           body,
-          index.model,
+          model,
           record,
+          tree.qualifiers.get(record.id) || LibraryMapLabels.category(record),
           filtered.adjacent.get(record.id)?.length || 0,
           related,
         );
@@ -127,7 +130,7 @@ const LibraryMap = (() => {
   function create(index, { navigate, relationship, inspect, moved, onFrame, fit }) {
     const panel = $('network-map');
     const base = LibraryMapBase.create();
-    /** @type {MapTree} */
+    /** @type {NamedMap} */
     let tree;
     /** @type {LibraryNode[]} */
     let source;
@@ -187,7 +190,7 @@ const LibraryMap = (() => {
         source = index.nodes;
         tree = picked = lastSelection = null;
         cancel = LibraryMapWorker.prepare(index, (layout) => {
-          tree = layout;
+          tree = { ...layout, qualifiers: LibraryMapLabels.qualifiers(layout.byId) };
           cancel = null;
           // A filter, a new selection, Library or Idle can supersede the
           // original request while layout runs. Mount only the latest view.
@@ -358,7 +361,7 @@ const LibraryMap = (() => {
       if (base.sampled) legend.append(element('span', 'Background lines sampled'));
 
       syncSimulation(moving, pose.restored, pose.previous, filtered, liveFilters);
-      const show = createPreview(index, selection, filtered, edges, saved?.via);
+      const show = createPreview(index.model, tree, selection, filtered, edges, saved?.via);
       preview = () => show(null);
       preview();
       scene = LibraryMapScene.create(stage, $('map-zoom'), {

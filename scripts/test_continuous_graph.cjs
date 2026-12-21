@@ -18,11 +18,15 @@ function graphSession(page, folder, ids) {
     stage.locator('.map-landmark').evaluateAll((els) => els.map((el) => el.dataset.record));
   async function checkBounds() {
     const issues = await stage.evaluate((container) => {
-      const labels = [...container.querySelectorAll('a,button')];
+      const labels = [...container.querySelectorAll('a,button,.map-mark')];
       const frame = container.getBoundingClientRect(),
         errors = [];
       for (const [i, el] of labels.entries()) {
         const a = el.getBoundingClientRect();
+        if (el.matches('a') && (a.width < 24 || a.height < 24))
+          errors.push('Small name target ' + el.textContent);
+        if (el.matches('a') && parseFloat(getComputedStyle(el).fontSize) < 14)
+          errors.push('Small name text ' + el.textContent);
         if (
           a.left < frame.left ||
           a.top < frame.top ||
@@ -31,6 +35,7 @@ function graphSession(page, folder, ids) {
         )
           errors.push('Clipped ' + el.textContent);
         for (const other of labels.slice(i + 1)) {
+          if (el.contains(other)) continue;
           const b = other.getBoundingClientRect();
           if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
             errors.push(el.textContent + ' overlaps ' + other.textContent);
@@ -51,6 +56,17 @@ async function checkInitialLabels({ page, url, ids, stage, record, checkBounds }
   await nextPaint(page);
   assert.equal(await record(ids.project).getAttribute('aria-current'), 'true');
   assert.ok((await stage.locator('.map-landmark').count()) < 14);
+  const action = record(ids.trial);
+  assert.equal(await action.locator('.map-name').textContent(), 'Rainwater trial');
+  assert.equal(await action.locator('small').innerText(), 'Action');
+  assert.match(await action.getAttribute('aria-label'), /Rainwater trial.*Action/);
+  if (width === 1440) {
+    const note = record(ids.trial_note);
+    assert.equal(await note.locator('.map-name').textContent(), 'Rainwater trial');
+    assert.equal(await note.locator('small').innerText(), 'Note · Hypothesis');
+    assert.match(await note.getAttribute('aria-label'), /Rainwater trial.*Note.*Hypothesis/);
+    assert.notEqual(await note.getAttribute('href'), await action.getAttribute('href'));
+  }
   await checkBounds();
 }
 
@@ -68,6 +84,11 @@ async function checkSeparateClaims({ page, ids, stage, preview, inspector }) {
     const arrow = stage.locator('[data-edge="' + edge.id + '"]');
     assert.ok((await arrow.innerText()).includes(edge.status));
     await arrow.focus();
+    await nextPaint(page);
+    const endpoints = await stage
+      .locator('.map-endpoint')
+      .evaluateAll((links) => links.map((link) => link.dataset.record));
+    assert.deepEqual(endpoints.sort(), [edge.from, edge.to].sort());
     const expected = await page.evaluate((id) => knotLibrary.index.model.claims[id], edge.id);
     assert.equal(
       await preview.locator('blockquote').textContent({ timeout: 2000 }),
@@ -90,6 +111,9 @@ async function checkSeparateClaims({ page, ids, stage, preview, inspector }) {
     );
   }
   assert.equal(quotes.size, 1);
+  await page.keyboard.press('Escape');
+  await nextPaint(page);
+  assert.equal(await stage.locator('.map-endpoint').count(), 0);
 }
 
 /** @param {GraphSession} session */
@@ -210,6 +234,7 @@ async function checkPinchZoom({ page, stage, camera }) {
 async function checkDeepLinks({ page, ids, url, record, preview, stage, camera }) {
   await page.goto(url + '#view=graph&id=' + encodeURIComponent(ids.trial_note));
   assert.equal(await record(ids.trial_note).getAttribute('aria-current'), 'true');
+  assert.equal(await record(ids.trial_note).locator('small').innerText(), 'Note · Hypothesis');
   assert.ok((await preview.innerText()).includes('Rainwater trial'));
   // Firefox may open a duplicate fragment without a state or hashchange.
   await stage.press('+');

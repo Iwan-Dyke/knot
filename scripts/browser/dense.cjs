@@ -181,24 +181,20 @@ async function checkZoomDetail({ page }, overview) {
   await page.locator('#whole-map').click();
   const home = await page.evaluate(() => knotLibrary.graph.getState().mapOpen.camera);
   const camera = () => page.evaluate(() => knotLibrary.graph.getState().mapOpen.camera);
-  // Compare the drawn node centres in overview coordinates. Zoom can also
-  // take peripheral records outside the viewport, so a total alone is insufficient.
-  await stage.evaluate((s) => {
-    const ctx = /** @type {HTMLCanvasElement} */ (s.querySelector('canvas.map-detail')).getContext(
-        '2d',
-      ),
-      original = ctx.arc;
-    window.centres = [];
-    ctx.arc = function (x, y, ...args) {
-      window.centres.push([x - s.clientWidth / 2, y - s.clientHeight / 2]);
-      return original.call(this, x, y, ...args);
-    };
-  });
-  await page.locator('#whole-map').click();
+  // Compare the visible shapes, including squares, in overview coordinates.
+  // A change in total alone cannot tell a new name from one leaving the frame.
   const drawn = () =>
-    stage.evaluate(async () => {
+    stage.evaluate(async (s) => {
       await new Promise(requestAnimationFrame);
-      return window.centres.splice(0);
+      const bounds = s.getBoundingClientRect();
+      return [...s.querySelectorAll('.map-mark')].map((mark) => {
+        const box = mark.getBoundingClientRect();
+        return {
+          id: mark.closest('a').dataset.record,
+          x: box.left + box.width / 2 - bounds.left - s.clientWidth / 2,
+          y: box.top + box.height / 2 - bounds.top - s.clientHeight / 2,
+        };
+      });
     });
   const before = await drawn();
   await page.locator('#map-zoom').getByRole('button', { name: 'Zoom in' }).click();
@@ -207,9 +203,21 @@ async function checkZoomDetail({ page }, overview) {
   const radius = (await camera()).radius;
   assert.equal(page.url(), overview);
   assert.match(await page.locator('.map-count').innerText(), /115%/);
+  const previous = new Map(before.map((point) => [point.id, point]));
+  const retained = after.filter(({ id }) => previous.has(id));
+  assert.ok(retained.length > 0, 'Zoom keeps existing landmarks');
+  for (const { id, x, y } of retained) {
+    const point = previous.get(id);
+    assert.ok(
+      Math.hypot(x * radius - point.x, y * radius - point.y) < 0.5,
+      'Changing the label position must not move its mark',
+    );
+  }
   assert.ok(
-    after.some(([x, y]) =>
-      before.every(([a, b]) => Math.hypot(x * radius - a, y * radius - b) > 0.5),
+    after.some(
+      ({ id, x, y }) =>
+        !previous.has(id) &&
+        before.every((point) => Math.hypot(x * radius - point.x, y * radius - point.y) > 0.5),
     ),
     'Zoom reveals previously crowded records at stable world coordinates',
   );

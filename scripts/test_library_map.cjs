@@ -1,7 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { build, project, density } = require('../src/knot/presentation/library_map_model.js');
+const { qualifiers } = require('../src/knot/presentation/library_map_labels.js');
 const {
+  connectionDistance,
   view,
   place,
   intersects,
@@ -21,6 +23,57 @@ const edges = nodes.slice(1, -2).map((n, i) => edge('e' + i, 'n0', n.id));
 edges.push(edge('reverse', 'n1', 'n0'), edge('loop', 'n1', 'n1'));
 const tree = build(nodes, edges);
 const home = { x: 0, y: 0, radius: 1 };
+
+test('Namesakes use their kind, then an alias, then a distinct part of their saved ID', () => {
+  /** @type {MapRecordName} */
+  const entity = { id: 'field', title: 'Field study', role: 'entity', entityTypes: ['Project'] };
+  const aliases = ['Field study', 'Shared alias'];
+  /** @type {MapRecordName[]} */
+  const records = [
+    { ...entity, id: 'single', title: 'Garden' },
+    { ...entity, id: 'note', title: 'Field  study', role: 'note', kind: 'Idea' },
+    { ...entity, id: 'east', title: 'FIELD STUDY', aliases: ['Field study', 'East plot'] },
+    { ...entity, id: 'urn:example:a999999', aliases },
+    { ...entity, id: 'urn:example:b999999', aliases },
+    { ...entity, id: 'action', entityTypes: ['Action'] },
+  ];
+  const labels = qualifiers(new Map(records.map((record) => [record.id, record])));
+  assert.equal(labels.has('single'), false);
+  assert.equal(labels.get('note'), 'Note · Idea');
+  assert.equal(labels.get('action'), 'Action');
+  assert.equal(labels.get('east'), 'Project · East plot');
+  assert.match(labels.get('urn:example:a999999'), /a999999$/);
+  assert.match(labels.get('urn:example:b999999'), /b999999$/);
+  assert.deepEqual(
+    labels,
+    qualifiers(new Map(records.reverse().map((record) => [record.id, record]))),
+  );
+});
+
+test('An arrow meets its mark on the exposed side and clears the name on the other side', () => {
+  const point = { id: 'one', x: 125, y: 120 };
+  /** @type {MapLabel} */
+  const below = {
+    ...point,
+    anchor: 0,
+    left: 35,
+    top: 128,
+    box: { left: 35, right: 215, top: 109, bottom: 154 },
+  };
+  assert.equal(connectionDistance(below, 1, 0), 14);
+  assert.equal(connectionDistance(below, 0, -1), 14);
+  assert.ok(point.y + connectionDistance(below, 0, 1) > below.box.bottom);
+  /** @type {MapLabel} */
+  const beside = {
+    ...point,
+    anchor: 6,
+    left: 133,
+    top: 107,
+    box: { left: 114, right: 238, top: 107, bottom: 133 },
+  };
+  assert.equal(connectionDistance(beside, -1, 0), 14);
+  assert.ok(point.x + connectionDistance(beside, 1, 0) > beside.box.right);
+});
 /** @param {ReturnType<typeof build>} tree @returns {MapPoints} */
 function marks(tree) {
   return new Map(
@@ -97,6 +150,22 @@ test('A small reversal retains newly revealed names', () => {
   assert.equal(levelFor(0.9, 0), 1);
   assert.equal(levelFor(0.94, 1), 1);
   assert.equal(levelFor(1, 1), 0);
+});
+
+test('Resizing reflows names just like opening at the new width', () => {
+  const points = marks(tree);
+  const desktop = view(1160, 500, home, tree, points);
+  const narrow = view(340, 350, home, tree, points);
+  /** @type {LabelOptions} */
+  const options = {
+    selected: 'n0',
+    neighbours: new Map(),
+    measure: (ids) => new Map(ids.map((id) => [id, { w: 150, h: 36 }])),
+  };
+  const original = place(desktop, options);
+  const resized = place(narrow, options, original.saved);
+  assert.deepEqual(resized, place(narrow, options));
+  assert.deepEqual(place(desktop, options, resized.saved), original);
 });
 
 for (const [width, height] of [
