@@ -187,8 +187,17 @@ If records share a name, look for the second line. In the public example,
 the types also match, the map uses a saved alias or part of the record ID.
 These hints stay the same when you zoom or filter the map.
 
-Hover over a point or focus its name to preview the record. The panel below
-the graph shows the full name and note text or the relationship you followed.
+Select a note's square or name to read the full current note below the graph.
+Scroll to continue reading. Hovering over another point or focusing its name
+shows a separate preview and keeps the selected note in place. **Read in Library**
+opens reading options, exact source and revision history.
+
+Select an entity's circle or name to see an **Associated note** when one is
+available under the current graph filters. If you followed a note to the entity,
+that note appears first. Use the arrows beside the note title to read the others
+without moving the graph. The title opens that note in Library. Only saved
+associations count. Inspect the relationship itself to check its evidence.
+
 The trail above the title lets you revisit recent steps. You can also choose
 a record in search or use **Explore connections** in Library.
 

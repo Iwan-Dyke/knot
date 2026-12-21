@@ -1,6 +1,51 @@
 /* Reading, provenance and context renderers consume the shared snapshot only. */
 const LibraryReader = (() => {
   const { element, button, details, section, field, badge, local, date, link, paged } = LibraryDOM;
+
+  /**
+   * Both views use the same allowlisted snapshot markup and literal source fallback.
+   * @param {LibrarySnapshot['bodies'][string]} body
+   * @param {LibrarySource | LibraryNote} source
+   * @param {Navigate} navigate
+   * @param {string} [prefix]
+   */
+  function createBody(body, source, navigate, prefix = '') {
+    const article = element('div', undefined, 'note-body');
+    const draw = (raw = false) => {
+      article.dataset.raw = String(raw);
+      article.replaceChildren();
+      if (raw || !body.html?.[source.format])
+        article.append(element('pre', body.text, 'source-text'));
+      else {
+        article.innerHTML = body.html[source.format];
+        // The hidden Library and the graph can hold the same formatted note.
+        if (prefix)
+          for (const target of article.querySelectorAll('[id]')) target.id = prefix + target.id;
+        // Keep the original heading and anchor, but display a matching title just once.
+        const heading = article.firstElementChild;
+        if (
+          heading?.matches('h1') &&
+          heading.textContent.trim() === source.title &&
+          !heading.querySelector('a, code, img')
+        )
+          heading.classList.add('repeated-title');
+      }
+    };
+    article.addEventListener('click', (event) => {
+      const a = /** @type {Element} */ (event.target).closest('a');
+      if (!a) return;
+      if (a.dataset.record) {
+        event.preventDefault();
+        navigate({ view: 'library', id: a.dataset.record });
+      }
+      if (a.dataset.anchor) {
+        event.preventDefault();
+        document.getElementById(prefix + a.dataset.anchor)?.scrollIntoView();
+      }
+    });
+    return { article, draw };
+  }
+
   /**
    * @param {LibraryIndex} index
    * @param {Navigate} navigate
@@ -149,10 +194,9 @@ const LibraryReader = (() => {
     /**
      * @param {HTMLElement} parent
      * @param {LibrarySource | LibraryNote} source
-     * @param {string} format
      * @param {ReadingOptions} settings
      */
-    function content(parent, source, format, settings) {
+    function content(parent, source, settings) {
       const body = model.bodies[source.body];
       if (!body) {
         parent.append(
@@ -160,24 +204,9 @@ const LibraryReader = (() => {
         );
         return;
       }
-      const toolbar = element('div', undefined, 'button-row'),
-        article = element('div', undefined, 'reader-content');
-      const draw = (raw = false) => {
-        article.dataset.raw = String(raw);
-        article.replaceChildren();
-        if (raw || !body.html[format]) article.append(element('pre', body.text, 'source-text'));
-        else {
-          article.innerHTML = body.html[format];
-          // Keep the original heading and anchor, but display a matching title just once.
-          const heading = article.firstElementChild;
-          if (
-            heading?.matches('h1') &&
-            heading.textContent.trim() === source.title &&
-            !heading.querySelector('a, code, img')
-          )
-            heading.classList.add('repeated-title');
-        }
-      };
+      const toolbar = element('div', undefined, 'button-row');
+      const { article, draw } = createBody(body, source, navigate);
+      article.classList.add('reader-content');
       toolbar.append(
         button('Formatted', () => draw()),
         button('Exact source', () => draw(true)),
@@ -198,18 +227,6 @@ const LibraryReader = (() => {
       parent.append(options, article);
       if (settings.size) article.style.fontSize = settings.size;
       draw(settings.raw);
-      article.addEventListener('click', (event) => {
-        const a = /** @type {Element} */ (event.target).closest('a');
-        if (!a) return;
-        if (a.dataset.record) {
-          event.preventDefault();
-          navigate({ view: 'library', id: a.dataset.record });
-        }
-        if (a.dataset.anchor) {
-          event.preventDefault();
-          document.getElementById(a.dataset.anchor)?.scrollIntoView();
-        }
-      });
     }
     /**
      * @param {HTMLElement} parent
@@ -247,7 +264,7 @@ const LibraryReader = (() => {
       parent.append(pin);
       if (record?.role === 'note' && record.revision !== revision)
         parent.append(button('Read current note', () => navigate({ view: 'library', id })));
-      content(parent, source, source.format, settings);
+      content(parent, source, settings);
       for (const pin of source.derivation?.sources || []) parent.append(citation(pin));
     }
 
@@ -292,7 +309,7 @@ const LibraryReader = (() => {
       field(byline, 'Modified', date(record.modified_at));
       parent.append(byline);
       if (record.qualification) parent.append(element('p', record.qualification, 'qualification'));
-      content(parent, record, record.format, settings);
+      content(parent, record, settings);
       if (record.sources.length) {
         const group = section(parent, 'Evidence and original authors');
         record.sources.forEach((p) => group.append(citation(p)));
@@ -350,5 +367,5 @@ const LibraryReader = (() => {
     }
     return { render, renderContext, citation, claimCard };
   }
-  return { create };
+  return { create, createBody };
 })();

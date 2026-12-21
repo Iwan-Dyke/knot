@@ -47,6 +47,11 @@ const LibraryGraph = (() => {
       spacing: 100,
     };
 
+    /** @type {Navigate} */
+    const follow = (destination, options) => {
+      navigate(destination, options);
+      if (destination.id && destination.view === 'graph') LibraryGraphNote.reveal();
+    };
     const inspector = LibraryConnections.create(index, {
       navigate,
       citation,
@@ -55,7 +60,7 @@ const LibraryGraph = (() => {
       branch,
     });
     const map = LibraryMap.create(index, {
-      navigate,
+      navigate: follow,
       relationship: inspector.relationship,
       inspect,
       fit: overview,
@@ -161,6 +166,7 @@ const LibraryGraph = (() => {
 
       LibraryGraphControls.mode(state, selection, onMap);
       placeContext();
+      LibraryGraphNote.render(index, selection.id, state, onMap, navigate, changed);
       if (onMap) drawMap(selection);
       else drawBranches(camera, refocus);
     }
@@ -314,7 +320,7 @@ const LibraryGraph = (() => {
       network.on('click', (params) => {
         if (ambient) return;
         const id = params.nodes[0] || labels.hit(params.pointer.DOM);
-        if (id) navigate({ view: 'graph', id });
+        if (id) follow({ view: 'graph', id });
         else if (params.edges.length) inspect(params.edges[0]);
       });
       network.on('doubleClick', (params) => {
@@ -435,7 +441,7 @@ const LibraryGraph = (() => {
         state,
         visible,
         onMap,
-        follow: onMap ? map.follow : navigate,
+        follow: onMap ? map.follow : follow,
         emptyMessage,
       });
     }
@@ -538,7 +544,7 @@ const LibraryGraph = (() => {
     });
     /** @param {string} id */
     function focus(id) {
-      navigate({ view: 'graph', id }, { focus: true });
+      follow({ view: 'graph', id }, { focus: true });
     }
 
     LibraryGraphControls.bindFilters((patch) => {

@@ -429,7 +429,7 @@ aside {
   max-width: 70ch;
   margin: 1.4rem 0 2rem;
 }
-.reader-content table {
+.note-body table {
   margin-block: 1rem;
 }
 #main-panel #context-panel {
@@ -599,7 +599,7 @@ aside {
 .relationship-detail blockquote {
   font: 1.04rem/1.6 var(--font-body);
 }
-.reader-content {
+.note-body {
   font-family: var(--font-body);
   font-size: 1.1rem;
   line-height: 1.85;
@@ -607,44 +607,44 @@ aside {
   margin: 1.7rem auto;
   overflow-wrap: anywhere;
 }
-.reader-content h1,
-.reader-content h2,
-.reader-content h3 {
+.note-body h1,
+.note-body h2,
+.note-body h3 {
   font-family: var(--font-ui);
   line-height: 1.35;
   margin: 1.5rem 0 0.65rem;
 }
-.reader-content h1 {
+.note-body h1 {
   font-size: 1.7rem;
 }
-.reader-content h2 {
+.note-body h2 {
   font-size: 1.4rem;
 }
-.reader-content h3 {
+.note-body h3 {
   font-size: 1.2rem;
 }
-.reader-content li {
+.note-body li {
   margin: 0.3rem 0;
 }
-.reader-content blockquote {
+.note-body blockquote {
   border-left: 3px solid var(--accent);
   margin: 1rem 0;
   padding: 0.3rem 1.2rem;
   color: var(--muted);
 }
-.reader-content table {
+.note-body table {
   border-collapse: collapse;
   width: 100%;
   display: block;
   overflow: auto;
   font-size: 0.9em;
 }
-.reader-content th,
-.reader-content td {
+.note-body th,
+.note-body td {
   border: 1px solid var(--border);
   padding: 0.4rem 0.7rem;
 }
-.reader-content pre {
+.note-body pre {
   line-height: 1.6;
 }
 #reader-panel {
@@ -1392,12 +1392,93 @@ body.idle-active,
 .map-grouped {
   margin-left: auto;
 }
-#map-sheet {
+#map-sheet,
+#graph-panel > #map-preview {
   background: var(--panel);
   border-top: 1px solid var(--border);
   padding: 0.85rem 1.05rem;
   overflow-wrap: anywhere;
   font-size: 0.9rem;
+}
+#graph-panel > #map-preview {
+  margin-inline: 1.2rem;
+}
+#map-preview:has(#graph-note:not([hidden])) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+.graph-caption {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+/* Give the arrow under the pointer or keyboard focus the full evidence row. */
+.graph-caption:has(.preview-arrow:not(:empty)) {
+  display: contents;
+}
+#map-preview .preview-arrow:not(:empty) {
+  order: -1;
+  flex-basis: 100%;
+}
+#graph-record {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.65rem;
+}
+#graph-record-title {
+  margin: 0;
+  font-size: 1rem;
+}
+#graph-record:not([hidden]) + .map-preview:not(:empty, .preview-arrow) {
+  border-top: 1px solid var(--border);
+  margin-top: 0.4rem;
+  padding-top: 0.4rem;
+}
+#graph-record:not([hidden]) + .map-preview:not(.preview-arrow) small {
+  display: block;
+  margin: 0.15rem 0;
+}
+#graph-note {
+  flex: 3 1 29rem;
+  min-width: 0;
+}
+#graph-note .note-body {
+  margin: 0;
+  max-width: 80ch;
+  font-size: 1.06rem;
+  line-height: 1.6;
+}
+#graph-note .note-body [id] {
+  scroll-margin-top: 1rem;
+}
+#graph-note .note-body > :first-child,
+#graph-note .repeated-title + *,
+#graph-note .qualification {
+  margin-top: 0;
+}
+#graph-note .note-body > :last-child {
+  margin-bottom: 0;
+}
+.graph-note-reference {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.4rem;
+  max-width: 42rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.graph-note-reference a {
+  font-weight: 650;
+}
+.graph-note-reference button:first-of-type {
+  margin-left: auto;
+}
+.graph-note-reference button {
+  padding: 0.15rem 0.55rem;
+  font-size: 1rem;
 }
 #map-sheet small,
 .map-summary {
@@ -1516,7 +1597,8 @@ body.idle-active,
   .map-grouped {
     margin-left: 0;
   }
-  #map-sheet {
+  #map-sheet,
+  #graph-panel > #map-preview {
     padding: 0.6rem 0.7rem;
     border-radius: 0.8rem 0.8rem 0 0;
   }

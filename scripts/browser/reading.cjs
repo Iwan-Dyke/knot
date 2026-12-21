@@ -13,7 +13,10 @@ async function openLongNote({ page, ids }) {
   // Extend only this page's formatted projection. The pinned older body stays intact.
   await page.evaluate((id) => {
     const { bodies, notes } = knotLibrary.index.model;
-    bodies[notes[id].body].html.markdown += '<p>Another trial observation.</p>'.repeat(90);
+    bodies[notes[id].body].html.markdown +=
+      '<p><a href="#" data-anchor="text-last-entry">Last entry</a></p>' +
+      '<p>Another trial observation.</p>'.repeat(90) +
+      '<h2 id="text-last-entry">Final observation</h2>';
   }, ids.garden);
   await page.locator('#knowledge-search').fill('garden');
   await page.locator('#search-results .record-choice').first().waitFor();
@@ -39,6 +42,19 @@ async function filterConnections({ page, ids }) {
   const stage = page.locator('.map-stage');
   const camera = () => page.evaluate(() => knotLibrary.graph.getState().mapOpen.camera);
   await stage.waitFor();
+  const note = page.locator('#graph-note');
+  assert.match(await note.locator('table').innerText(), /Not yet recorded/);
+  await note.getByRole('link', { name: 'Last entry' }).click();
+  const final = note.getByRole('heading', { name: 'Final observation' });
+  assert.ok(
+    await final.evaluate((el) => {
+      const bounds = el.closest('#main-panel').getBoundingClientRect();
+      const heading = el.getBoundingClientRect();
+      return heading.top >= bounds.top && heading.bottom <= bounds.bottom;
+    }),
+    'The anchor targets the graph copy, even with the same note open in Library',
+  );
+  await page.locator('#main-panel').evaluate((el) => (el.scrollTop = 0));
   const before = await camera();
   await stage.hover();
   await page.mouse.wheel(0, -100);
@@ -53,6 +69,7 @@ async function filterConnections({ page, ids }) {
   await filters.click();
   assert.match(await filters.innerText(), /Accepted only/);
   assert.match(await page.locator('#graph-status').innerText(), /hidden by filters/);
+  assert.ok(await final.isVisible(), 'A connection filter keeps the selected note readable');
   await page.locator('#clear-filters').click();
   assert.equal(await page.locator('#clear-filters').isVisible(), false);
 }
@@ -129,6 +146,7 @@ async function checkReadingJourney(session) {
   const url = snapshot(folder, 'library') + '#view=library';
   for (const width of [1440, 360]) {
     await page.setViewportSize({ width, height: 844 });
+    await page.goto('about:blank');
     await page.goto(url);
 
     const note = await openLongNote(session);

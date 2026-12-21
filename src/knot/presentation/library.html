@@ -190,7 +190,16 @@
           <section id="network-map" hidden aria-label="Continuous knowledge map">
             <div id="map-contents"></div>
             <div id="map-sheet">
-              <div class="map-preview" id="map-preview" aria-live="polite" aria-atomic="true"></div>
+              <div id="map-preview">
+                <div class="graph-caption">
+                  <div id="graph-record" aria-live="polite" aria-atomic="true" hidden>
+                    <h2 id="graph-record-title"></h2>
+                    <div id="graph-record-meta" class="metadata"></div>
+                  </div>
+                  <div class="map-preview" id="map-peek" aria-live="polite" aria-atomic="true"></div>
+                </div>
+                <article id="graph-note" hidden></article>
+              </div>
             </div>
             <div id="map-browse"></div>
           </section>

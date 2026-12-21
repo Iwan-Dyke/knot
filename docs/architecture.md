@@ -161,6 +161,7 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/library_search.js` and `library_folders.js` | Search controls, recent records, folder tree and collection selection |
 | `presentation/library_reader.js` and `library_evidence.js` | Readable notes, entities, pinned evidence, backlinks and review history |
 | `presentation/library_graph.js` | Layout selection and the vis-network adapter for Branch and Idle |
+| `presentation/library_graph_note.js` | Selected note text and filtered, explicit note associations beneath the graph |
 | `presentation/library_graph_controls.js` and `library_connections.js` | Graph controls and filters, keyboard list and relationship inspector |
 | `presentation/library_map.js` and `library_map_scene.js` | Map lifecycle, camera input, previews, drawing and overview list |
 | `presentation/library_map_labels.js` | Name disambiguation, accessible record links and relationship buttons for both maps |

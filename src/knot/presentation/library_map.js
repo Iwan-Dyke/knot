@@ -1,6 +1,7 @@
 /* The map and its text equivalents share one selection and one inspector. */
 const LibraryMap = (() => {
   const { element, paged, routeLink, details, byId: $ } = LibraryDOM;
+  const multiple = 'More than one connection. Inspect each arrow for its own evidence.';
   /** @param {number} n @param {string} noun */
   const counted = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
   /**
@@ -30,15 +31,11 @@ const LibraryMap = (() => {
    * @param {HTMLElement} body
    * @param {LibrarySnapshot} model
    * @param {LibraryRecord} record
-   * @param {string} type
-   * @param {number} total
+   * @param {string} description
    * @param {LibraryEdge[]} related
    */
-  function appendRecord(body, model, record, type, total, related) {
-    body.append(
-      element('strong', record.title),
-      element('small', type + ' · ' + counted(total, 'connection')),
-    );
+  function appendRecord(body, model, record, description, related) {
+    body.append(element('strong', record.title), element('small', description));
     const note = model.bodies[record.body];
     let text = note?.text;
     if (record.role === 'note' && note?.html?.[record.format]) {
@@ -52,7 +49,7 @@ const LibraryMap = (() => {
         'p',
         text ||
           (related.length > 1
-            ? 'More than one connection. Inspect each arrow for its own evidence.'
+            ? multiple
             : 'Follow a name to read a preview. Inspect an arrow to see its source.'),
       ),
     );
@@ -70,30 +67,38 @@ const LibraryMap = (() => {
     const neighbours = filtered.adjacent.get(selection.id) || [];
     const sheet = $('map-sheet');
     sheet.hidden = false;
-    const body = $('map-preview');
+    const body = $('map-peek');
+    const shown = $('graph-note').hidden ? null : tree.byId.get(selection.id);
     /** @param {string} id */
     const between = (id) => neighbours.filter((e) => e.from === id || e.to === id);
     const linked = via && via !== selection.id ? between(via) : [];
     /** @param {MapItem} item */
     function show(item) {
       if (!$('active-relationship').hidden) return;
+      if (shown) {
+        const meta = $('graph-record-meta');
+        const description = LibraryGraphNote.description(shown, neighbours.length, tree);
+        if (meta.textContent !== description) meta.textContent = description;
+      }
       const record = tree.byId.get(item?.record || selection.id);
       const related = item?.record && item.record !== selection.id ? between(item.record) : linked;
       const edge =
         edges.get(item?.edge) ||
         (record?.role === 'entity' && related.length === 1 ? related[0] : null);
+      body.classList.toggle('preview-arrow', !!item?.edge);
       body.replaceChildren();
 
       if (edge) appendEdge(body, model, tree, edge);
       else if (record) {
-        const hint = tree.priorities.get(record.id);
-        const type = tree.qualifiers.get(record.id) || LibraryMapLabels.category(record);
+        if (record === shown) {
+          if (record.role === 'entity' && related.length > 1) body.append(element('p', multiple));
+          return;
+        }
         appendRecord(
           body,
           model,
           record,
-          hint ? type + ' · ' + LibraryMapPriorities.describe(hint) : type,
-          filtered.adjacent.get(record.id)?.length || 0,
+          LibraryGraphNote.description(record, filtered.adjacent.get(record.id)?.length || 0, tree),
           related,
         );
       } else
@@ -185,6 +190,7 @@ const LibraryMap = (() => {
     function follow(destination) {
       if (lastSelection && destination.id === lastSelection.id && !lastSelection.map) {
         if (!$('active-relationship').hidden) inspect(null);
+        LibraryGraphNote.reveal();
         return;
       }
       if (scene?.contains(destination.id)) picked = { ...snapshot(), via: lastSelection.id };

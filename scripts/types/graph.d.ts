@@ -23,6 +23,7 @@ type GraphState = Required<Exploration> & {
   camera?: BranchCamera;
   fitScale?: number;
   mapOpen?: MapPose;
+  previewNote?: string | null;
   inspectionOrigin?: { scroll: number; list: boolean };
 };
 type GraphActions = {
