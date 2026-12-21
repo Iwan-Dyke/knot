@@ -31,13 +31,7 @@
   let savedFolders;
   let listing = { query: '', order: 'title', page: 0, open: false };
   const folders = LibraryTree.create(navigate, save);
-  const search = LibrarySearch.create(
-    index,
-    () => navigation.selection,
-    choose,
-    save,
-    folders.show,
-  );
+  const search = LibrarySearch.create(index, () => navigation.selection, choose, save, folders);
   const reader = LibraryReader.create(index, navigate, (...args) => {
     search.setCollection(...args);
     if (navigation.selection.view === 'library' && narrow.matches) setDrawer(true);
@@ -96,15 +90,9 @@
     navigationScroll = saved.navigationScroll;
     if (saved.recent) recent = [...saved.recent];
   }
-  /** @param {LibraryRecord} record */
-  function choose(record) {
-    const selection = navigation.selection;
-    navigate(
-      { view: selection.view, id: record.id },
-      {
-        focus: selection.view === 'graph' && !graph.full,
-      },
-    );
+  /** @param {LibraryRoute} route */
+  function choose(route) {
+    navigate(route, { focus: route.view === 'graph' && !graph.full });
   }
   function renderRecents() {
     const selection = navigation.selection;

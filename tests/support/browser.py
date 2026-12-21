@@ -92,6 +92,7 @@ def main() -> None:
     actions = parser.add_subparsers(dest='action', required=True)
     for name in (
         'library',
+        'folders',
         'legacy',
         'editor',
         'notes',
@@ -112,6 +113,10 @@ def main() -> None:
     match args.action:
         case 'library':
             print(json.dumps(library(folder)))
+        case 'folders':
+            from support.library_folders import folder_views
+
+            print(json.dumps(folder_views(folder)))
         case 'legacy':
             legacy(folder)
         case 'clusters':

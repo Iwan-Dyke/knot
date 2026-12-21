@@ -148,6 +148,7 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `writing/graph_priorities.py` | Dataset map preferences, per-choice conflict checks, atomic writes and projection onto included records |
 | `writing/examples.py` | Disposable synthetic datasets through the existing authoring APIs; shared by the CLI demo and tests |
 | `presentation/library_snapshot.py` | Read projection through existing note, label, provenance and review owners; current/cited bodies, history metadata and input signatures |
+| `presentation/library_folders.py` | Resolve optional [dataset folder rules](datasets.md#library-folders) and automatic subfolders within each note theme |
 | `presentation/note_records.py` | Verified current-note projection shared with the legacy viewer |
 | `presentation/markup.py` | External sandboxed Pandoc conversion and inert HTML allowlist; no source mutation |
 | `presentation/library.py` | Offline packaging, atomic publication and command coordination |

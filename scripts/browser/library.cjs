@@ -8,6 +8,7 @@ const { checkGraphNotes } = require('./graph_notes.cjs');
 const { checkGraphFocus } = require('./graph_focus.cjs');
 const { checkReadingJourney } = require('./reading.cjs');
 const { checkTree } = require('./folders.cjs');
+const { checkThemeFolders } = require('./theme_folders.cjs');
 const { checkDenseFocus } = require('./dense.cjs');
 const { checkFolders, checkHistory, checkNarrow } = require('./navigation.cjs');
 const { checkLayouts, checkReducedMotion } = require('./layouts.cjs');
@@ -36,6 +37,7 @@ async function runJourneys(session, checkIdle) {
   }
   if (!process.argv.includes('--map-only')) {
     await checkTree(session);
+    await checkThemeFolders(session);
     await checkReadingJourney(session);
     assertClean();
     if (process.argv.includes('--reading-only')) return;

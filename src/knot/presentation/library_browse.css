@@ -80,6 +80,10 @@
   border-top: 1px solid var(--rule);
   margin-top: 0.4rem;
 }
+#library-matches:has(#show-folders[aria-pressed='true']) #search-scope::before {
+  content: 'Search · ';
+  color: var(--muted);
+}
 .search-summary {
   font-size: 0.87rem;
   overflow-wrap: anywhere;
@@ -149,12 +153,26 @@
   min-height: 3.2rem;
   column-gap: 0.2rem;
 }
-.tree-heading h2 {
+.tree-heading h2,
+.theme-break {
   font-size: 0.8rem;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   margin: 0 auto 0 0.3rem;
   color: var(--muted);
+}
+.theme-break {
+  display: block;
+  font-weight: 650;
+  margin: 0.7rem 0.32rem 0.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--rule);
+}
+#folder-tree .shared-start::before {
+  content: '';
+  display: block;
+  margin: 0.12rem 0.65rem 0.12rem 1.75rem;
+  border-top: 1px solid var(--rule);
 }
 .tree-heading button,
 .search-summary button {
@@ -189,6 +207,10 @@
   margin: 0 0 0.2rem 0.95rem;
   border-left: 1px solid var(--rule);
   padding-left: 0.42rem;
+}
+#folder-tree ul ul ul {
+  margin-left: 0.5rem;
+  padding-left: 0.25rem;
 }
 #folder-tree [role='treeitem'] {
   display: flex;
@@ -284,6 +306,7 @@
   color: var(--muted);
 }
 .library-view #folder-path a {
+  overflow-wrap: anywhere;
   min-height: 1.6rem;
   text-underline-offset: 0.2rem;
   text-decoration-color: transparent;
@@ -352,6 +375,43 @@
 .associated-index .history-row:first-child {
   border-top: 1px solid var(--rule);
 }
+.note-index.themed-list {
+  border-top: 0;
+}
+.theme-section {
+  font: 650 0.95rem/1.5 var(--font-ui);
+  display: flex;
+  align-items: baseline;
+  gap: 0.63rem;
+  color: var(--muted);
+  margin: 1.85rem 0 0;
+  padding: 0 0.22rem 0.58rem;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.theme-section:first-child {
+  margin-top: 0.22rem;
+}
+.theme-section a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18rem;
+  text-decoration-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+.theme-section a:hover {
+  text-decoration-color: var(--accent);
+}
+.theme-number {
+  font-size: 0.85rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.shared-themes {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-top: 0.4rem;
+}
 .associated-index,
 .associated-index .history-row {
   border: none;
@@ -381,6 +441,7 @@
 .entry-content {
   min-width: 0;
   flex: 1;
+  overflow-wrap: anywhere;
 }
 .entry-content strong {
   display: block;
@@ -573,6 +634,17 @@
   .tree-heading {
     padding-block: 0;
     margin-top: 0.15rem;
+  }
+  .theme-break {
+    margin: 0.2rem 0.35rem 0.1rem;
+    padding-top: 0.55rem;
+  }
+  .theme-section {
+    margin-top: 1.1rem;
+    padding-bottom: 0.48rem;
+  }
+  .library-view .themed-list .directory-row {
+    padding-block: 0.8rem;
   }
   .library-view #knowledge-search {
     font-size: 16px;

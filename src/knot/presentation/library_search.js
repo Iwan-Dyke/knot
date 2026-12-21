@@ -4,11 +4,11 @@ const LibrarySearch = (() => {
   /**
    * @param {LibraryIndex} index
    * @param {()=>LibraryRoute} selectionForView
-   * @param {(record:LibraryRecord)=>void} choose
+   * @param {(route:LibraryRoute)=>void} choose
    * @param {()=>void} save
-   * @param {()=>void} showTree
+   * @param {ReturnType<typeof LibraryTree.create>} folders
    */
-  function create(index, selectionForView, choose, save, showTree) {
+  function create(index, selectionForView, choose, save, folders) {
     const model = index.model;
     const placeholder = $('knowledge-search').placeholder;
     let showFolders = false,
@@ -59,7 +59,14 @@ const LibrarySearch = (() => {
     function resultRow(selection, item) {
       const { record, excerpt } = item,
         row = element('a', undefined, 'record-choice');
-      row.href = LibraryModel.hash({ view: selection.view, id: record.id });
+      const route = {
+        view: selection.view,
+        id: record.id,
+        ...(selection.view === 'library' && collection.type === 'theme' && record.role === 'note'
+          ? { folder: 'theme:' + collection.id }
+          : {}),
+      };
+      row.href = LibraryModel.hash(route);
       row.setAttribute('aria-current', String(record.id === selection.id));
       row.dataset.record = record.id;
       row.append(
@@ -75,7 +82,7 @@ const LibrarySearch = (() => {
       row.addEventListener('click', (event) => {
         if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
           event.preventDefault();
-          choose(record);
+          choose(route);
         }
       });
       return row;
@@ -107,12 +114,12 @@ const LibrarySearch = (() => {
 
     function view() {
       const library = selectionForView().view === 'library';
-      const folders = library && ($('library-matches').hidden || showFolders);
-      $('show-folders').setAttribute('aria-pressed', String(folders));
-      $('show-results').setAttribute('aria-pressed', String(!folders));
-      $('folder-pane').hidden = !folders;
-      $('result-list').hidden = folders;
-      if (folders) showTree();
+      const browsing = library && ($('library-matches').hidden || showFolders);
+      $('show-folders').setAttribute('aria-pressed', String(browsing));
+      $('show-results').setAttribute('aria-pressed', String(!browsing));
+      $('folder-pane').hidden = !browsing;
+      $('result-list').hidden = browsing;
+      if (browsing) folders.show();
       else if (library) $('result-list').scrollTop = resultScroll;
     }
 
@@ -227,12 +234,12 @@ const LibrarySearch = (() => {
       branch.append(button('All records', () => setCollection('theme', theme.id, theme.label)));
       branch.append(
         button('Notes', () => {
-          setCollection('theme', theme.id, theme.label + ' · Notes', { role: 'note' });
+          setCollection('theme', theme.id, theme.label, { role: 'note' });
         }),
       );
       branch.append(
         button('Entities', () => {
-          setCollection('theme', theme.id, theme.label + ' · Entities', { role: 'entity' });
+          setCollection('theme', theme.id, theme.label, { role: 'entity' });
         }),
       );
       branch.append(themeTypes(theme));
@@ -297,6 +304,8 @@ const LibrarySearch = (() => {
       $(id).addEventListener('click', () => {
         showFolders = id === 'show-folders';
         view();
+        if (showFolders && collection.type === 'theme' && $('record-filter').value !== 'entity')
+          folders.showTheme(collection.id);
         save();
       });
     $('clear-search').addEventListener('click', () => {

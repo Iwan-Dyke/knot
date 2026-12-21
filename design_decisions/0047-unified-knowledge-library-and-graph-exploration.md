@@ -8,6 +8,7 @@
 - Superseded in part by [0061](0061-continuous-graph-exploration.md) for the primary graph layout and overview navigation.
 - Superseded in part by [0062](0062-whole-graph-zoom.md) for the initial Graph view.
 - Superseded in part by [0063](0063-live-network-physics.md) for Live network rendering and physics.
+- [0069](0069-library-theme-folders.md) updates theme subfolders and owner arrangement in Library.
 
 ## Context
 

@@ -1,6 +1,7 @@
 // Read projection emitted by library_snapshot.py. These declarations are only
 // used during development. They never ship as a second copy of the data.
 type LibraryTheme = { id: string; label: string; status?: string };
+type ThemeFolder = { id: string; title: string; notes: string[]; folders: ThemeFolder[] };
 type NoteLink = { note: string; reason: string };
 type NoteNavigation = { links: NoteLink[]; themes: LibraryTheme[]; declarations: unknown[] };
 type NoteRevision = {
@@ -115,6 +116,7 @@ type PriorityLevel = 'normal' | 'important' | 'landmark';
 type GraphPriorities = { automatic: boolean; records: Record<string, PriorityLevel> };
 interface LibrarySnapshot {
   graph_priorities?: GraphPriorities;
+  theme_folders?: Record<string, ThemeFolder[]>;
   manifest: {
     generated_at: string;
     fingerprint: string;

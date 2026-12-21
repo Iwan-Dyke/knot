@@ -89,7 +89,8 @@ Ctrl+C. Use `./install.sh` if you want the `knot` launcher outside the checkout.
 Try `./knot view example --visual-theme paper` for a light palette or
 `./knot theme use midnight` to remember a dark blue one. [Visual themes](docs/viewer.md#visual-themes)
 control appearance. [Knowledge themes](docs/organisation.md#add-your-own-knowledge-themes)
-group notes by topic.
+group notes by topic. Library builds subfolders from shared subjects.
+You can [arrange a theme yourself](docs/datasets.md#library-folders) in your dataset.
 
 ## Documentation
 

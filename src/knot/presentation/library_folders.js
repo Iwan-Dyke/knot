@@ -1,6 +1,7 @@
 /* The index and the reader share the same paths as the folder tree. */
 const LibraryFolders = (() => {
   const { byId: $, element, paged, routeLink } = LibraryDOM;
+  const pageSize = 100;
   const shapes = {
     all: 'M4 4v16M9 4v16M14 5l4-1 4 15-4 1z',
     folder: 'M2 6a2 2 0 0 1 2-2h5l2.5 3H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20',
@@ -66,6 +67,7 @@ const LibraryFolders = (() => {
       ? preview(note, index.model.bodies[note.body]?.text || '')
       : !entry.qualifier && entry.detail;
     if (excerpt) body.append(element('span', excerpt, 'entry-preview'));
+    if (note && entry.detail) body.append(element('small', entry.detail, 'shared-themes'));
     link.append(symbol(entry), body);
     const meta = element('span', undefined, 'entry-meta');
     if (note) {
@@ -101,6 +103,50 @@ const LibraryFolders = (() => {
   }
 
   /**
+   * Give shared notes a single heading when they all lead to the same other theme.
+   * @param {DirectoryEntry[]} entries
+   * @param {string} title
+   * @param {Navigate} navigate
+   */
+  function sections(entries, title, navigate) {
+    const shared = entries.filter((entry) => entry.also?.length);
+    if (!shared.length) return null;
+    const other = shared[0].also[0];
+    const common = shared.every(({ also }) => also.length === 1 && also[0].id === other.id);
+    const unique = entries.length - shared.length;
+    const starts = new Set(entries.filter((_, i) => i % pageSize === 0 || i === unique));
+    /** @param {DirectoryEntry} entry @param {HTMLAnchorElement} link */
+    return (entry, link) => {
+      const overlap = !!entry.also.length;
+      const label = !overlap
+        ? 'Only in ' + title
+        : common
+          ? 'Also in '
+          : 'Shared with other themes';
+      if (overlap && !common) {
+        const names = entry.also.map((theme) => theme.label).join(' · ');
+        link
+          .querySelector('.entry-content')
+          .append(element('small', 'Also in ' + names, 'shared-themes'));
+      }
+      if (!starts.has(entry)) return link;
+      const heading = element('h2', undefined, 'theme-section');
+      const text = element('span', label);
+      if (overlap && common)
+        text.append(
+          routeLink(other.label, { view: 'library', folder: 'theme:' + other.id }, navigate),
+        );
+      heading.append(
+        text,
+        element('span', String(overlap ? shared.length : unique), 'theme-number'),
+      );
+      const block = document.createDocumentFragment();
+      block.append(heading, link);
+      return block;
+    };
+  }
+
+  /**
    * @param {LibraryIndex} index
    * @param {NoteDirectory} directory
    * @param {LibraryRoute} selection
@@ -114,7 +160,7 @@ const LibraryFolders = (() => {
     const current = directory.path(selection).at(-1);
     const order = $('index-order');
     const entries = directory.children(selection);
-    const notes = !selection.folder || !!selection.group;
+    const notes = entries.filter((entry) => entry.note).length;
     $('selection-title').textContent =
       current?.title || (selection.folder ? 'Folder unavailable' : 'All notes');
     $('index-tools').hidden = !current;
@@ -131,30 +177,55 @@ const LibraryFolders = (() => {
       );
       return;
     }
-    order.hidden = !notes || entries.length < 2;
+    order.hidden = notes < 2;
     order.value = state.order;
     const list = element('div', undefined, 'note-index');
     const draw = () => {
       const query = state.query.trim().toLocaleLowerCase();
       const matches = entries.filter((item) => item.title.toLocaleLowerCase().includes(query));
+      const unit = !notes ? ' folders' : notes === entries.length ? ' notes' : ' entries';
       $('index-count').textContent = query
-        ? matches.length + ' of ' + entries.length + (notes ? ' notes' : ' folders')
+        ? matches.length + ' of ' + entries.length + unit
         : count(current.count);
+      const section =
+        state.order === 'title' &&
+        !query &&
+        entries[0]?.also &&
+        sections(matches, current.title, navigate);
+      order.querySelector('[value="title"]').textContent = section
+        ? 'Title by section'
+        : 'Title A–Z';
+      list.classList.toggle('themed-list', !!section);
       if (notes && state.order !== 'title') {
         const date = state.order === 'modified' ? 'modified_at' : 'created_at';
-        matches.sort((a, b) => (b.note[date] || '').localeCompare(a.note[date] || ''));
+        matches.sort((a, b) =>
+          a.note && b.note
+            ? (b.note[date] || '').localeCompare(a.note[date] || '')
+            : Number(!!a.note) - Number(!!b.note),
+        );
+      } else if (query && selection.folder?.startsWith('theme:')) {
+        matches.sort((a, b) => (a.note && b.note ? a.title.localeCompare(b.title) : 0));
       }
       list.replaceChildren();
-      paged(list, matches, (entry) => row(index, entry, navigate, state.order), {
-        initialPage: state.page,
-        onPage: (page) => {
-          state.page = page;
-          $('main-panel').scrollTop = 0;
-          list.querySelector('a')?.focus({ preventScroll: true });
-          save();
+      paged(
+        list,
+        matches,
+        (entry) => {
+          const link = row(index, entry, navigate, state.order);
+          return section ? section(entry, link) : link;
         },
-        empty: 'No matching entries.',
-      });
+        {
+          size: pageSize,
+          initialPage: state.page,
+          onPage: (page) => {
+            state.page = page;
+            $('main-panel').scrollTop = 0;
+            list.querySelector('a')?.focus({ preventScroll: true });
+            save();
+          },
+          empty: 'No matching entries.',
+        },
+      );
     };
     order.onchange = () => {
       state.order = order.value;
@@ -162,7 +233,7 @@ const LibraryFolders = (() => {
       draw();
       save();
     };
-    if (entries.length > 100) {
+    if (entries.length > pageSize) {
       const prompt = element('label', 'Find in this folder', 'folder-search');
       const input = element('input');
       input.type = 'search';

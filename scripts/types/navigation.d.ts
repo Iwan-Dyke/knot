@@ -18,6 +18,8 @@ type DirectoryEntry = {
   count?: number;
   groups?: number;
   note?: LibraryNote;
+  also?: LibraryTheme[];
+  listOnly?: boolean;
 };
 type NoteDirectory = ReturnType<typeof LibraryDirectory.create>;
 type FolderState = {

@@ -167,8 +167,13 @@ const LibraryTree = (() => {
       item.addEventListener('click', (event) => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
+        const chevron = event.target instanceof Element && event.target.closest('.chevron');
         if (entry.note) navigate(entry.route);
-        else if (!selection.id && !expanded.has(id) && id !== LibraryModel.hash(selection)) {
+        else if (
+          !selection.id &&
+          id !== LibraryModel.hash(selection) &&
+          (!expanded.has(id) || (entry.route.folder?.startsWith('theme:') && !chevron))
+        ) {
           navigate(entry.route);
           focus(rows.get(id));
         } else toggle(item);
@@ -229,6 +234,18 @@ const LibraryTree = (() => {
       items.slice(start, start + size).forEach((entry, i) => {
         const item = row(entry, level, start + i + 1, items.length);
         const li = append(item);
+        const previous = i && items[start + i - 1];
+        if (
+          level === 1 &&
+          entry.route.folder?.startsWith('theme:') &&
+          (!previous || !previous.route.folder?.startsWith('theme:'))
+        ) {
+          const label = element('span', 'Themes', 'theme-break');
+          label.setAttribute('aria-hidden', 'true');
+          li.prepend(label);
+        }
+        if (previous && previous.note && !previous.also?.length && entry.also?.length)
+          li.classList.add('shared-start');
         if (!entry.note && expanded.has(key(entry))) {
           const children = element('ul');
           children.id = 'folder-children-' + rows.size;
@@ -270,20 +287,30 @@ const LibraryTree = (() => {
       if (pending) rows.get(cursor)?.scrollIntoView({ block: 'nearest' });
       pending = false;
     }
-    function reveal() {
+    /** @param {DirectoryEntry[]} [steps] */
+    function reveal(steps = path) {
       let parent = '';
       let entries = directory.roots;
-      for (const step of path) {
+      for (const step of steps) {
         const position = entries.indexOf(step);
         pages.set(parent, Math.floor(position / size));
         parent = key(step);
-        if (!step.note && (step !== path.at(-1) || step.route.folder)) {
+        if (!step.note && (step !== steps.at(-1) || step.route.folder)) {
           expanded.add(parent);
           entries = directory.children(step.route);
         }
       }
       cursor = parent;
       pending = true;
+    }
+    /** @param {string} id */
+    function showTheme(id) {
+      const target = directory?.roots.find((entry) => entry.route.folder === 'theme:' + id);
+      if (!target) return;
+      if (!selection.id && path[0] !== target) return navigate(target.route);
+      reveal(path[0] === target ? path : [target]);
+      draw();
+      show();
     }
     $('locate-note').addEventListener('click', () => {
       reveal();
@@ -309,12 +336,13 @@ const LibraryTree = (() => {
     /** @param {NoteDirectory} source @param {LibraryRoute} route @param {FolderState} [saved] */
     function render(source, route, saved) {
       selection = route;
-      if (!directory && !route.id && !route.folder && !saved) {
+      // Leave room for the theme choices instead of opening a long subject list above them.
+      if (!directory && !route.id && !route.folder && !saved && !source.hasThemeFolders) {
         const first = source.roots.slice(1).find((entry) => entry.groups <= 12) || source.roots[1];
         if (first) expanded.add(key(first));
       }
       directory = source;
-      path = directory.path(route);
+      path = directory.path(route).filter((entry) => !entry.listOnly);
       if (saved) {
         expanded = new Set(saved.expanded);
         pages = new Map(saved.pages);
@@ -325,7 +353,7 @@ const LibraryTree = (() => {
       draw();
       show();
     }
-    return { capture, render, show };
+    return { capture, render, show, showTheme };
   }
   return { create };
 })();

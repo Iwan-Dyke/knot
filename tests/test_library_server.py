@@ -15,6 +15,7 @@ from knot.curating.candidates import publish_candidate
 from knot.curating.provenance import source_pin
 from knot.graph.rdf import VOCAB
 from knot.interfaces.library_server import MAX_REQUEST, LibraryServer
+from knot.presentation.library_folders import PATH as LIBRARY_FOLDERS
 from knot.reviewing.writer import decide
 from knot.writing.graph_priorities import PATH as PRIORITIES
 from knot.writing.notes import create_note, list_notes, note_history, read_note, save_note
@@ -334,6 +335,37 @@ class TestLibraryServer:
         second = self.request('api/snapshot')[1]
         assert first['manifest']['fingerprint'] != second['manifest']['fingerprint']
         assert second['notes'][self.original['note']]['revision'] == changed['revision']
+
+    def test_folder_rules_refresh_on_disk_and_follow_edited_theme_membership(self):
+        theme = {'id': 'gardens', 'label': 'Gardens'}
+        add_themes(self.root, [theme])
+        note = create_note(
+            self.root,
+            'Garden plan',
+            navigation={'themes': [theme], 'links': [], 'declarations': []},
+        )
+        original = self.request('api/snapshot')[1]
+        assert original['theme_folders'] == {}
+        folder = {'id': 'spring', 'label': 'Spring', 'notes': [note['note']]}
+        path = self.root / LIBRARY_FOLDERS
+        settings = {'schema_version': 1, 'themes': {'gardens': {'folders': [folder]}}}
+        path.write_text(json.dumps(settings), encoding='utf-8')
+        updated = self.request('api/snapshot')[1]
+        assert updated['theme_folders']['gardens'][0]['notes'] == [note['note']]
+        assert updated['notes'] == original['notes']
+        status, saved, _ = self.request(
+            'api/save',
+            payload={
+                'note': note['note'],
+                'expected': note['revision'],
+                'body': 'Garden plan',
+                'title': None,
+                'navigation': {'themes': [], 'links': []},
+            },
+        )
+        assert status == 200, saved
+        assert self.request('api/snapshot')[1]['theme_folders'] == {}
+        assert json.loads(path.read_bytes()) == settings
 
     def test_save_receipt_does_not_depend_on_snapshot_refresh(self):
         self.request('api/snapshot')

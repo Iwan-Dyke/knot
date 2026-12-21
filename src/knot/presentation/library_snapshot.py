@@ -19,6 +19,7 @@ from knot.curating.evidence_accounts import annotate_accounts
 from knot.graph.knowledge import Record, entries
 from knot.graph.query import identity_bindings, load_store
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
+from knot.presentation.library_folders import ThemeFolder, theme_folders
 from knot.presentation.markup import render_markup
 from knot.presentation.note_records import curated_notes
 from knot.presentation.relationship_labels import (
@@ -85,6 +86,7 @@ class Snapshot(TypedDict):
     reviews: list[Record]
     historical_claims: dict[str, Record]
     graph_priorities: NotRequired[GraphPriorities]
+    theme_folders: NotRequired[dict[str, list[ThemeFolder]]]
     initial_search: NotRequired[str]
     initial_record: NotRequired[str]
 
@@ -402,5 +404,6 @@ def build_snapshot(
         'themes': list(themes.values()),
         'reviews': events,
         'historical_claims': historical,
+        'theme_folders': theme_folders(root, notes, entities, themes),
         'graph_priorities': graph_priorities(root, notes, entities),
     }

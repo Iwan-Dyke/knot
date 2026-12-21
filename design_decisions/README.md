@@ -17,7 +17,7 @@ operate them. The [release checklist](../docs/release.md) tracks pending deliver
 | Evidence-grounded research and synthesis | [0060](0060-evidence-grounded-research-and-synthesis.md) (Proposed; opt-in termination correction implemented) |
 | Authoring and AI access | [0021](0021-scoped-local-mcp-server.md), [0025](0025-owner-local-note-cli.md), [0032](0032-guided-zettelkasten-authoring.md), [0033](0033-owner-mcp-authoring-and-runtime-diagnostics.md), [0050](0050-owner-local-library-authoring.md) |
 | Curation and naming | [0027](0027-source-preserving-knowledge-curation.md), [0028](0028-meaningful-entity-names-and-value-presentation.md), [0030](0030-continuous-knowledge-curation.md), [0046](0046-guided-source-backed-curation.md) |
-| Viewer and navigation | [0068](0068-graph-selection.md) (Proposed), [0067](0067-library-folder-tree.md) (Proposed), [0065](0065-live-network-groups.md) (Proposed), [0063](0063-live-network-physics.md), [0062](0062-whole-graph-zoom.md), [0061](0061-continuous-graph-exploration.md), [0047](0047-unified-knowledge-library-and-graph-exploration.md), [0026](0026-live-offline-graph-filters.md), [0035](0035-notes-in-the-unified-graph.md), [0044](0044-extensible-visual-and-knowledge-themes.md), [0045](0045-persistent-visual-themes-and-css-palettes.md) |
+| Viewer and navigation | [0069](0069-library-theme-folders.md) (Proposed), [0068](0068-graph-selection.md) (Proposed), [0067](0067-library-folder-tree.md) (Proposed), [0065](0065-live-network-groups.md) (Proposed), [0063](0063-live-network-physics.md), [0062](0062-whole-graph-zoom.md), [0061](0061-continuous-graph-exploration.md), [0047](0047-unified-knowledge-library-and-graph-exploration.md), [0026](0026-live-offline-graph-filters.md), [0035](0035-notes-in-the-unified-graph.md), [0044](0044-extensible-visual-and-knowledge-themes.md), [0045](0045-persistent-visual-themes-and-css-palettes.md) |
 | Implemented module boundaries | [0036](0036-modular-retrieval-and-shared-boundaries.md), [0037](0037-feature-packages-for-the-whole-application.md), [0049](0049-explicit-workflow-and-presentation-boundaries.md) |
 
 ## Status and history
@@ -52,7 +52,8 @@ Important relationships:
   the primary graph layout and overview navigation. 0062 shows the whole graph
   on entry and separates record positions from zoom-dependent labels. 0063
   applies that zoom behaviour to the moving Live network layout. 0065 proposes
-  using connections to guide how groups settle in that layout.
+  using connections to guide how groups settle in that layout. 0069 updates
+  theme navigation with automatic and owner-arranged subfolders.
 - 0051 proposes reviewed ontology changes, drawing on COA. 0052 accepts a
   STRIDE-inspired bounded evaluator and initial coverage rule, with later
   capabilities requiring separate decisions. Coverage CLI and scoped MCP are
@@ -146,6 +147,7 @@ not current command references; use the linked guides for today's behaviour.
 | [0066](0066-map-label-priorities.md) | Choose which names appear first on the map | Proposed | Implemented in the continuous map and Live network |
 | [0067](0067-library-folder-tree.md) | Keep the folder tree beside the open note | Proposed | Implemented in Library |
 | [0068](0068-graph-selection.md) | Follow a neighbourhood without losing the map | Proposed | Implemented in Graph |
+| [0069](0069-library-theme-folders.md) | Find related notes within each Library theme | Proposed | Implemented in Library |
 
 ## Add or revise a decision
 

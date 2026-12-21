@@ -138,12 +138,81 @@ All paths below are relative to the selected dataset root.
 | `migration/` | Archive inventory, conversion ledgers, retained extracted text and coverage reports |
 | `organisation/` | Theme/type catalogue, theme reviews and generated-output hashes |
 | `organisation/graph-priorities.json` | Optional map label preferences, saved by the local Library |
+| `organisation/library-folders.json` | Optional theme subfolders, edited by the dataset owner |
 | `drafts/` | Local resumable authoring drafts; not committed notes |
 | `views/` | Disposable HTML exports that can be regenerated |
 
 Generated does not mean disposable. Extracted text can be cited evidence; conversion
 ledgers and output hashes protect rebuilds; supplementary graph files are not
 recreated by the importer. The in-memory query store and HTML exports are disposable.
+
+### Library folders
+
+[Library organises each theme automatically](viewer.md#how-theme-folders-work).
+To change one theme, create **`organisation/library-folders.json`** inside
+the selected dataset. For a dataset rooted at `knot-data/`, the file is
+`knot-data/organisation/library-folders.json`. KNOT reads it without writing
+to it. Keep it with your dataset when backing up or syncing.
+
+Find the theme ID, then list the notes in that theme. Use `note` for a
+logical note ID. Subject IDs come from `entities` or `navigation.declarations[].id`.
+Use the current ID when an identity has been resolved.
+
+```sh
+knot themes list
+knot list --theme projects
+```
+
+This example uses the public garden's rainwater tank subject. Replace the
+illustrative note IDs with your own or omit either `notes` list.
+
+```json
+{
+  "schema_version": 1,
+  "themes": {
+    "projects": {
+      "automatic": true,
+      "notes": ["urn:example:note:project-plan"],
+      "folders": [
+        {
+          "id": "season",
+          "label": "This season",
+          "subjects": ["urn:knot:entity:00000000-0000-4000-8000-000000000202"],
+          "folders": [
+            {
+              "id": "checks",
+              "label": "Site checks",
+              "notes": ["urn:example:note:readiness"]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+- The project plan stays directly under **Projects**. The readiness note goes
+  under **Projects → This season → Site checks**. Exact note choices win.
+- Other notes about the tank go under **This season**, including new notes.
+  When a note matches several subjects, KNOT checks children before their
+  parent and visits sibling branches in file order. The first match wins.
+- Automatic folders follow your folders. Set `"automatic": false` on a theme
+  to list the remaining notes directly. With no `folders`, that keeps it flat.
+  Remove the theme entry to restore the default.
+- Only a theme's existing notes can appear in it. Empty folders and absent
+  references stay out of exports. A note can have a different path in each
+  theme. Folder choices leave notes, claims, access and search ranking unchanged.
+
+Give each folder a nonempty `label` and a stable `id` unique within its theme.
+Use a lowercase letter followed by lowercase letters, digits or hyphens.
+Keep the ID when renaming or moving a folder so bookmarks still work.
+List each note ID and each subject ID at most once per theme.
+
+Run `knot view` again for an offline snapshot or reload the owner-local
+Library. No graph rebuild is needed. Invalid settings stop the refresh with
+an error. Exported HTML includes the names of occupied folders along with
+the underlying notes. Folder choices provide no access restrictions.
 
 ### Map priorities
 

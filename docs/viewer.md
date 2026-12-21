@@ -72,8 +72,8 @@ last search. Choose another note or use **Back to reading** or Escape to resume.
 
 - **Subjects** groups notes by explicit associations with projects, people and
   other entities. **Note kinds** groups notes by their saved kind.
-- Theme folders group their notes by kind, including **Unspecified** for notes
-  without a kind. **Unfiled** holds notes with no theme, associated subject or kind.
+- Under **Themes**, open a topic to see related subfolders and individual notes.
+  **Unfiled** holds notes with no theme, associated subject or kind.
 - A note can appear in multiple branches. Each folder counts it once. Every
   path opens the same record. Browser Back, Forward and bookmarked folder links
   work offline. A direct link without a folder reveals the note under **All notes**.
@@ -84,13 +84,39 @@ and last visible rows. Type the start of a name to jump among visible rows.
 Enter or Space activates a row. The asterisk key expands sibling folders.
 Use the numbered page controls for long branches. Lists with over 100 entries
 offer **Find in this folder** to filter titles. Sort notes by title, most recent
-change or creation date.
+change or creation date. Subfolders stay above the notes.
+
+### How theme folders work
+
+When a theme has subfolders, the initial **All notes** tree leaves branches
+closed so you can see the themes without scrolling past a list of subjects.
+
+Try **Learning** and **Projects** in the garden example. Each has four notes.
+Three belong to both themes. The list shows the title unique to each first,
+then groups the shared titles under **Also in**. Follow the other theme's name
+to compare them. A theme with subfolders shows shared membership on individual
+note previews instead. **Note kinds** remains available separately.
+
+For themes with at least five notes, Library looks for shared subjects, then
+other themes explicitly selected on those notes. It favours subjects that
+divide the theme into similarly sized sets. A folder needs at least two
+unplaced notes and must leave at least two of the theme's notes outside its
+membership. Each note appears once per theme. Any remaining titles stay
+directly visible. A theme without a useful split stays flat.
+
+You can [name and nest your own folders](datasets.md#library-folders), put
+specific notes at the top level or turn off automatic grouping for one theme.
+Older bookmarks to a theme's kind still open that list. A bookmarked note
+follows its current folder within the theme.
+
+### Search and read
 
 The Library includes standalone and unclassified notes, overlapping theme groups,
 entity-type groups, recently created/modified notes and title/alias/body search.
 Open **Search options** for filters, recently viewed records and **More note
 collections**. Switch between **Results** and **Folders** to browse without
-clearing a search. Filters apply to results. Folders still show all included
+clearing a search. From a theme's note search, **Folders** reveals that theme
+and keeps an open note in place. Filters apply to results. Folders still show all included
 notes. **Clear all** resets the query and search filters. In the reader,
 **Reading options** contains the exact source view
 and text size controls. **Revision history** includes the current revision ID.

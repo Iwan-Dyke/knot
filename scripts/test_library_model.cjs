@@ -177,7 +177,7 @@ test('The tree resolves overlapping paths without choosing a subject for a direc
   const root = { view: 'library' };
   assert.deepEqual(
     directory.roots.map(({ title }) => title),
-    ['All notes', 'Subjects', 'X', 'Y', 'Unfiled'],
+    ['All notes', 'Subjects', 'Unfiled', 'X', 'Y'],
   );
   assert.deepEqual(
     directory.children(root).map(({ note }) => note.id),
@@ -191,21 +191,90 @@ test('The tree resolves overlapping paths without choosing a subject for a direc
     directory.path(direct).map(({ route }) => route),
     [root, direct],
   );
-  for (const folder of ['theme:x', 'theme:y', 'subjects']) {
+  for (const folder of ['theme:x', 'theme:y']) {
     const parent = { ...root, folder };
-    for (const group of directory.children(parent)) {
-      const leaf = directory.children(group.route)[0];
-      assert.equal(leaf.note, index.byId.get('n'));
-      assert.deepEqual(
-        directory.path(route(hash(leaf.route))).map((entry) => entry.route),
-        [parent, group.route, leaf.route],
-      );
-    }
+    const [leaf] = directory.children(parent);
+    assert.equal(leaf.note, index.byId.get('n'));
+    assert.deepEqual(
+      directory.path(route(hash(leaf.route))).map((entry) => entry.route),
+      [parent, leaf.route],
+    );
+    assert.equal(leaf.also.length, 1);
+    assert.notEqual('theme:' + leaf.also[0].id, folder);
+    const legacy = { ...parent, group: 'Unspecified' };
+    assert.equal(directory.children(legacy)[0].note, leaf.note);
+    assert.equal(directory.path(legacy).at(-1).title, 'Unspecified');
+    assert.deepEqual(directory.path({ ...legacy, id: 'n' }), directory.path(leaf.route));
+  }
+  for (const group of namesakes) {
+    const leaf = directory.children(group.route)[0];
+    assert.equal(leaf.note, index.byId.get('n'));
+    assert.deepEqual(
+      directory.path(route(hash(leaf.route))).map((entry) => entry.route),
+      [{ ...root, folder: 'subjects' }, group.route, leaf.route],
+    );
   }
   for (const id of ['a', 'b']) {
     const item = directory.path({ ...root, id }).at(-1);
     assert.equal(item.route.group, id, 'Even namesakes resolve to their own subject branch');
   }
+});
+
+test('Nested theme paths survive renaming or moving a note without leaking across themes', () => {
+  const model = example();
+  const makeNote = (/** @type {string} */ id) => ({
+    ...model.notes.n,
+    id,
+    title: id,
+    navigation: { ...model.notes.n.navigation, themes: [{ id: 'x', label: 'X' }] },
+  });
+  for (const id of ['open', 'soil', 'rain']) model.notes[id] = makeNote(id);
+  model.theme_folders = {
+    x: [
+      {
+        id: 'folder:land',
+        title: 'Land',
+        notes: ['soil'],
+        folders: [{ id: 'folder:water', title: 'Water', notes: ['n', 'isolated'], folders: [] }],
+      },
+      { id: 'subject:a', title: 'Rain', notes: ['rain'], folders: [] },
+    ],
+  };
+  const index = create(model);
+  const directory = Directory.create(index);
+  const theme = { view: 'library', folder: 'theme:x' };
+  const [land, rain, open] = directory.children(theme);
+  assert.deepEqual([land.count, rain.count, open.note.id], [2, 1, 'open']);
+  const [water, soil] = directory.children(land.route);
+  assert.equal(soil.note, index.byId.get('soil'));
+  assert.equal(water.count, 1);
+  const [entry] = directory.children(water.route);
+  const deep = route(hash(entry.route));
+  assert.equal(deep.group, 'folder:water');
+  const path = directory.path(deep);
+  assert.deepEqual(
+    path.map((e) => e.title),
+    ['X', 'Land', 'Water', 'Same label'],
+  );
+  assert.equal(path[1], land);
+  assert.equal(path[2], water);
+  assert.equal(path[3], entry);
+  assert.deepEqual(directory.path({ ...theme, group: 'missing' }), []);
+  assert.equal(directory.path({ ...deep, folder: 'theme:y' }).length, 2);
+  assert.equal(directory.path({ ...deep, id: 'isolated' })[0].title, 'All notes');
+  model.theme_folders.x[0].folders[0].title = 'Irrigation';
+  assert.equal(Directory.create(create(model)).path(deep)[2].title, 'Irrigation');
+  model.theme_folders = {};
+  const flat = Directory.create(create(model));
+  assert.deepEqual(
+    flat.path(deep).map((e) => e.title),
+    ['X', 'Same label'],
+  );
+  assert.deepEqual(flat.path(water.route), []);
+  assert.deepEqual(
+    flat.children(theme).map((e) => e.note.id),
+    ['open', 'rain', 'soil', 'n'],
+  );
 });
 
 test('A missing folder, stale membership or unknown record cannot substitute another note', () => {
