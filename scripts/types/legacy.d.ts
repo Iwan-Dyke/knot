@@ -32,6 +32,7 @@ type ViewerDetail = {
   rationale: string;
   subject: string;
   relation: string;
+  relationship_label?: string;
   object: string;
   literal_value?: string;
   object_datatype?: string;

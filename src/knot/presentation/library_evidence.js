@@ -86,7 +86,7 @@ const LibraryEvidence = (() => {
     /** @param {LibraryClaim} claim */
     function claimCard(claim) {
       const card = details(
-        `${claim.subject.label} → ${local(claim.predicate)} → ${claim.object.label}`,
+        `${claim.subject.label} → ${claim.relationship_label || local(claim.predicate)} → ${claim.object.label}`,
       );
       card.className = 'evidence-card';
       card.firstElementChild.append(
@@ -104,6 +104,7 @@ const LibraryEvidence = (() => {
         field(card, 'Datatype', claim.object.datatype);
         field(card, 'Language', claim.object.language);
       }
+      if (claim.relationship_label) field(card, 'RDF predicate', claim.predicate);
       field(card, 'Assertion', claim.id);
       if (claim.classification)
         field(

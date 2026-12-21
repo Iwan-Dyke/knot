@@ -4,6 +4,7 @@ const LibraryMapEdges = (() => {
   /** @typedef {LabelBox & {mark?:boolean}} Obstacle */
   /** @param {LibraryEdge} edge */
   function verb(edge) {
+    if (edge.label.includes(' ')) return edge.label;
     return edge.label === 'about'
       ? 'is about'
       : edge.label.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();

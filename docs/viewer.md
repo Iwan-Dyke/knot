@@ -239,6 +239,27 @@ inspection below the map.
 the inspection. Escape closes it. Two arrows can cite the same passage and
 carry different review decisions. Repetition does not establish corroboration.
 
+### Relationship wording
+
+An optional caption can describe a specific arrow, such as “records a request for”.
+When a claim uses a caption, its inspector also shows the RDF predicate. The
+review status applies to the source-backed claim. Captions are editorial aids
+and do not affect identity, retrieval, evidence or review state.
+
+The viewer reads `http://purl.org/dc/terms/title` in the
+`urn:knot:relationship-descriptions` named graph. Supply one printable literal
+of up to 120 characters on the assertion IRI or on the saved note link IRI.
+For an entity association, put the title on an `rdf:Statement` describing the
+revision's `urn:knot:vocab:associatedEntity` triple. The subject is the immutable
+revision IRI and the object is the displayed entity IRI.
+
+The viewer starts from existing arrows. A caption cannot introduce a link.
+Saving a new revision leaves the previous revision's captions behind. Review
+the new navigation and supply fresh wording where useful. If a caption is
+absent, ambiguous or invalid, the viewer uses the usual relationship wording.
+
+### Keyboard and selection
+
 Tab through names and verbs. Enter follows a name or inspects a relationship.
 With the map focused, use the arrow keys to pan and + or − to zoom. The system
 reduced-motion preference makes camera and disclosure changes immediate.

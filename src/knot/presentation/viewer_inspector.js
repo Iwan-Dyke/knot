@@ -214,7 +214,7 @@ const ViewerInspector = (() => {
           'h3',
           edge.attribute
             ? `${detail.subject} · ${detail.relation}`
-            : `${detail.subject} → ${detail.relation} → ${detail.object}`,
+            : `${detail.subject} → ${detail.relationship_label || detail.relation} → ${detail.object}`,
         ),
       );
       if (edge.attribute) {
@@ -223,6 +223,7 @@ const ViewerInspector = (() => {
         if (detail.object_language) field(panel, 'Language', detail.object_language);
       }
       field(panel, 'Claim', `${edge.status} · ${edge.origin} · ${edge.kind}`);
+      if (detail.relationship_label) field(panel, 'RDF predicate', detail.relation);
       field(panel, 'Rationale', detail.rationale);
       for (const account of detail.evidence_accounts || []) {
         field(

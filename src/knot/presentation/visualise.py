@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import cast
 
 from jinja2 import DictLoader, Environment
-from pyoxigraph import Literal, NamedNode
+from pyoxigraph import Literal, NamedNode, Store
 from pyvis.network import Network
 
 from knot.curating.entity_labels import apply_entity_labels
@@ -21,6 +21,11 @@ from knot.graph.knowledge import Record, entries
 from knot.graph.query import load_store
 from knot.presentation.browser import open_view
 from knot.presentation.note_records import NoteRecords, curated_notes
+from knot.presentation.relationship_labels import (
+    association_labels,
+    note_link_label,
+    relationship_label,
+)
 from knot.presentation.styles import (
     apply_theme,
     edge_style,
@@ -41,6 +46,7 @@ def add_note_navigation(
     payload: NoteRecords,
     labels: Labels,
     *,
+    store: Store | None = None,
     focus: str = '',
     themes: Collection[str] = (),
     kind: str | None = None,
@@ -48,6 +54,7 @@ def add_note_navigation(
 ) -> set[str]:
     """Draw saved note relationships without manufacturing reviewed claims."""
     notes = payload['notes']
+    association_captions = association_labels(store) if store is not None else {}
     # Capture claim endpoints before navigation adds note and subject nodes.
     claim_nodes = {n['id'] for n in network.nodes if n.get('role') == 'entity'}
     selected = {
@@ -88,16 +95,28 @@ def add_note_navigation(
     for id in sorted(included):
         note = notes[id]
         connections = [
-            (link['note'], 'links to', link['reason'])
-            for link in note['navigation']['links']
+            (
+                link['note'],
+                'links to',
+                note_link_label(store, note['revision'], position)
+                if store is not None
+                else 'links to',
+                link['reason'],
+            )
+            for position, link in enumerate(note['navigation']['links'])
             if link['note'] in included
         ]
         connections += [
-            (entity, 'about', 'Saved association between this note and this subject.')
+            (
+                entity,
+                'about',
+                association_captions.get((note['revision'], entity), 'about'),
+                'Saved association between this note and this subject.',
+            )
             for entity in note['entities']
             if entity != id
         ]
-        for target, relation, reason in connections:
+        for target, relation, caption, reason in connections:
             if target not in network.node_ids:
                 network.add_node(
                     target,
@@ -111,7 +130,7 @@ def add_note_navigation(
                 id,
                 target,
                 id='navigation:' + json.dumps([id, relation, target]),
-                label=relation,
+                label=caption,
                 navigation=True,
                 arrows='to',
                 dashes=[6, 4],
@@ -173,7 +192,7 @@ def add_claim(network: Network, claim: Record) -> None:
     )
     metadata = dict(
         id=claim['id'],
-        label=claim['relation'],
+        label=claim.get('relationship_label', claim['relation']),
         title=title,
         **edge_style(claim),
         width=2.5 if claim['status'] == 'Accepted' else 1,
@@ -435,6 +454,8 @@ def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
             status=record['status'],
             origin=record['origin'],
         )
+        if not record['object']['literal'] and (label := relationship_label(store, record['id'])):
+            claim['relationship_label'] = label
         if record['object']['literal']:
             term = cast(
                 Literal,
@@ -485,6 +506,7 @@ def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
                 network,
                 notes,
                 labels,
+                store=store,
                 focus=args.focus,
                 themes=args.theme,
                 kind=args.kind,

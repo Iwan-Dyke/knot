@@ -21,6 +21,11 @@ from knot.graph.query import identity_bindings, load_store
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.presentation.markup import render_markup
 from knot.presentation.note_records import curated_notes
+from knot.presentation.relationship_labels import (
+    association_labels,
+    note_link_label,
+    relationship_label,
+)
 from knot.retrieval_engine.context import _labels
 from knot.retrieval_engine.evidence import _Evidence
 from knot.reviewing.state import read_events
@@ -222,6 +227,7 @@ def build_snapshot(
     records = displayed[: len(records)]
     records = annotate_accounts(root, store, records)
     payload = curated_notes(root, store, [], include_all=True)
+    association_captions = association_labels(store)
     reader = _Evidence(root, store)
     notes: dict[str, Record] = {}
     entities: dict[str, Record] = {}
@@ -280,14 +286,14 @@ def build_snapshot(
                 for r in history
             ],
         )
-        for link in current['navigation']['links']:
+        for position, link in enumerate(current['navigation']['links']):
             relations.append(
                 {
                     'id': 'link:' + id + ':' + link['note'],
                     'from': id,
                     'to': link['note'],
                     'kind': 'link',
-                    'label': 'links to',
+                    'label': note_link_label(store, current['revision'], position),
                     'reason': link['reason'],
                     'revision': current['revision'],
                 }
@@ -302,7 +308,7 @@ def build_snapshot(
                         'from': id,
                         'to': target,
                         'kind': 'association',
-                        'label': 'about',
+                        'label': association_captions.get((current['revision'], target), 'about'),
                         'revision': current['revision'],
                         'reason': 'Author-declared note association; not claim acceptance.',
                     }
@@ -336,13 +342,15 @@ def build_snapshot(
                         e['themes'].append(membership)
         claims[aid] = record
         if not record['object']['literal']:
+            if label := relationship_label(store, aid):
+                record['relationship_label'] = label
             relations.append(
                 {
                     'id': aid,
                     'from': record['subject']['id'],
                     'to': record['object']['id'],
                     'kind': 'claim',
-                    'label': local_name(record['predicate']),
+                    'label': label or local_name(record['predicate']),
                     'status': record['status'],
                     'origin': record['origin'],
                     'themes': record['themes'],

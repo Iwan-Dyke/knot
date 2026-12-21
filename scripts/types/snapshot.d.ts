@@ -68,6 +68,7 @@ type ClaimDetails = {
   evidence: EvidencePin[];
 };
 type LibraryClaim = ClaimDetails & {
+  relationship_label?: string;
   subject: ClaimEndpoint;
   object: ClaimEndpoint & {
     literal?: boolean;

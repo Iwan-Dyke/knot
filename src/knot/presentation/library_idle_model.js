@@ -75,7 +75,7 @@ const LibraryIdleModel = (() => {
               revision: pin.revision,
               curated: false,
               label: `Claim evidence · ${claim.status} · ${claim.origin}`,
-              relationship: `${claim.subject.label} → ${claim.predicate?.split(/[#/]/).pop() || 'relationship'} → ${claim.object.label}`,
+              relationship: `${claim.subject.label} → ${claim.relationship_label || claim.predicate?.split(/[#/]/).pop() || 'relationship'} → ${claim.object.label}`,
               sources: [pin],
             };
             break;

@@ -88,7 +88,19 @@ const LibraryReader = (() => {
           const group = section(parent, title);
           paged(group, items, (e) => {
             const row = element('div', undefined, 'history-row');
-            row.append(recordLink(target(e)), element('p', e.reason, 'metadata'));
+            const other = recordLink(target(e));
+            if (e.label === 'links to' || e.label === 'about') row.append(other);
+            else if (id === e.from)
+              row.append(element('strong', 'This note ' + e.label + ' '), other);
+            else
+              row.append(
+                other,
+                element(
+                  'strong',
+                  ' ' + e.label + (model.notes[id] ? ' this note' : ' this subject'),
+                ),
+              );
+            row.append(element('p', e.reason, 'metadata'));
             return row;
           });
         }

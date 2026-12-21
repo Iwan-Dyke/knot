@@ -29,6 +29,7 @@ const LibraryConnections = (() => {
           ),
         );
       const claim = index.model.claims[e.id];
+      if (claim?.relationship_label) LibraryDOM.field(row, 'RDF predicate', claim.predicate);
       const pins = claim?.evidence || [];
       const inline = onMap && expanded;
       const first = inline && pins.length ? citation(pins[0], { inline: true }) : null;
@@ -76,7 +77,7 @@ const LibraryConnections = (() => {
       row.dataset.edge = e.id;
       const direction = e.from === id ? 'Outgoing → ' : 'Incoming ← ';
       row.append(
-        element('small', direction + e.label.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()),
+        element('small', direction + LibraryMapEdges.verb(e)),
         link(record, 'graph', follow),
         element('small', description(e)),
       );
