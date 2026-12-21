@@ -180,7 +180,7 @@ const LibraryMapLabels = (() => {
      */
     function position(el, left, top, opacity) {
       el.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(top) + 'px)';
-      el.style.opacity = String(opacity);
+      el.style.setProperty('--map-opacity', String(opacity));
     }
     /** @param {MapLabel} p @param {boolean} hot */
     function positionLabel(p, hot) {

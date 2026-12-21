@@ -86,6 +86,10 @@ const LibraryMap = (() => {
         edges.get(item?.edge) ||
         (record?.role === 'entity' && related.length === 1 ? related[0] : null);
       body.classList.toggle('preview-arrow', !!item?.edge);
+      body.classList.toggle(
+        'preview-trail',
+        !!edge && !item?.edge && (!item?.record || item.record === selection.id),
+      );
       body.replaceChildren();
 
       if (edge) appendEdge(body, model, tree, edge);
@@ -122,7 +126,8 @@ const LibraryMap = (() => {
     );
     stage.tabIndex = 0;
     const legend = element('div', undefined, 'map-legend');
-    if (moving) legend.append(element('span', 'Live network · Drag a record to move it'));
+    if (moving)
+      legend.append(element('span', 'Live network · Drag a record to move it', 'map-info'));
     legend.append(
       element('span', 'Entity', 'map-entity-key'),
       element('span', 'Note', 'map-note-key'),
@@ -193,7 +198,8 @@ const LibraryMap = (() => {
         LibraryGraphNote.reveal();
         return;
       }
-      if (scene?.contains(destination.id)) picked = { ...snapshot(), via: lastSelection.id };
+      if (scene && (!destination.id || scene.contains(destination.id)))
+        picked = { ...snapshot(), via: lastSelection.id };
       navigate(destination);
     }
     function prepareLayout() {
@@ -341,14 +347,15 @@ const LibraryMap = (() => {
      * @param {string} inspected
      * @param {MapPose | null} saved
      * @param {LibraryFilters | null} liveFilters
+     * @param {MapSelection | null} focus
      */
-    function render(selection, filtered, inspected, saved, liveFilters) {
+    function render(selection, filtered, inspected, saved, liveFilters, focus) {
       const moving = !!liveFilters;
       guides.configure();
       prepareLayout();
       const content = $('map-contents');
       if (!tree) {
-        pending = [selection, filtered, inspected, saved, liveFilters];
+        pending = [selection, filtered, inspected, saved, liveFilters, focus];
 
         showLoading(content, inspected);
         return;
@@ -377,7 +384,7 @@ const LibraryMap = (() => {
       const { stage, legend } = createStage(content, moving);
       const edges = base.prepare(tree, filtered, selection.id, moving);
       guides.prepare(base.points, filtered.connections, selection.id);
-      if (base.sampled) legend.append(element('span', 'Background lines sampled'));
+      if (base.sampled) legend.append(element('span', 'Background lines sampled', 'map-info'));
 
       syncSimulation(moving, pose.restored, pose.previous, filtered, liveFilters);
       const show = createPreview(index.model, tree, selection, filtered, edges, saved?.via);
@@ -390,6 +397,7 @@ const LibraryMap = (() => {
         filtered,
         region,
         selected: selection.id,
+        selection: focus,
         navigate: follow,
         inspect,
         preview: show,

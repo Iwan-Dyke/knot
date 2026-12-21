@@ -42,29 +42,34 @@ const LibraryMapBase = (() => {
       ctx.stroke();
       if (edge.navigation) ctx.setLineDash([]);
     }
-    ctx.globalAlpha = Math.min(1, size / 3);
-    // Bound the cost of path filling on software canvases.
-    for (const note of [true, false]) {
-      ctx.fillStyle = note ? palette.note : palette.node;
-      let count = 0;
-      ctx.beginPath();
-      for (const p of points.values()) {
-        if (p.note !== note) continue;
-        const px = x(p),
-          py = y(p),
-          r = (size + p.weight * Math.min(size * 0.15, 1)) / 2;
-        if (px < -r || px > width + r || py < -r || py > height + r) continue;
-        if (note) ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
-        else {
-          ctx.moveTo(px + r, py);
-          ctx.arc(px, py, r, 0, Math.PI * 2);
-          if (++count % 256 === 0) {
-            ctx.fill();
-            ctx.beginPath();
+    if (frame.contextInk) marks(points, frame.contextInk, size);
+    if (frame.neighbourhood) marks(frame.neighbourhood.nearby, 1, frame.nearbySize);
+    /** @param {MapPoints} records @param {number} opacity @param {number} size */
+    function marks(records, opacity, size) {
+      ctx.globalAlpha = Math.min(1, size / 3) * opacity;
+      // Bound the cost of path filling on software canvases.
+      for (const note of [true, false]) {
+        ctx.fillStyle = note ? palette.note : palette.node;
+        let count = 0;
+        ctx.beginPath();
+        for (const p of records.values()) {
+          if (p.note !== note) continue;
+          const px = x(p),
+            py = y(p),
+            r = (size + p.weight * Math.min(size * 0.15, 1)) / 2;
+          if (px < -r || px > width + r || py < -r || py > height + r) continue;
+          if (note) ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
+          else {
+            ctx.moveTo(px + r, py);
+            ctx.arc(px, py, r, 0, Math.PI * 2);
+            if (++count % 256 === 0) {
+              ctx.fill();
+              ctx.beginPath();
+            }
           }
         }
+        if (count % 256) ctx.fill();
       }
-      if (count % 256) ctx.fill();
     }
   }
 
@@ -226,19 +231,25 @@ const LibraryMapBase = (() => {
      * @param {MapLine[]} overlay
      * @param {string} current
      * @param {MapLabel[]} shown
+     * @param {MapNeighbourhood} [neighbourhood]
      */
-    function lineIndices(frame, overlay, current, shown) {
+    function lineIndices(frame, overlay, current, shown, neighbourhood) {
       const skip = new Set(overlay.map((l) => l.edge.id));
+      /** @param {LibraryEdge} edge */
+      const wanted = (edge) =>
+        !skip.has(edge.id) && (!neighbourhood || neighbourhood.includes(edge));
       if (!background && (!live || lines.length <= liveLimit)) {
         const all = [];
-        for (let i = 0; i < lines.length; i++) if (!skip.has(lines[i].edge.id)) all.push(i);
+        for (let i = 0; i < lines.length; i++) if (wanted(lines[i].edge)) all.push(i);
         return all;
       }
       const { sx, sy, camera, scale, width, height } = frame;
       if (background) {
         background.style.transform =
           'translate(' + -camera.x * sx + 'px,' + -camera.y * sy + 'px) scale(' + scale + ')';
-        background.style.opacity = String(Math.max(0, Math.min(1, 1.4 * camera.radius - 0.24)));
+        background.style.opacity = String(
+          neighbourhood ? 0 : Math.max(0, Math.min(1, 1.4 * camera.radius - 0.24)),
+        );
       }
       /** @type {number[]} */
       const indices = [];
@@ -246,11 +257,11 @@ const LibraryMapBase = (() => {
       function trace(p) {
         if (!p) return;
         for (const edge of adjacent.get(p.id) || []) {
-          if (skip.has(edge.id)) continue;
+          if (!wanted(edge)) continue;
           const i = ordinals.get(edge.id);
           const { a, b } = lines[i];
           if (indices.length >= localLimit) break;
-          if (p.id !== current) {
+          if (p.id !== current && !neighbourhood?.roots.has(p.id)) {
             if (Math.abs(a.x - b.x) * sx > width * 0.55 || Math.abs(a.y - b.y) * sy > height * 0.55)
               continue;
           }
@@ -258,6 +269,7 @@ const LibraryMapBase = (() => {
           skip.add(edge.id);
         }
       }
+      if (neighbourhood) for (const id of neighbourhood.roots) trace(points.get(id));
       trace(points.get(current));
       for (const p of shown) trace(p);
       const localBudget = live
@@ -273,7 +285,7 @@ const LibraryMapBase = (() => {
         });
       // A fixed density image would imply links to old positions. Fill the
       // overview with an evenly spaced sample of actual, moving connections.
-      if (live && camera.radius > 0.25) {
+      if (live && camera.radius > 0.25 && !neighbourhood) {
         // Keep the same sample across frames even when named records change.
         const stride = Math.ceil(lines.length / (liveLimit - localLimit));
         for (let i = 0; i < lines.length; i += stride)
@@ -286,8 +298,9 @@ const LibraryMapBase = (() => {
      * @param {MapLine[]} overlay
      * @param {string} current
      * @param {MapLabel[]} shown
+     * @param {MapNeighbourhood} [neighbourhood]
      */
-    function draw(frame, overlay, current, shown) {
+    function draw(frame, overlay, current, shown, neighbourhood) {
       const { width, height, camera } = frame;
       const ratio = devicePixelRatio || 1;
       if (
@@ -301,12 +314,24 @@ const LibraryMapBase = (() => {
       // regions small translucent points convey density without hiding lines.
       const spacing = Math.sqrt((width * height) / points.size) / camera.radius;
       const size = Math.max(1, Math.min(9, Math.sqrt(spacing) * 0.7));
-      const indices = lineIndices(frame, overlay, current, shown);
+      const indices = lineIndices(frame, overlay, current, shown, neighbourhood);
       const ink = Math.min(0.31, 1.6 / Math.sqrt(Math.max(1, indices.length)));
       const focus = points.get(current)?.index ?? -1;
       const focusInk = Math.min(0.56, 1.8 / Math.sqrt(adjacent.get(current)?.length || 1));
 
-      const drawing = { ...frame, ratio, size, ink, indices, focus, focusInk };
+      const contextInk = !neighbourhood ? 1 : neighbourhood.only ? 0 : 0.1;
+      const drawing = {
+        ...frame,
+        ratio,
+        size,
+        nearbySize: Math.max(3.5, size),
+        ink,
+        indices,
+        focus,
+        focusInk,
+        neighbourhood,
+        contextInk,
+      };
       if (gpu) gpu.draw(drawing);
       else drawCanvas(ctx, drawing, lines, palette);
     }

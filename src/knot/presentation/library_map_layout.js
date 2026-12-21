@@ -150,7 +150,7 @@ const LibraryMapLayout = (() => {
    */
   function labelCandidates(
     frame,
-    { selected, neighbours, aim, hovered, priorities },
+    { selected, neighbours, aim, hovered, priorities, neighbourhood },
     level,
     saved,
   ) {
@@ -201,6 +201,11 @@ const LibraryMapLayout = (() => {
     include(points.get(selected));
     include(points.get(aim?.id));
     include(points.get(hovered));
+    if (neighbourhood) {
+      for (const id of neighbourhood.roots) include(points.get(id));
+      if (neighbourhood.nearby.size <= 512)
+        for (const p of neighbourhood.nearby.values()) include(p);
+    }
     for (const id of previous.keys()) include(points.get(id));
     if (priorities?.size) {
       for (const [id, hint] of priorities) {
@@ -209,7 +214,8 @@ const LibraryMapLayout = (() => {
     }
     // A hub can touch almost the entire graph. Let the same spatial
     // samples identify its visible neighbours instead of sorting them all.
-    if (neighbours.size <= 512) for (const id of neighbours.keys()) include(points.get(id));
+    if ((!neighbourhood || neighbourhood.nearby.size > 512) && neighbours.size <= 512)
+      for (const id of neighbours.keys()) include(points.get(id));
     frame.candidates(include);
 
     return { candidates, include };
@@ -262,6 +268,7 @@ const LibraryMapLayout = (() => {
       for (let i = 0; i < Math.min(512, edges.length); i++) {
         const e = edges[i];
         const q = points.get(e.from === p.id ? e.to : e.from);
+        if (!q) continue;
         const { x, y } = project(q);
         if (x < 11 || y < 11 || x > width - 11 || y > height - 11) continue;
         const d = Math.hypot(p.x - x, p.y - y);
@@ -355,7 +362,18 @@ const LibraryMapLayout = (() => {
       connectedLabels(frame, ranked, connections, level, pool);
       ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
     }
-    const ordered = ranked.slice(0, budget * 3);
+    // Save some spatially distributed candidates in case a dense hub uses
+    // the entire shortlist but only two of its names can fit side by side.
+    let ordered = ranked.slice(0, budget * 3);
+    if (options.neighbourhood) {
+      const { depth } = options.neighbourhood;
+      // Preserve pointer targets and the existing ranking within each hop.
+      // A retained name elsewhere must not displace a direct connection.
+      /** @param {LabelCandidate} p */
+      const tier = (p) => (p.priority <= -5 ? -1 : (depth.get(p.id) ?? frame.total));
+      ranked.sort((a, b) => tier(a) - tier(b));
+      ordered = [...new Set([...ranked.slice(0, budget * 2), ...ordered.slice(0, budget)])];
+    }
     const sizes = measure(ordered.map((p) => p.id));
     const centre = candidates.get(selected)?.y ?? height / 2;
     /** @type {MapLabel[]} */

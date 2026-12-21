@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { build, project, density } = require('../src/knot/presentation/library_map_model.js');
 const { qualifiers } = require('../src/knot/presentation/library_map_labels.js');
+const { trace, frame: fitSelection } = require('../src/knot/presentation/library_map_focus.js');
 const {
   connectionDistance,
   view,
@@ -85,6 +86,75 @@ function marks(tree) {
       ]),
   );
 }
+test('Map focus counts eligible records once and keeps each direction and claim', () => {
+  const points = marks(tree);
+  const outgoing = edge('out', 'n0', 'n1');
+  const parallel = edge('parallel', 'n0', 'n1');
+  const incoming = edge('in', 'n2', 'n0');
+  const peer = edge('peer', 'n1', 'n2');
+  const next = { ...edge('next', 'n3', 'n1'), navigation: true };
+  const loop = edge('loop', 'n0', 'n0');
+  const adjacent = new Map([
+    ['n0', [outgoing, parallel, incoming, loop]],
+    ['n1', [outgoing, parallel, peer, next]],
+    ['n2', [incoming, peer]],
+    ['n3', [next]],
+  ]);
+  const one = trace({ id: 'n0', extra: [], hops: null }, points, adjacent);
+  assert.equal(one.only, false);
+  assert.equal(one.reach, 2, 'Offer the next hop when a new record can appear');
+  assert.deepEqual(
+    [...one.depth],
+    [
+      ['n0', 0],
+      ['n1', 1],
+      ['n2', 1],
+    ],
+  );
+  assert.ok([outgoing, parallel, incoming, loop].every(one.includes));
+  assert.ok(!one.includes(peer) && !one.includes(next));
+  const two = trace({ id: 'n0', extra: [], hops: 2 }, points, adjacent);
+  assert.equal(two.only, true);
+  assert.equal(two.reach, 2, 'Stop offering hops at the end of the component');
+  assert.equal(two.depth.get('n3'), 2);
+  assert.ok(two.includes(next));
+  assert.equal(two.nearby.get('n3'), points.get('n3'), 'Use the moving point itself');
+
+  const extra = ['n1', 'filtered', 'n1'];
+  const only = trace({ id: 'n0', extra, hops: 0 }, points, adjacent);
+  assert.deepEqual([...only.nearby.keys()], ['n0', 'n1']);
+  assert.ok(only.includes(parallel) && !only.includes(incoming));
+  const both = trace({ id: 'n0', extra, hops: 1 }, points, adjacent);
+  assert.equal(both.depth.get('n3'), 1);
+  assert.equal(both.depth.get('n1'), 0);
+  assert.equal(both.nearby.size, 4);
+  assert.ok(both.includes(peer));
+  assert.equal(trace({ id: 'n0', extra: [], hops: 3 }, points, new Map()).nearby.size, 1);
+});
+
+test('Isolating a compact cluster frames its points and keeps a lone record at the current zoom', () => {
+  const points = marks(tree);
+  const first = points.get('n1');
+  const group = new Map([['n1', first]]);
+  const zoom = 0.42;
+  assert.deepEqual(fitSelection(group, zoom, 0.02, 1.6), { x: first.x, y: first.y, radius: zoom });
+  group.set('n2', { ...points.get('n2'), x: first.x + 0.15, y: first.y - 0.2 });
+  const camera = fitSelection(group, zoom, 0.02, 1.6);
+  assert.ok(camera.radius < zoom);
+  const scene = view(360, 420, camera, tree, group);
+  for (const point of group.values()) {
+    const { x, y } = scene.project(point);
+    assert.ok(x > 40 && x < 320 && y > 40 && y < 380);
+  }
+});
+
+test('A dense selection can reach every neighbour beyond the name and branch limits', () => {
+  const points = marks(tree);
+  const adjacent = new Map([['n0', edges.filter((e) => [e.from, e.to].includes('n0'))]]);
+  const scope = trace({ id: 'n0', extra: [], hops: 1 }, points, adjacent);
+  assert.equal(scope.nearby.size, nodes.length - 2);
+  assert.ok(!scope.nearby.has(nodes.at(-1).id));
+});
 test('Regional bundles preserve direction and every record, even after filtering', () => {
   const root = project(tree, 'all', nodes, edges);
   assert.ok(root.groups.length <= 9);

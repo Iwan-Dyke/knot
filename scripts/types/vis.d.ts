@@ -11,7 +11,10 @@ interface VisData<T extends VisItem> {
   clear(): void;
 }
 interface VisNetwork {
-  body: { nodes: GraphPositions; data: { edges: VisData<VisItem> } };
+  body: {
+    nodes: GraphPositions;
+    data: { edges: VisData<VisItem>; nodes: VisData<VisItem & { opacity: number }> };
+  };
   physics: { options: { enabled: boolean } };
   getPosition(id: string): Point;
   getPositions(ids?: string[]): GraphPositions;

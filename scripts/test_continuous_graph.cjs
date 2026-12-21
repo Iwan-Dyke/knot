@@ -192,7 +192,7 @@ async function checkTrail({ page, ids, names, record, camera, checkBounds }, set
 }
 
 /** @param {GraphSession} session */
-async function checkPinchZoom({ page, stage, camera }) {
+async function checkPinchZoom({ page, stage, camera, record, ids, url }) {
   if (page.context().browser().browserType().name() !== 'chromium') return;
   // Send two real touch contacts through Chromium, including over a label.
   const session = await page.context().newCDPSession(page);
@@ -221,6 +221,33 @@ async function checkPinchZoom({ page, stage, camera }) {
     await nextPaint(page);
     assert.ok((await camera()).radius < 0.7);
     assert.equal(await page.evaluate(() => knotLibrary.selection.map), 'all');
+
+    // A tap that navigates must not send another click to the new record.
+    await page.goto('about:blank');
+    await page.goto(url);
+    /** @param {string} id */
+    async function press(id) {
+      await record(id).waitFor();
+      const { x, y, width, height } = await record(id).boundingBox();
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ id: 1, x: x + width / 2, y: y + height / 2 }],
+      });
+    }
+    const focus = () => page.evaluate(() => knotLibrary.graph.getState().mapFocus);
+    await press(ids.trial);
+    await touch('touchEnd', 0);
+    await nextPaint(page);
+    assert.deepEqual(await focus(), { id: ids.trial, extra: [], hops: null });
+    await press(ids.concept);
+    await page.waitForFunction(() => knotLibrary.graph.getState().mapFocus.extra.length === 1);
+    await touch('touchEnd', 0);
+    await nextPaint(page);
+    assert.deepEqual((await focus()).extra, [ids.concept]);
+    await press(ids.trial);
+    await touch('touchEnd', 0);
+    await nextPaint(page);
+    assert.equal((await focus()).hops, 1);
   } finally {
     try {
       await session.send('Emulation.setTouchEmulationEnabled', { enabled: false });

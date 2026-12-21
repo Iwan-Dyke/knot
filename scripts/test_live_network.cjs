@@ -42,7 +42,15 @@ function liveSession(page, folder, ids) {
 async function observeSimulation(page) {
   // Count actual worker replies, numeric inputs, draw calls and terminations.
   await page.addInitScript(() => {
-    window.probe = { workers: 0, guides: 0, replies: 0, frames: [], pending: 0, maxPending: 0 };
+    window.probe = {
+      workers: 0,
+      starts: 0,
+      guides: 0,
+      replies: 0,
+      frames: [],
+      pending: 0,
+      maxPending: 0,
+    };
     window.Worker = class extends Worker {
       /** @param {string|URL} url @param {WorkerOptions} [options] */
       constructor(url, options) {
@@ -64,6 +72,7 @@ async function observeSimulation(page) {
       postMessage(data, transfer) {
         if ('links' in data) {
           this.live = true;
+          probe.starts++;
           probe.workers++;
           probe.fields = Object.keys(data).sort();
           probe.aspect = data.aspect;
@@ -98,7 +107,7 @@ async function observeSimulation(page) {
 }
 
 /** @param {LiveSession} session */
-async function checkWorkerMotion({ page, file, open, stage, state, moreFrames }) {
+async function checkWorkerMotion({ page, file, open, stage, state, moreFrames, current }) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(file('demo'));
   await open();
@@ -127,6 +136,18 @@ async function checkWorkerMotion({ page, file, open, stage, state, moreFrames })
   assert.equal(stats.output, 28);
   assert.equal(stats.maxPending, 1);
   assert.equal(await page.evaluate(() => knotLibrary.graph.network), null);
+  await current.press('Enter');
+  const prior = await page.evaluate(() => knotLibrary.graph.getState().mapOpen.beforeFocus.camera);
+  await moreFrames();
+  assert.equal(await page.locator('.map-focus select').inputValue(), '1');
+  assert.notDeepEqual((await state()).positions, moved.positions);
+  await stage.press('Escape');
+  assert.equal(
+    await page.evaluate(() => probe.starts),
+    stats.starts,
+    'Isolation keeps the same solver',
+  );
+  assert.deepEqual((await state()).camera, prior);
 }
 
 /** @param {LiveSession} session */

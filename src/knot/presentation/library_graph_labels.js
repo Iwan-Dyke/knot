@@ -4,6 +4,8 @@ const LibraryGraphLabels = (() => {
   function create(canvas, palette) {
     /** @type {LibraryRecord[]} */
     let ordered = [];
+    /** @type {Set<string> | null} */
+    let foreground = null;
     /** @type {(Point & {id:string; w:number; h:number})[]} */
     let boxes = [];
     /** @type {Map<string,{count:number;label:string}>} */
@@ -33,8 +35,17 @@ const LibraryGraphLabels = (() => {
             (e.navigation ? 'Navigation' : e.status),
         });
       }
+      // At the root respect the branch depth chosen by the reader. Selecting
+      // another record brings its drawn connections in front of the tree.
+      foreground =
+        selected !== seed && nodes.some((n) => n.id === selected)
+          ? new Set([selected, ...context.keys(), edge?.from, edge?.to])
+          : null;
       const priority = new Set([selected, seed, edge?.from, edge?.to]);
-      ordered = [...nodes].sort((a, b) => Number(priority.has(b.id)) - Number(priority.has(a.id)));
+      /** @param {LibraryRecord} n */
+      const order = (n) => (foreground && !foreground.has(n.id) ? 2 : priority.has(n.id) ? 0 : 1);
+      ordered = [...nodes].sort((a, b) => order(a) - order(b));
+      return foreground;
     }
 
     /** @param {CanvasRenderingContext2D} ctx @param {string} fullTitle */
@@ -110,6 +121,7 @@ const LibraryGraphLabels = (() => {
           )
             continue;
           boxes.push({ id: record.id, x, y, w, h });
+          ctx.globalAlpha = foreground && !foreground.has(record.id) ? 0.09 : 1;
           ctx.fillStyle = palette.colors.panel;
           ctx.fillRect(x, y, w, h);
           ctx.fillStyle = palette.colors.text;

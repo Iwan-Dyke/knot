@@ -23,6 +23,7 @@ type GraphState = Required<Exploration> & {
   camera?: BranchCamera;
   fitScale?: number;
   mapOpen?: MapPose;
+  mapFocus?: MapSelection;
   previewNote?: string | null;
   inspectionOrigin?: { scroll: number; list: boolean };
 };
@@ -59,6 +60,7 @@ type LivePositions = {
 };
 type MapPose = {
   layout?: LabelLayout;
+  beforeFocus?: { camera: MapCamera; layout?: LabelLayout };
   id?: string;
   via?: string;
   camera?: MapCamera;

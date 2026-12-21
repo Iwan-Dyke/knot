@@ -34,7 +34,7 @@ const LibraryGraphNote = (() => {
     const { top, bottom } = content.getBoundingClientRect();
     const line = parseFloat(getComputedStyle(content).lineHeight);
     const remaining = panel.getBoundingClientRect().bottom - top;
-    if (remaining < Math.min(bottom - top, 1.5 * line))
+    if (remaining < Math.min(bottom - top, line))
       panel.scrollTop += Math.min(bottom - top, 3 * line) - remaining;
   }
 

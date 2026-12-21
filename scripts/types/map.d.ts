@@ -46,6 +46,9 @@ type MapActions = {
 
 type MapMark = Point & { id: string; rank: number; index: number; weight: number; note: boolean };
 type MapPoints = Map<string, MapMark>;
+// A null radius highlights direct neighbours with the map still visible.
+type MapSelection = { id: string; extra: string[]; hops: number | null };
+type MapNeighbourhood = ReturnType<typeof LibraryMapFocus.trace>;
 type DragPin = Point & { index: number };
 type SimulationGeometry = {
   seeds: Float32Array;
@@ -73,6 +76,7 @@ type MapLabel = LabelSlot & Point & { box: LabelBox; left: number; top: number; 
 type LabelCandidate = Point & { id: string; priority: number; old?: LabelSlot & { order: number } };
 type LabelOptions = {
   selected: string;
+  neighbourhood?: MapNeighbourhood;
   priorities?: Map<string, MapPriority>;
   neighbours: Map<string, number>;
   measure: (ids: string[]) => Map<string, LabelSize>;
@@ -91,6 +95,9 @@ type MapColors = Record<'node' | 'note' | 'edge' | 'navigation' | 'accent', stri
 
 type MapSegment = { a: MapMark; b: MapMark; edge: LibraryEdge };
 type MapDrawing = MapFrame & {
+  neighbourhood?: MapNeighbourhood;
+  contextInk: number;
+  nearbySize: number;
   size: number;
   ink: number;
   ratio: number;
@@ -109,6 +116,7 @@ type SceneOptions = Pick<MapActions, 'navigate' | 'inspect' | 'moved' | 'onFrame
   tree: NamedMap;
   filtered: EligibleGraph;
   region: MapRegion;
+  selection: MapSelection | null;
   selected: string;
   preview: (item: MapItem | null) => void;
   start: MapCamera | null;

@@ -10,6 +10,7 @@ declare const LibraryNavigation: typeof import('../../src/knot/presentation/libr
 declare const LibraryLayout: typeof import('../../src/knot/presentation/library_layout');
 declare const LibraryGraphStyle: typeof import('../../src/knot/presentation/library_graph_style');
 declare const LibraryMapLabels: typeof import('../../src/knot/presentation/library_map_labels');
+declare const LibraryMapFocus: typeof import('../../src/knot/presentation/library_map_focus');
 declare const LibraryMapLayout: typeof import('../../src/knot/presentation/library_map_layout');
 declare const LibraryMapModel: typeof import('../../src/knot/presentation/library_map_model');
 declare const planLibraryClusters: typeof import('../../src/knot/presentation/library_clusters');

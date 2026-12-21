@@ -20,7 +20,7 @@ const LibraryMapGL = (() => {
   const fragment = `
     precision highp float;
     uniform vec4 entity, note, edge, accent;
-    uniform float ink, focusInk, size;
+    uniform float ink, focusInk, size, markOpacity;
     varying float shape, distancePx, emphasis;
     void main() {
       if (shape < 1.5) {
@@ -29,7 +29,7 @@ const LibraryMapGL = (() => {
           opacity = 1. - smoothstep(.36, .5, length(gl_PointCoord - .5));
         }
         vec4 color = shape < .5 ? entity : note;
-        gl_FragColor = vec4(color.rgb, color.a * opacity * min(size / 3., 1.));
+        gl_FragColor = vec4(color.rgb, color.a * opacity * min(size / 3., 1.) * markOpacity);
       } else {
         bool navigation = shape > 2.5;
         if (navigation && mod(distancePx, 10.) > 5.) discard;
@@ -75,6 +75,7 @@ const LibraryMapGL = (() => {
       'accent',
       'ink',
       'focusInk',
+      'markOpacity',
     ])
       uniforms[name] = gl.getUniformLocation(program, name);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -136,6 +137,8 @@ const LibraryMapGL = (() => {
     let order;
     /** @type {(indices:number[])=>void} */
     let stream;
+    /** @type {MapPoints} */
+    let highlighted;
     return {
       /**
        * @param {MapPoints} points
@@ -192,11 +195,28 @@ const LibraryMapGL = (() => {
           : null;
 
         applyPalette(gl, uniforms, palette);
-        order = new Uint32Array(live ? 0 : lines.length * 2);
+        highlighted = null;
+        // The end of the existing element buffer holds just the selected
+        // neighbourhood. Panning and live motion reuse the same indices.
+        order = new Uint32Array((live ? 0 : lines.length * 2) + pointCount);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, order.byteLength, gl.DYNAMIC_DRAW);
       },
       /** @param {MapDrawing} frame */
-      draw({ camera, sx, sy, scale, size, ink, ratio, focus, focusInk, indices }) {
+      draw({
+        camera,
+        sx,
+        sy,
+        scale,
+        size,
+        ink,
+        ratio,
+        focus,
+        focusInk,
+        indices,
+        neighbourhood,
+        contextInk,
+        nearbySize,
+      }) {
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.uniform2f(uniforms.centre, camera.x, camera.y);
@@ -217,7 +237,22 @@ const LibraryMapGL = (() => {
           gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, order.subarray(0, n));
           gl.drawElements(gl.LINES, n, gl.UNSIGNED_INT, 0);
         }
-        gl.drawArrays(gl.POINTS, lineCount * 2, pointCount);
+        if (contextInk) {
+          gl.uniform1f(uniforms.markOpacity, contextInk);
+          gl.drawArrays(gl.POINTS, lineCount * 2, pointCount);
+        }
+        if (!neighbourhood) return;
+        const start = order.length - pointCount;
+        const offset = start * order.BYTES_PER_ELEMENT;
+        if (highlighted !== neighbourhood.nearby) {
+          highlighted = neighbourhood.nearby;
+          let n = start;
+          for (const point of highlighted.values()) order[n++] = lineCount * 2 + point.index;
+          gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, offset, order.subarray(start, n));
+        }
+        gl.uniform1f(uniforms.markOpacity, 1);
+        gl.uniform1f(uniforms.size, nearbySize);
+        gl.drawElements(gl.POINTS, highlighted.size, gl.UNSIGNED_INT, offset);
       },
     };
   }

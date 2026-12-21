@@ -5,6 +5,7 @@ const checkLiveNetwork = require('../test_live_network.cjs');
 const checkOverview = require('../test_graph_overview.cjs');
 const checkContinuousGraph = require('../test_continuous_graph.cjs');
 const { checkGraphNotes } = require('./graph_notes.cjs');
+const { checkGraphFocus } = require('./graph_focus.cjs');
 const { checkReadingJourney } = require('./reading.cjs');
 const { checkTree } = require('./folders.cjs');
 const { checkDenseFocus } = require('./dense.cjs');
@@ -29,6 +30,7 @@ async function runJourneys(session, checkIdle) {
     await checkOverview(context, folder, ids);
     await checkContinuousGraph(page, folder, ids);
     await checkGraphNotes(session);
+    await checkGraphFocus(session);
     assertClean();
     await page.setViewportSize(viewport);
   }

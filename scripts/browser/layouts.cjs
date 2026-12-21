@@ -254,16 +254,16 @@ async function checkPause({ page }) {
   await page.locator('#full-graph').click();
   await page.locator('#focused-graph').click();
   const afterModeChange = await page.evaluate(() => knotLibrary.graph.network.getPositions());
-  assert.deepEqual(
-    afterModeChange,
-    arranged,
-    'Pausing keeps the new arrangement across mode changes: ' +
-      JSON.stringify(
-        Object.keys(arranged)
-          .filter((id) => JSON.stringify(arranged[id]) !== JSON.stringify(afterModeChange[id]))
-          .map((id) => ({ id, before: arranged[id], after: afterModeChange[id] })),
-      ),
-  );
+  assert.deepEqual(Object.keys(afterModeChange).sort(), Object.keys(arranged).sort());
+  // vis rounds a negative fraction to -0 and restores it as 0. Compare the
+  // exact pixel coordinates using numeric equality, including both zeros.
+  for (const [id, before] of Object.entries(arranged)) {
+    const after = afterModeChange[id];
+    assert.ok(
+      after.x === before.x && after.y === before.y,
+      'Paused record moved across layouts: ' + JSON.stringify({ id, before, after }),
+    );
+  }
 }
 
 /** @param {LibrarySession} session */

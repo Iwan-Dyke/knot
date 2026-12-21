@@ -16,6 +16,7 @@ const LibraryMapScene = (() => {
       filtered,
       region,
       selected,
+      selection,
       navigate,
       inspect,
       preview,
@@ -41,7 +42,13 @@ const LibraryMapScene = (() => {
       navigation: color('navigation'),
       accent: color('accent'),
     };
-    const points = base.points;
+    const legend = stage.nextElementSibling;
+    const focus =
+      selection &&
+      LibraryMapFocus.create(legend, selection, base.points, filtered.adjacent, updateFocus);
+    // A hidden mark must not eat a click, catch the wheel or start a drag.
+    const pickable = () => (focus?.current.only ? focus.current.nearby : base.points);
+    let points = pickable();
     /** @type {Map<string,number>} */
     const neighbours = new Map();
     for (const e of filtered.adjacent.get(selected) || []) {
@@ -50,7 +57,7 @@ const LibraryMapScene = (() => {
     }
 
     const { labels, verbs, sizes, positionLabel, verbFor, measure, verbSize, position, retire } =
-      LibraryMapLabels.create(stage, tree, selected, navigate, inspect);
+      LibraryMapLabels.create(stage, tree, selected, follow, inspect);
     /** @type {MapFrame} */
     let viewport;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -68,7 +75,8 @@ const LibraryMapScene = (() => {
       lastFrame = 0,
       direct = false,
       firstPaint = true,
-      layout = saved?.layout;
+      layout = saved?.layout,
+      beforeFocus = saved?.beforeFocus;
     /** @type {number | null} */
     let frame = null;
     /** @type {MapItem | null} */
@@ -88,6 +96,8 @@ const LibraryMapScene = (() => {
     let grab;
     /** @type {HTMLElement} */
     let touchLink = null;
+    /** @type {ReturnType<typeof setTimeout>} */
+    let hold;
     const zoomIn = button('+', () => zoom(1.15));
     const zoomOut = button('−', () => zoom(1 / 1.15));
     zoomIn.setAttribute('aria-label', 'Zoom in');
@@ -95,9 +105,48 @@ const LibraryMapScene = (() => {
     const counts = element('span', undefined, 'map-count');
     tools.replaceChildren(zoomOut, counts, zoomIn);
     const grouped = element('span', undefined, 'map-grouped');
-    stage.nextElementSibling.append(grouped);
+    if (!focus) legend.append(grouped);
+    else
+      stage.setAttribute(
+        'aria-description',
+        'Activate the current record again to isolate its neighbours. Shift+Enter adds or removes another record. Escape steps back.',
+      );
     base.attach(stage, palette, schedule);
     live?.attach(stage, schedule);
+    function frameFocus() {
+      if (focus?.current.only) {
+        beforeFocus ??= { camera: { ...target }, layout };
+        target = LibraryMapFocus.frame(points, beforeFocus.camera.radius, minimum, maximum);
+        layout = null;
+      } else if (beforeFocus) {
+        target = { ...beforeFocus.camera };
+        layout = beforeFocus.layout;
+        beforeFocus = null;
+      }
+    }
+    function updateFocus() {
+      points = pickable();
+      aim = null;
+      highlight(null);
+      frameFocus();
+      direct = false;
+      if (reducedMotion.matches) camera = { ...target };
+      paint(0);
+      schedule();
+      moved();
+    }
+    /** @param {LibraryRoute} destination */
+    function follow(destination) {
+      if (focus && destination.id === selected && !inspected) {
+        focus.toggle();
+        LibraryGraphNote.reveal();
+      } else navigate(destination);
+    }
+    function stepBack() {
+      if (inspected) inspect(null);
+      else if (focus?.current.only) focus.toggle();
+      else if (focus) navigate({ view: 'graph' });
+    }
     // Input updates a destination. One animation callback samples all input
     // received since the last display frame, including translation and pinch.
     function schedule() {
@@ -205,6 +254,7 @@ const LibraryMapScene = (() => {
         viewport,
         {
           selected,
+          neighbourhood: focus?.current,
           neighbours,
           priorities: tree.priorities,
           connections: live && filtered.adjacent,
@@ -234,23 +284,42 @@ const LibraryMapScene = (() => {
 
     /** @param {Map<string,MapLabel>} visible */
     function drawConnections(visible) {
-      drawnEdges = LibraryMapEdges.curves(shown, filtered.adjacent, selected, verbSize, viewport);
+      const neighbourhood = focus?.current;
+      drawnEdges = LibraryMapEdges.curves(
+        shown,
+        filtered.adjacent,
+        selected,
+        verbSize,
+        viewport,
+        neighbourhood,
+      );
       /** @type {Set<string>} */
       const named = new Set();
       const traced = hovered?.edge || inspected;
       const active = traced && drawnEdges.find((line) => line.edge.id === traced);
       for (const [id, link] of labels) {
         link.classList.toggle('map-endpoint', active?.edge.from === id || active?.edge.to === id);
+        link.classList.toggle('map-dim', !!neighbourhood && !neighbourhood.nearby.has(id));
+        const added = id !== selected && !!neighbourhood?.roots.has(id);
+        if (added !== link.classList.contains('map-added')) {
+          link.classList.toggle('map-added', added);
+          if (added) link.setAttribute('aria-describedby', 'map-added-description');
+          else link.removeAttribute('aria-describedby');
+        }
       }
-      base.draw(viewport, drawnEdges, hovered?.record || selected, shown);
+      base.draw(viewport, drawnEdges, hovered?.record || selected, shown, neighbourhood);
       for (const line of [...drawnEdges].reverse()) {
         const { edge, label, parallel } = line;
+        const quiet = neighbourhood && !neighbourhood.includes(edge);
         const hot =
           line === active ||
-          (!active &&
+          (!quiet &&
+            !active &&
             hovered?.record &&
             (edge.to === hovered.record || edge.from === hovered.record));
-        const alpha = Math.min(visible.get(edge.from).opacity, visible.get(edge.to).opacity);
+        const alpha =
+          Math.min(visible.get(edge.from).opacity, visible.get(edge.to).opacity) *
+          (quiet ? 0.09 : 1);
         if (line !== active)
           LibraryMapEdges.paint(ctx, line, palette, hot, active ? alpha * 0.5 : alpha);
         if (label) {
@@ -271,14 +340,17 @@ const LibraryMapScene = (() => {
       const scale = 1 / camera.radius;
       const message = scale >= 10 ? Math.round(scale) + '×' : Math.round(scale * 100) + '%';
       if (counts.textContent !== message) counts.textContent = message;
-      const detail = shown.length
-        ? points.size.toLocaleString() +
-          (points.size === 1 ? ' record' : ' records') +
-          ' · ' +
-          shown.length +
-          (shown.length === 1 ? ' label' : ' labels')
-        : 'No labels in view · Use Overview';
-      if (grouped.textContent !== detail) grouped.textContent = detail;
+      if (focus) focus.inView(!!shown.length);
+      else {
+        const detail = shown.length
+          ? points.size.toLocaleString() +
+            (points.size === 1 ? ' record' : ' records') +
+            ' · ' +
+            shown.length +
+            (shown.length === 1 ? ' label' : ' labels')
+          : 'No labels in view · Use Overview';
+        if (grouped.textContent !== detail) grouped.textContent = detail;
+      }
       zoomIn.disabled = camera.radius <= minimum;
       zoomOut.disabled = camera.radius >= maximum;
       onFrame(
@@ -330,15 +402,31 @@ const LibraryMapScene = (() => {
       if (node) return { record: node.id };
       const ratio = devicePixelRatio || 1;
       ctx.lineWidth = 10;
-      const line = drawnEdges.find((l) => ctx.isPointInStroke(l.path, p.x * ratio, p.y * ratio));
+      const line = drawnEdges.find(
+        (l) =>
+          (!focus || focus.current.includes(l.edge)) &&
+          ctx.isPointInStroke(l.path, p.x * ratio, p.y * ratio),
+      );
       return line ? { edge: line.edge.id } : null;
     }
-    /** @param {Point} p */
-    function choose(p) {
-      const item = at(p);
-      if (item?.record) navigate({ view: 'graph', id: item.record });
-      else if (item?.edge) inspect(item.edge);
+    /** @param {string} id @param {boolean} add */
+    function chooseRecord(id, add) {
+      if (add && focus) focus.add(id);
+      else follow({ view: 'graph', id });
     }
+    /** @param {Point} p @param {boolean} add */
+    function choose(p, add) {
+      const item = at(p);
+      if (item?.record) chooseRecord(item.record, add);
+      else if (item?.edge) inspect(item.edge);
+      else stepBack();
+    }
+    stage.addEventListener('click', (e) => {
+      const id = actionElement(e)?.dataset.record;
+      if (!id || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      chooseRecord(id, true);
+    });
     stage.addEventListener(
       'wheel',
       (e) => {
@@ -358,6 +446,12 @@ const LibraryMapScene = (() => {
     );
     stage.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const id = actionElement(e)?.dataset.record;
+      if (e.key === 'Enter' && e.shiftKey && id) {
+        e.preventDefault();
+        chooseRecord(id, true);
+        return;
+      }
       const delta = {
         ArrowRight: [-70, 0],
         ArrowLeft: [70, 0],
@@ -369,11 +463,16 @@ const LibraryMapScene = (() => {
       else if (e.key === '-') zoom(1 / 1.15);
       else if (e.key === 'Home') fit();
       else if (e.key === 'Escape') {
+        const previewing = !!hovered?.edge;
         highlight(null);
-        stage.focus();
+        stage.focus({ preventScroll: true });
+        if (!previewing || inspected) stepBack();
       } else return;
       e.preventDefault();
     });
+    // We dispatch a tap from pointerup. A native follow-up click can land
+    // on the newly mounted record and immediately activate it a second time.
+    stage.addEventListener('touchstart', (event) => event.preventDefault(), { passive: false });
     stage.addEventListener('pointerdown', (e) => {
       const link = actionElement(e);
       const movable = live && link?.dataset.record && !e.ctrlKey && !e.metaKey && !e.shiftKey;
@@ -384,9 +483,16 @@ const LibraryMapScene = (() => {
         direct = true;
         dragDistance = 0;
         touchLink = link;
-        if (live) {
+        if (live || (focus && e.pointerType === 'touch')) {
           const point = link ? points.get(link.dataset.record) : viewport.nearest(p.x, p.y, 11);
-          if (point) grab = { point, x: point.x, y: point.y, start: p };
+          if (live && point) grab = { point, x: point.x, y: point.y, start: p };
+          if (focus && e.pointerType === 'touch' && point && point.id !== selected) {
+            hold = setTimeout(() => {
+              release();
+              dragDistance = 4;
+              focus.add(point.id);
+            }, 480);
+          }
         }
       } else {
         release();
@@ -394,6 +500,11 @@ const LibraryMapScene = (() => {
       }
       pointers.set(e.pointerId, p);
       stage.setPointerCapture(e.pointerId);
+    });
+    // A touch hold is the equivalent of Shift-click. Leave mouse context
+    // menus, drags, two-finger gestures and ordinary link activation alone.
+    stage.addEventListener('contextmenu', (event) => {
+      if (hold) event.preventDefault();
     });
     /** @param {MapItem | null} item */
     function highlight(item) {
@@ -433,6 +544,7 @@ const LibraryMapScene = (() => {
           zoom(after / before, (p.x + other.x) / 2, (p.y + other.y) / 2);
         }
       } else if (dragDistance > 3) {
+        clearHold();
         if (grab) {
           aim = null;
           live.drag(
@@ -443,7 +555,12 @@ const LibraryMapScene = (() => {
         } else pan(dx, dy);
       }
     });
+    function clearHold() {
+      clearTimeout(hold);
+      hold = null;
+    }
     function release() {
+      clearHold();
       if (!grab) return;
       live.release();
       grab = null;
@@ -452,9 +569,9 @@ const LibraryMapScene = (() => {
     stage.addEventListener('pointerup', (e) => {
       if (!pointers.delete(e.pointerId)) return;
       if (!pointers.size && dragDistance <= 3) {
-        if (grab) navigate({ view: 'graph', id: grab.point.id });
+        if (grab) chooseRecord(grab.point.id, e.shiftKey);
         else if (touchLink) touchLink.click();
-        else choose(local(e));
+        else choose(local(e), e.shiftKey);
         direct = false;
       }
       release();
@@ -465,12 +582,18 @@ const LibraryMapScene = (() => {
     }
     stage.addEventListener('pointercancel', cancel);
     stage.addEventListener('lostpointercapture', cancel);
+    // History has an exact camera. Only frame a new selection or a switch
+    // to a layout that was last used with a different isolation setting.
+    if (!!focus?.current.only !== !!beforeFocus || (beforeFocus && saved?.id !== selected)) {
+      frameFocus();
+      camera = { ...target };
+    }
     paint(0);
     const observer = new ResizeObserver(schedule);
     observer.observe(stage);
     if (start) schedule();
     return {
-      snapshot: () => ({ camera: { ...target }, layout }),
+      snapshot: () => ({ camera: { ...target }, layout, beforeFocus }),
       relabel() {
         layout = null;
         for (const [id, label] of labels) LibraryMapLabels.describe(label, tree, id);
@@ -494,6 +617,7 @@ const LibraryMapScene = (() => {
         schedule();
       },
       stop() {
+        clearHold();
         live?.release();
         clearTimeout(pendingMove);
         cancelAnimationFrame(frame);

@@ -16,8 +16,9 @@ const LibraryMapEdges = (() => {
    * @param {string} selected
    * @param {(edge:LibraryEdge,parallel:boolean)=>LabelSize} measure
    * @param {MapFrame} frame
+   * @param {MapNeighbourhood} [neighbourhood]
    */
-  function curves(shown, adjacent, selected, measure, frame) {
+  function curves(shown, adjacent, selected, measure, frame, neighbourhood) {
     const { width, height, points, project } = frame;
     const visible = new Map(shown.map((p) => [p.id, p]));
     const selection = visible.get(selected)?.box;
@@ -43,9 +44,10 @@ const LibraryMapEdges = (() => {
       }
     }
     /** @param {LibraryEdge} e */
-    const primary = (e) => e.from === selected || e.to === selected;
+    const primary = (e) =>
+      neighbourhood ? neighbourhood.direct(e) : e.from === selected || e.to === selected;
     /** @param {LibraryEdge[]} pair */
-    const score = ([e]) => (e.navigation ? 2 : 0) + (primary(e) ? 0 : 1);
+    const score = ([e]) => (e.navigation ? 2 : 0) + (primary(e) ? 0 : neighbourhood ? 4 : 1);
     /** @type {MapLine[]} */
     const lines = [];
     for (const pair of [...pairs.values()].sort((a, b) => score(a) - score(b))) {
@@ -61,7 +63,9 @@ const LibraryMapEdges = (() => {
           : [0, 28, -28, 56, -56];
         const avoid = selection && !primary(edge);
         if (avoid && !parallel) bends.push(94, -94, 128, -128);
-        const labelNeeded = parallel || !edge.navigation || primary(edge);
+        const labelNeeded =
+          (!neighbourhood || neighbourhood.includes(edge)) &&
+          (parallel || !edge.navigation || primary(edge));
         const size = labelNeeded && measure(edge, parallel);
         let line;
         for (const bend of bends) {

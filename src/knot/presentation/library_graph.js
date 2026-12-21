@@ -179,6 +179,12 @@ const LibraryGraph = (() => {
       const filtered = index.eligible(state.filters);
       if (state.seed !== selection.id) state.inspected = null;
       state.seed = selection.id;
+      if (selection.map || !index.byId.has(selection.id)) state.mapFocus = null;
+      else if (state.mapFocus?.id !== selection.id) {
+        // Following a neighbour keeps the distance. A plain click replaces
+        // a multi-selection, and a new record always has a way out.
+        state.mapFocus = { id: selection.id, extra: [], hops: state.mapFocus?.hops || null };
+      }
       $('graph-status').textContent =
         selection.id && index.byId.has(selection.id) && !filtered.adjacent.has(selection.id)
           ? emptyMessage(selection.id)
@@ -215,6 +221,7 @@ const LibraryGraph = (() => {
         state.inspected,
         state.mapOpen,
         state.full ? state.filters : null,
+        state.mapFocus,
       );
       state.mapOpen = null;
       connections();
@@ -322,6 +329,7 @@ const LibraryGraph = (() => {
         const id = params.nodes[0] || labels.hit(params.pointer.DOM);
         if (id) follow({ view: 'graph', id });
         else if (params.edges.length) inspect(params.edges[0]);
+        else if (state.seed && selected() !== state.seed) follow({ view: 'graph', id: state.seed });
       });
       network.on('doubleClick', (params) => {
         const id = params.nodes[0] || (!ambient && labels.hit(params.pointer.DOM));
@@ -348,14 +356,17 @@ const LibraryGraph = (() => {
       const visualEdges = scene.edges.map((e) => style.edge(e, highlighted));
       if (!ambient) {
         const chosen = scene.edges.find((e) => e.id === highlighted);
-        labels.prepare(scene.nodes, id, state.seed, chosen, scene.edges);
+        const foreground = labels.prepare(scene.nodes, id, state.seed, chosen, scene.edges);
         for (const node of visualNodes) {
           node.label = ' ';
+          if (foreground && !foreground.has(node.id)) node.opacity = 0.1;
           if (chosen && [chosen.from, chosen.to].includes(node.id)) node.borderWidth = 4;
         }
         for (const edge of visualEdges) {
           edge.label = ' ';
-          if (chosen) {
+          if (foreground && edge.from !== id && edge.to !== id && edge.id !== chosen?.id)
+            edge.color = { ...edge.color, opacity: 0.06 };
+          else if (chosen) {
             edge.color = { ...edge.color, opacity: edge.id === chosen.id ? 1 : 0.22 };
             if (edge.id === chosen.id) edge.width = 4;
           }

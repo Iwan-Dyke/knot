@@ -198,8 +198,30 @@ write back to a dataset.
 
 Squares mark notes and circles mark entities. On the continuous map and in
 Live network, each visible name is attached to its point. Select either to
-follow the record in place. A stronger outline marks your selection. The
-legend counts the records on the map and the names currently in view.
+follow the record in place. Its neighbours and their arrows come forward.
+Other records fade and stay in position. Hover over a faint record or tab
+to its name to read it before you follow it.
+
+### Explore a neighbourhood
+
+- **Select the same record again** to hide the background and fit the
+  neighbourhood. Select it again, click empty space or press Escape on the
+  map to restore your earlier pan and zoom. Escape closes an open inspection
+  first. Clearing the highlight brings back the full map at the current zoom.
+- **Shift-click** another record to add or remove it without changing the
+  note below the graph. Use Shift+Enter on a name or touch and hold a record
+  for the same action. A dashed outline marks each additional selection.
+- **Open the highlighted count** in the legend to show just the selected
+  records or choose a distance. One hop follows a visible link in either
+  direction. Two hops include neighbours of neighbours. The next distance
+  appears when it can reveal another record. Follow a neighbour to explore
+  from there at the same distance.
+
+The count includes the selected records. Each record counts once, even
+when several claims connect the same pair. Hops use the current filters.
+Isolating a neighbourhood keeps the live forces running under the same
+settings. It leaves the **Connections** list, evidence and Idle unchanged.
+Use **Overview** to see the whole filtered map with the record still selected.
 
 If records share a name, look for the second line. In the public example,
 **Rainwater trial** can be an **Action** or a **Note · Hypothesis**. When
@@ -331,7 +353,9 @@ screens the disclosure is called **Layout**.
 - **Branch layout** starts with up to ten neighbours. **Show more neighbours**,
   **+ Hop**, **Include**, **Expand** and **Collapse** adjust the branch. **Focus**
   makes a listed neighbour the root. **Cross-links** shows extra connections
-  between visible neighbours. The drawing is capped at 100 records and 300
+  between visible neighbours. Select a record to emphasise its drawn connections.
+  Click empty space to return to the root without collapsing the branch.
+  The drawing is capped at 100 records and 300
   connections. **Reset branches** keeps your filters and spacing.
   **Live layout** starts motion and **Pause layout** freezes it. **Fit**
   frames the branch.

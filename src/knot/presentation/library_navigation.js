@@ -179,6 +179,7 @@ const LibraryNavigation = (() => {
           preferred: [],
           extra: 0,
           inspected: null,
+          mapFocus: null,
           full: false,
           branches: false,
           mapOpen: null,
@@ -292,6 +293,7 @@ const LibraryNavigation = (() => {
           preferred: [],
           extra: 0,
           inspected: null,
+          mapFocus: null,
           hops: 1,
         });
       }

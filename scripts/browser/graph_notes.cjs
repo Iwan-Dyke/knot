@@ -82,6 +82,8 @@ async function checkLayouts({ page, folder, ids }) {
   await tools.click();
   assert.ok(await code.isVisible());
   await nextPaint(page);
+  const branch = () => page.evaluate(() => knotLibrary.graph.network.getPositions());
+  const positions = await branch();
   const position = await page.evaluate((id) => {
     const network = knotLibrary.graph.network;
     return network.canvasToDOM(network.getPosition(id));
@@ -92,6 +94,16 @@ async function checkLayouts({ page, folder, ids }) {
   await checkOpening(page);
   const main = page.locator('#main-panel');
   assert.ok(await main.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  const opacity = () =>
+    page.evaluate(({ concept, garden, reading }) => {
+      const nodes = knotLibrary.graph.network.body.data.nodes;
+      return [concept, garden, reading].map((id) => nodes.get(id).opacity);
+    }, ids);
+  assert.deepEqual(await opacity(), [0.1, 1, 1]);
+  await page.locator('#graph-canvas canvas').click({ position: { x: 6, y: 6 } });
+  assert.equal(await page.evaluate(() => knotLibrary.selection.id), ids.reading);
+  assert.deepEqual(await opacity(), [1, 1, 1]);
+  assert.deepEqual(await branch(), positions, 'Selection preserves the branch layout');
 }
 
 /** @param {LibrarySession} session */

@@ -40,6 +40,12 @@ async function observeLayout(page) {
         if (mode === this.POINTS) window.marks = count;
         return draw.call(this, mode, start, count);
       };
+      const indexed = type.prototype.drawElements;
+      /** @param {number} mode @param {number} count @param {number} format @param {number} offset */
+      type.prototype.drawElements = function (mode, count, format, offset) {
+        if (mode === this.POINTS) window.marks = count;
+        return indexed.call(this, mode, count, format, offset);
+      };
     }
     const canvas = CanvasRenderingContext2D.prototype;
     for (const name of /** @type {const} */ (['clearRect', 'arc', 'fillRect'])) {
@@ -179,6 +185,30 @@ async function selectUnlabelledMark({ page, map }) {
   assert.equal(await count(), 14);
 }
 
+/** @param {OverviewSession} session */
+async function checkHiddenMark({ page, file, ids, map }) {
+  await page.goto(file + '#view=graph&id=' + encodeURIComponent(ids.trial));
+  const distance = page.locator('.map-focus select');
+  await distance.selectOption('1');
+  assert.equal(
+    await page.evaluate(() => marks),
+    9,
+    'Only draw the selected record and its eight neighbours',
+  );
+  await distance.selectOption('0');
+  assert.equal(await page.evaluate(() => marks), 1);
+  // Click where a hidden point would be in this exact camera. It must act
+  // like empty space and step out of isolation without following the point.
+  const position = await map.evaluate((el, id) => {
+    const camera = knotLibrary.graph.getState().mapOpen.camera;
+    const frame = LibraryMapLayout.view(el.clientWidth, el.clientHeight, camera, layout, new Map());
+    return frame.project(layout.positions.get(id));
+  }, ids.concept);
+  await map.click({ position });
+  assert.equal(await distance.inputValue(), '');
+  assert.equal(await page.evaluate(() => knotLibrary.selection.id), ids.trial);
+}
+
 /** @param {OverviewSession} session @param {string} renderer */
 async function checkRendererRecovery({ page, file, ids, map }, renderer) {
   await page.goto(file + '#view=graph&id=' + encodeURIComponent(ids.isolated));
@@ -204,6 +234,9 @@ async function checkRendererRecovery({ page, file, ids, map }, renderer) {
   assert.equal(await map.getAttribute('data-renderer'), 'canvas');
   assert.equal(await selected.getAttribute('data-record'), ids.isolated);
   assert.equal(await page.evaluate(() => prepared), 0);
+  await selected.press('Enter');
+  assert.equal(await page.evaluate(() => marks), 1, 'Canvas also omits the background');
+  assert.match(await page.locator('#graph-status').innerText(), /No saved connections/);
 }
 
 /**
@@ -220,6 +253,7 @@ module.exports = async function checkOverview(context, folder, ids) {
     await inspectWhileLoading(session);
     const renderer = await checkFilteredMarks(session);
     await selectUnlabelledMark(session);
+    await checkHiddenMark(session);
     await checkRendererRecovery(session, renderer);
     console.log(
       'Offline overview, worker, ' +
