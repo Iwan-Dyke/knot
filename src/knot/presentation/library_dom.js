@@ -62,13 +62,13 @@ const LibraryDOM = (() => {
    * @param {HTMLElement} parent
    * @param {T[]} items
    * @param {(item:T)=>Node} render
-   * @param {{size?:number; empty?:string; initialPage?:number}} [options]
+   * @param {{size?:number; empty?:string; initialPage?:number; onPage?:(page:number)=>void}} [options]
    */
   function paged(
     parent,
     items,
     render,
-    { size = 100, empty = 'None recorded.', initialPage = 0 } = {},
+    { size = 100, empty = 'None recorded.', initialPage = 0, onPage } = {},
   ) {
     const content = element('div'),
       controls = element('div', undefined, 'button-row');
@@ -99,7 +99,8 @@ const LibraryDOM = (() => {
           ),
           next,
         );
-        if (direction)
+        if (direction && onPage) onPage(page);
+        else if (direction)
           ((direction === 'next' && !next.disabled) || prev.disabled ? next : prev).focus();
       }
     };

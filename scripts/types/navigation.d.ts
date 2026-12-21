@@ -7,9 +7,30 @@ type SearchState = {
   collectionTitle: string;
   page: number;
   branches: string[];
+  showFolders: boolean;
+  resultScroll: number;
 };
+type DirectoryEntry = {
+  route: LibraryRoute;
+  title: string;
+  detail?: string;
+  qualifier?: string;
+  count?: number;
+  groups?: number;
+  note?: LibraryNote;
+};
+type NoteDirectory = ReturnType<typeof LibraryDirectory.create>;
+type FolderState = {
+  expanded: string[];
+  pages: [string, number][];
+  focus: string;
+  scroll: number;
+};
+type IndexState = { query: string; order: string; page: number; open: boolean };
 type LibrarySessionState = SearchState & {
   selection: LibraryRoute;
+  folders?: FolderState;
+  listing: IndexState;
   graph: GraphState;
   recent?: string[];
   reading: ReadingOptions;
@@ -24,6 +45,7 @@ type NavigationActions = {
   capture: (includeRecents?: boolean) => LibrarySessionState;
   apply: (saved: LibrarySessionState) => void;
   render: () => void;
+  focusLibrary: () => void;
   resetReader: () => void;
   resetScroll: (view: string) => void;
   resumeReading: (saved: LibrarySessionState) => void;

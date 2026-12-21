@@ -23,7 +23,7 @@ async function saved(tab) {
 /** @param {BrowserPage} tab */
 async function organise(tab) {
   await tab.locator('#editor-organisation > summary').click();
-  await tab.getByLabel('Gardens', { exact: true }).waitFor();
+  await tab.getByRole('checkbox', { name: 'Gardens', exact: true }).waitFor();
 }
 
 /** @param {BrowserPage} tab @param {string} query @param {string} title @param {string} reason */
@@ -64,8 +64,8 @@ async function createLinkedNote({ page, folder, notes, history, ids }) {
   await page
     .getByLabel('Why connect to Org account?', { exact: true })
     .fill('A related observation.');
-  await page.getByLabel('Gardens', { exact: true }).check();
-  await page.getByLabel('Ideas', { exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Gardens', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Ideas', exact: true }).check();
   await page.locator('#editor-preview-toggle').click();
   await page.locator('#editor-preview h2').waitFor();
   assert.equal(await page.locator('#editor-preview script, #editor-preview img').count(), 0);
@@ -74,6 +74,9 @@ async function createLinkedNote({ page, folder, notes, history, ids }) {
   await saved(page);
   const created = await page.evaluate(() => knotLibrary.selection.id);
   assert.equal(await page.locator('#selection-title').innerText(), 'An emerging idea');
+  const selected = page.locator('#folder-tree [aria-current="page"]');
+  assert.equal(await selected.getAttribute('data-record'), created);
+  assert.equal(await selected.innerText(), 'An emerging idea');
   assert.ok((await page.locator('#reader-panel').innerText()).includes('A second paragraph.'));
   assert.equal(history(created)[0].body, original);
   assert.deepEqual(history(created)[0].navigation.links, [
@@ -103,11 +106,17 @@ async function reviseLinkedNote({ page, history }, note) {
     0,
     'Exclude the current note',
   );
-  assert.equal(await page.getByLabel('Ideas', { exact: true }).isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: 'Ideas', exact: true }).isChecked(), true);
   await page.getByLabel('Why connect to Org account?', { exact: true }).fill('Expanded context.');
   await page.locator('#editor-body').fill('## Development\n\nStill a qualified observation.');
   await saved(page);
   assert.equal(await page.locator('#selection-title').innerText(), 'A developed idea');
+  await page.locator('#show-folders').click();
+  assert.equal(
+    await page.locator('#folder-tree [aria-current="page"]').innerText(),
+    'A developed idea',
+  );
+  assert.equal(await page.locator('#knowledge-search').inputValue(), 'emerging idea');
   assert.equal(history(created).length, 2);
   assert.equal(history(created)[0].body, original);
   assert.equal(history(created).at(-1).navigation.links[0].reason, 'Expanded context.');
@@ -216,8 +225,8 @@ async function reconcileChanges({ history }, second, created) {
     'First connection.',
   );
   await second.getByRole('button', { name: 'Remove link to Org account', exact: true }).click();
-  await second.getByLabel('Gardens', { exact: true }).uncheck();
-  await second.getByLabel('Ideas', { exact: true }).uncheck();
+  await second.getByRole('checkbox', { name: 'Gardens', exact: true }).uncheck();
+  await second.getByRole('checkbox', { name: 'Ideas', exact: true }).uncheck();
   await saved(second);
   assert.equal(history(created).at(-1).body, 'Both observations reconciled explicitly.');
   assert.deepEqual(history(created).at(-1).navigation.links, []);
@@ -228,7 +237,7 @@ async function reconcileChanges({ history }, second, created) {
 async function checkOrganisationOnly({ page, history }, created) {
   await page.locator('#edit-note').click();
   await organise(page);
-  await page.getByLabel('Gardens', { exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Gardens', exact: true }).check();
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.locator('#editor-cancel').click();
   assert.equal(
@@ -257,7 +266,7 @@ async function retryLostResponse({ page, folder, notes, history }) {
   await page.locator('#editor-body').fill('A response can be lost after saving.');
   await organise(page);
   await connect(page, 'Org observation', 'Org account', 'Retry this connection too.');
-  await page.getByLabel('Ideas', { exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Ideas', exact: true }).check();
   await page.route('**/api/create', async (route) => {
     await route.fetch();
     await route.abort('failed');
@@ -281,7 +290,7 @@ async function retryLostResponse({ page, folder, notes, history }) {
   assert.ok(
     (await page.locator('#editor-themes').innerText()).includes('no longer in the catalogue'),
   );
-  assert.equal(await page.getByLabel('Ideas', { exact: true }).isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: 'Ideas', exact: true }).isChecked(), true);
   await page.locator('#editor-body').fill('Retain this older membership.');
   await saved(page);
   assert.deepEqual(history(retried).at(-1).navigation.themes, [{ id: 'ideas', label: 'Ideas' }]);
@@ -300,10 +309,10 @@ async function retryThemeLookup({ page, history }, retried) {
   await page.locator('#edit-note').click();
   await page.locator('#editor-organisation > summary').click();
   await page.locator('#editor-theme-retry').waitFor();
-  assert.equal(await page.getByLabel('Ideas', { exact: true }).isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: 'Ideas', exact: true }).isChecked(), true);
   await page.unroute('**/api/themes');
   await page.locator('#editor-theme-retry').click();
-  await page.getByLabel('Gardens', { exact: true }).waitFor();
+  await page.getByRole('checkbox', { name: 'Gardens', exact: true }).waitFor();
   await saved(page);
   assert.equal(history(retried).length, 2);
 }

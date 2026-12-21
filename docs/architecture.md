@@ -158,7 +158,10 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/viewer.js` and `viewer_inspector.js` | Legacy PyVis controls, selection and evidence |
 | `presentation/library_model.js` and `library_exploration.js` | Canonical indexes, search, virtual membership, routes and bounded traversal |
 | `presentation/library_dom.js` | Library links, details and pagination |
-| `presentation/library_search.js` and `library_folders.js` | Search controls, recent records, folder tree and collection selection |
+| `presentation/library_search.js` | Search results, filters and collection selection |
+| `presentation/library_directory.js` | Virtual paths and shared note identities for the [Library tree](../design_decisions/0067-library-folder-tree.md) |
+| `presentation/library_tree.js` | Paged branches, keyboard navigation and revealing the current record |
+| `presentation/library_folders.js` and `library_browse.css` | Breadcrumbs, note previews, sorted lists and responsive Library layout |
 | `presentation/library_reader.js` and `library_evidence.js` | Readable notes, entities, pinned evidence, backlinks and review history |
 | `presentation/library_graph.js` | Layout selection and the vis-network adapter for Branch and Idle |
 | `presentation/library_graph_note.js` | Selected note text and filtered, explicit note associations beneath the graph |

@@ -46,7 +46,7 @@ const LibraryNavigation = (() => {
   function create(
     index,
     graph,
-    { idle, capture, apply, render, resetReader, resetScroll, resumeReading, visit },
+    { idle, capture, apply, render, focusLibrary, resetReader, resetScroll, resumeReading, visit },
   ) {
     const $ = LibraryDOM.byId;
     const model = index.model;
@@ -234,6 +234,7 @@ const LibraryNavigation = (() => {
       if (reading) resumeReading(reading);
       paint();
       save();
+      if (selection.view === 'library') return focusLibrary();
       const target = /** @type {HTMLElement} */ (
         selection.view === 'idle'
           ? $('idle-toggle')
@@ -299,6 +300,7 @@ const LibraryNavigation = (() => {
       restoring = false;
       save();
       if (leavingIdle) restoreFocus();
+      else if (saved && selection.view === 'library') focusLibrary();
       else if (previous.revision && selection.view === 'graph' && !$('active-relationship').hidden)
         $('active-relationship').focus({ preventScroll: true });
       else if (saved && selection.view === 'graph' && graph.onMap) {
@@ -326,9 +328,9 @@ const LibraryNavigation = (() => {
       /** @param {string} view */
       switchView(view) {
         if (selection.view === view) return;
-        if (view === 'library' && selection.view === 'graph' && selection.id) {
+        if (view === 'library' && selection.view === 'graph') {
           const reading = sessions.get(history.state?.readingKey);
-          if (reading?.selection.id === selection.id) {
+          if (reading && reading.selection.id === selection.id) {
             navigate(reading.selection, { reading });
             return;
           }

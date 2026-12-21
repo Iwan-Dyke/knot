@@ -247,9 +247,6 @@ body:not(.idle-active) {
   position: relative;
   min-height: 0;
 }
-.reading-view .workspace {
-  grid-template-columns: clamp(250px, 21vw, 330px) minmax(0, 1fr);
-}
 aside {
   background: var(--panel);
   overflow: auto;
@@ -386,48 +383,12 @@ aside {
   color: var(--accent);
   border-color: var(--border);
 }
-.reading-view #main-panel > * {
-  max-width: 54rem;
-  margin-inline: auto;
-}
-.reading-view #selection-bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--background);
-  padding-inline: 2rem;
-}
-.reading-view :is(#context-title, .reader-content [id]) {
-  scroll-margin-top: 8rem;
-}
-.reading-view #folder-path {
-  padding-inline: 2rem;
-}
-.byline {
-  display: flex;
-  gap: 0.35rem 0.65rem;
-  flex-wrap: wrap;
-  align-items: baseline;
-}
-.byline .badge {
-  margin: 0;
-}
 .repeated-title {
   position: absolute;
   width: 1px;
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
-}
-#reader-panel > details > summary {
-  font-size: 0.86rem;
-  color: var(--muted);
-}
-#reader-panel .reader-content {
-  font-size: 1.18rem;
-  line-height: 1.75;
-  max-width: 70ch;
-  margin: 1.4rem 0 2rem;
 }
 .note-body table {
   margin-block: 1rem;
@@ -647,9 +608,6 @@ aside {
 .note-body pre {
   line-height: 1.6;
 }
-#reader-panel {
-  padding: 1.3rem 2rem 3rem;
-}
 .metadata {
   font-size: 0.8rem;
   color: var(--muted);
@@ -749,8 +707,7 @@ footer {
   display: none !important;
 }
 @media (max-width: 1150px) {
-  .workspace,
-  .reading-view .workspace {
+  .workspace {
     grid-template-columns: 235px minmax(0, 1fr);
   }
 }
@@ -773,8 +730,7 @@ footer {
   .app-header nav button {
     padding: 0.4rem 0.7rem;
   }
-  .workspace,
-  .reading-view .workspace {
+  .workspace {
     display: block;
     overflow: hidden;
   }
@@ -795,17 +751,9 @@ footer {
   #main-panel {
     height: 100%;
   }
-  .folder-view #main-panel {
-    height: auto;
-  }
-  #reader-panel,
   #main-panel #context-panel,
-  #selection-bar,
-  .reading-view #selection-bar {
+  #selection-bar {
     padding: 1rem;
-  }
-  .reading-view #folder-path {
-    padding: 0.5rem 1rem 0;
   }
   #selection-title {
     font-size: 1.3rem;
@@ -816,10 +764,6 @@ footer {
   #selection-bar button {
     padding: 0.38rem 0.5rem;
     font-size: 0.78rem;
-  }
-  .reading-view #selection-bar {
-    max-height: 32vh;
-    overflow: auto;
   }
   .graph-toolbar,
   .graph-options {
@@ -841,9 +785,6 @@ footer {
     left: 0.5rem;
     right: 0.5rem;
     max-width: none;
-  }
-  .reader-content {
-    font-size: 1.05rem;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1008,45 +949,12 @@ body.idle-active,
   }
 }
 
-#folder-path {
-  display: flex;
-  gap: 0.65rem;
-  flex-wrap: wrap;
-  padding: 1rem 1.7rem 0;
-  font-size: 0.85rem;
-}
 .no-context #context-panel {
   display: none;
 }
 .no-context #main-panel,
 #main-panel:has(.map-mode:not([hidden])) {
   grid-column: 2 / -1;
-}
-.folder-view .workspace {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  overflow: auto;
-}
-.folder-view #navigation-panel,
-.folder-view #main-panel {
-  display: block;
-  width: min(100%, 58rem);
-  flex: none;
-  max-height: none;
-  overflow: visible;
-}
-.folder-view #navigation-panel {
-  background: transparent;
-  border: 0;
-  padding: 1.6rem 1.7rem 0;
-}
-.folder-view #result-list {
-  max-height: 45vh;
-  overflow: auto;
-}
-.folder-view .mobile-tools {
-  display: none;
 }
 #search-options > summary {
   font-size: 0.85rem;
@@ -1078,46 +986,6 @@ body.idle-active,
   border-color: var(--accent);
   font-weight: 600;
 }
-.directory-row {
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
-  padding: 0.9rem 0.55rem;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-  text-decoration: none;
-}
-.directory-row:hover,
-.directory-row:focus-visible {
-  background: var(--hover);
-}
-.directory-row small {
-  margin-left: auto;
-  color: var(--muted);
-}
-.directory-row::before {
-  content: '';
-  flex: none;
-  width: 0.8rem;
-  height: 1rem;
-  border: 1px solid currentColor;
-  border-radius: 2px;
-  color: var(--muted);
-}
-.folder-entry::before {
-  width: 1.25rem;
-  height: 0.8rem;
-  color: var(--accent);
-  box-shadow: -0.22rem -0.34rem 0 -0.17rem currentColor;
-}
-
-.folder-search {
-  display: grid;
-  gap: 0.4rem;
-  max-width: 28rem;
-  margin-bottom: 1rem;
-}
-
 #camera-controls {
   margin: 0.7rem 1.2rem;
 }

@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { create, route, hash } = require('../src/knot/presentation/library_model.js');
 const Navigation = require('../src/knot/presentation/library_navigation.js');
+const Directory = require('../src/knot/presentation/library_directory.js');
 const { create: layout, scalePositions } = require('../src/knot/presentation/library_layout.js');
 
 /** @returns {LibrarySnapshot} */
@@ -166,6 +167,59 @@ test('Explicit routes and pinned revisions override the default selection', () =
     revision: 'urn:knot:note-revision:old',
   };
   assert.deepEqual(route(hash(target)), target);
+});
+
+test('The tree resolves overlapping paths without choosing a subject for a direct link', () => {
+  const model = example();
+  model.notes.n.entities = ['a', 'b'];
+  const index = create(model);
+  const directory = Directory.create(index);
+  const root = { view: 'library' };
+  assert.deepEqual(
+    directory.roots.map(({ title }) => title),
+    ['All notes', 'Subjects', 'X', 'Y', 'Unfiled'],
+  );
+  assert.deepEqual(
+    directory.children(root).map(({ note }) => note.id),
+    ['isolated', 'n'],
+  );
+  const direct = { ...root, id: 'n' };
+  const namesakes = directory.children({ ...root, folder: 'subjects' });
+  assert.equal(namesakes.length, 2);
+  assert.notEqual(namesakes[0].qualifier, namesakes[1].qualifier);
+  assert.deepEqual(
+    directory.path(direct).map(({ route }) => route),
+    [root, direct],
+  );
+  for (const folder of ['theme:x', 'theme:y', 'subjects']) {
+    const parent = { ...root, folder };
+    for (const group of directory.children(parent)) {
+      const leaf = directory.children(group.route)[0];
+      assert.equal(leaf.note, index.byId.get('n'));
+      assert.deepEqual(
+        directory.path(route(hash(leaf.route))).map((entry) => entry.route),
+        [parent, group.route, leaf.route],
+      );
+    }
+  }
+  for (const id of ['a', 'b']) {
+    const item = directory.path({ ...root, id }).at(-1);
+    assert.equal(item.route.group, id, 'Even namesakes resolve to their own subject branch');
+  }
+});
+
+test('A missing folder, stale membership or unknown record cannot substitute another note', () => {
+  const directory = Directory.create(create(example()));
+  const folder = { view: 'library', folder: 'unfiled', group: 'Unspecified' };
+  assert.deepEqual(directory.path({ ...folder, group: 'missing' }), []);
+  assert.deepEqual(directory.path({ ...folder, id: 'missing' }), []);
+  assert.deepEqual(
+    directory.path({ ...folder, id: 'n' }).map((step) => step.title),
+    ['All notes', 'Same label'],
+  );
+  const empty = Directory.create(create({ ...example(), notes: {} }));
+  assert.deepEqual(empty.roots, []);
+  assert.deepEqual(empty.path({ view: 'library' }), []);
 });
 
 test('Body search, matching labels and collections retain distinct identities', () => {

@@ -323,13 +323,21 @@ const LibraryReader = (() => {
      */
     function renderEntity(parent, record) {
       const id = record.id;
-      parent.append(element('p', 'Entity overview', 'eyebrow'));
-      field(parent, 'Types', record.entityTypes.join(', '));
-      field(parent, 'Aliases', record.aliases.join(' · ') || 'None recorded');
+      const aliases = record.aliases.filter((alias) => alias !== record.title);
+      if (aliases.length) field(parent, 'Also known as', aliases.join(' · '));
       const group = section(parent, 'Associated notes');
+      group.classList.add('associated-index');
       paged(group, index.associated.get(id) || [], (note) => {
         const row = element('div', undefined, 'history-row');
-        row.append(recordLink(note));
+        const source = index.byId.get(note);
+        if (source?.role === 'note') {
+          const entry = LibraryDirectory.leaf(source, {
+            view: 'library',
+            folder: 'subjects',
+            group: id,
+          });
+          row.append(LibraryFolders.row(index, entry, navigate));
+        } else row.append(recordLink(note));
         return row;
       });
       const attributes = (index.claimIndex.get(id) || []).filter((c) => c.object.literal);

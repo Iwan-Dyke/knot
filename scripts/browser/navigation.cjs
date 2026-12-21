@@ -30,9 +30,11 @@ async function checkFolders({ page }) {
   await page.locator('#search-results .record-choice').first().waitFor();
   await page.locator('#knowledge-search').fill('');
   await page.locator('#search-results').waitFor({ state: 'hidden' });
-  assert.equal(await reader.getByRole('link', { name: /^Unfiled/ }).count(), 0);
-  await reader.getByRole('link', { name: /^Note kinds/ }).click();
-  await reader.getByRole('link', { name: /^Question/ }).click();
+  const tree = page.getByRole('tree', { name: 'Note folders' });
+  assert.equal(await tree.getByRole('treeitem', { name: /^Unfiled/ }).count(), 0);
+  assert.equal(await reader.locator('.note-entry').count(), 8);
+  await tree.getByRole('treeitem', { name: /^Note kinds/ }).click();
+  await tree.getByRole('treeitem', { name: /^Question/ }).click();
   const folderURL = page.url();
   const file = reader.locator('.note-entry').first();
   const noteId = new URL(await file.getAttribute('href'), folderURL).hash;
@@ -49,13 +51,13 @@ async function checkFolders({ page }) {
   assert.equal(page.url(), folderURL);
   await page.reload();
   assert.ok(await reader.locator('.note-entry').count());
-  await page.locator('#folder-path').getByRole('link', { name: 'Library folders' }).click();
-  assert.equal(await page.locator('#selection-title').innerText(), 'Library folders');
-  await reader.getByRole('link', { name: /^Subjects/ }).click();
-  await reader.getByRole('link', { name: /^Community garden project/ }).click();
+  await page.locator('#folder-path').getByRole('link', { name: 'All notes' }).click();
+  assert.equal(await page.locator('#selection-title').innerText(), 'All notes');
+  await tree.getByRole('treeitem', { name: /^Subjects/ }).click();
+  await tree.getByRole('treeitem', { name: /^Community garden project/ }).click();
   await reader.locator('.note-entry').first().click();
   assert.equal(await page.locator('#folder-path a').last().innerText(), 'Community garden project');
-  await page.locator('#folder-path').getByRole('link', { name: 'Library folders' }).click();
+  await page.locator('#folder-path').getByRole('link', { name: 'All notes' }).click();
 }
 
 /** @param {LibrarySession} session */
@@ -250,10 +252,10 @@ async function checkNarrow({ page, folder }) {
   await page.screenshot({ path: path.join(folder, 'narrow.png') });
   await page.goto(snapshot(folder, 'library') + '#view=library');
   assert.ok(await page.locator('#knowledge-search').isVisible());
-  const reader = page.locator('#reader-panel');
-  await reader.getByRole('link', { name: /^Note kinds/ }).click();
-  await reader.getByRole('link', { name: /^Question/ }).click();
-  await reader.locator('.note-entry').first().click();
+  const tree = page.getByRole('tree', { name: 'Note folders' });
+  await tree.getByRole('treeitem', { name: /^Note kinds/ }).click();
+  await tree.getByRole('treeitem', { name: /^Question/ }).click();
+  await tree.getByRole('treeitem', { name: 'An independent question' }).click();
   assert.equal(await page.locator('#selection-title').innerText(), 'An independent question');
 }
 

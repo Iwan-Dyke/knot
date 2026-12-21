@@ -49,6 +49,10 @@
     <main class="workspace">
       <aside id="navigation-panel" aria-label="Knowledge navigation">
         <label for="knowledge-search">Find a note or subject</label>
+        <svg class="library-icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10" cy="10" r="7" />
+          <path d="m15 15 6 6" />
+        </svg>
         <input
           id="knowledge-search"
           type="search"
@@ -79,6 +83,25 @@
             <button id="clear-recents">Clear recent list</button>
           </details>
         </details>
+        <div id="library-matches" hidden>
+          <div class="search-summary">
+            <span id="search-scope"></span>
+            <button id="clear-search">Clear all</button>
+          </div>
+          <div class="search-views" role="group" aria-label="Library navigation">
+            <button id="show-results" aria-controls="result-list">Results</button>
+            <button id="show-folders" aria-controls="folder-pane">Folders</button>
+          </div>
+        </div>
+        <nav id="folder-pane" aria-label="Note folders" hidden>
+          <div class="tree-heading">
+            <h2 id="folder-heading">Folders</h2>
+            <button id="locate-note" hidden>Show current</button>
+            <button id="collapse-folders">Collapse all</button>
+            <button id="view-list" aria-controls="main-panel">View list</button>
+          </div>
+          <ul id="folder-tree" role="tree" aria-label="Note folders"></ul>
+        </nav>
         <div id="result-list">
           <div class="section-heading">
             <h2 id="collection-title">All knowledge</h2>
@@ -89,13 +112,23 @@
         </div>
       </aside>
       <section id="main-panel" tabindex="-1" aria-label="Selected knowledge">
-        <nav id="folder-path" aria-label="Folder path" hidden></nav>
+        <div id="library-trail" hidden>
+          <nav id="folder-path" aria-label="Folder path"></nav>
+        </div>
         <div id="selection-bar">
           <button id="back-selection" hidden>← Back</button>
           <div>
             <nav id="graph-trail" aria-label="Recent steps" hidden></nav>
             <span id="selection-type" class="eyebrow"></span>
             <h1 id="selection-title">Explore your knowledge</h1>
+          </div>
+          <div id="index-tools" hidden>
+            <span id="index-count"></span>
+            <select id="index-order" aria-label="Sort notes">
+              <option value="title">Title A–Z</option>
+              <option value="modified">Last modified</option>
+              <option value="created">Date created</option>
+            </select>
           </div>
           <div class="button-row">
             <button id="read-selection">Read in Library</button

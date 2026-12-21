@@ -25,13 +25,23 @@
   /** @type {Navigate} */
   const navigate = (...args) => navigation.navigate(...args);
   const save = () => navigation.save();
-  const scrollPanel = () =>
-    document.body.classList.contains('folder-view')
-      ? document.querySelector('.workspace')
-      : $('main-panel');
-
-  const search = LibrarySearch.create(index, () => navigation.selection, choose, save);
-  const reader = LibraryReader.create(index, navigate, search.setCollection);
+  /** @type {NoteDirectory} */
+  let directory;
+  /** @type {FolderState} */
+  let savedFolders;
+  let listing = { query: '', order: 'title', page: 0, open: false };
+  const folders = LibraryTree.create(navigate, save);
+  const search = LibrarySearch.create(
+    index,
+    () => navigation.selection,
+    choose,
+    save,
+    folders.show,
+  );
+  const reader = LibraryReader.create(index, navigate, (...args) => {
+    search.setCollection(...args);
+    if (navigation.selection.view === 'library' && narrow.matches) setDrawer(true);
+  });
   const graph = LibraryGraph.create(index, {
     navigate,
     route: () => navigation.selection,
@@ -65,10 +75,12 @@
       graph: graph.getState(),
 
       ...search.capture(),
+      folders: folders.capture(),
+      listing: { ...listing },
       reading: selection.view === 'library' ? readingState() : reading,
       panelScroll: $('context-panel').scrollTop,
       navigationScroll: $('navigation-panel').scrollTop,
-      scrolls: { ...scrolls, [selection.view]: scrollPanel().scrollTop },
+      scrolls: { ...scrolls, [selection.view]: $('main-panel').scrollTop },
     };
   }
   /** @param {LibrarySessionState} saved */
@@ -76,6 +88,8 @@
     graph.setState(saved.graph);
 
     search.apply(saved);
+    savedFolders = saved.selection.view === 'library' ? saved.folders : undefined;
+    listing = saved.listing;
     scrolls = saved.scrolls;
     reading = saved.reading;
     panelScroll = saved.panelScroll;
@@ -106,6 +120,46 @@
   }
   const wide = matchMedia('(min-width: 1151px)');
   const narrow = matchMedia('(max-width: 700px)');
+  function placeBack() {
+    const back = $('back-selection');
+    if (navigation.selection.view === 'library' && navigation.selection.id) {
+      const target = narrow.matches ? document.querySelector('.mobile-tools') : $('library-trail');
+      if (target !== back.parentElement) target.append(back);
+    } else if (back.parentElement !== $('selection-bar')) $('selection-bar').prepend(back);
+  }
+  function focusNavigation() {
+    folders.show();
+    const row = $('folder-tree').querySelector('[tabindex="0"]');
+    if (row instanceof HTMLElement && row.clientHeight) row.focus();
+    else $('knowledge-search').focus();
+  }
+  function focusLibrary() {
+    const panel = $('main-panel');
+    if (!panel.clientHeight) return focusNavigation();
+    const title = $('selection-title');
+    title.tabIndex = -1;
+    // In a narrow reader the title scrolls away, but the graph action stays pinned.
+    const bounds = panel.getBoundingClientRect();
+    const target = [title, $('explore-selection')].find((item) => {
+      const rect = item.getBoundingClientRect();
+      return rect.height && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    });
+    (target || panel).focus({ preventScroll: true });
+  }
+  /** @param {boolean} open */
+  function setDrawer(open) {
+    const library = navigation.selection.view === 'library';
+    const indexView = library && !navigation.selection.id;
+    $('navigation-panel').classList.toggle('drawer-open', open);
+    document.body.classList.toggle('list-open', indexView && listing.open);
+    $('toggle-navigation').setAttribute('aria-expanded', String(open));
+    const label = $('toggle-navigation');
+    if (indexView) label.textContent = 'Browse folders';
+    else if (library) label.textContent = open ? 'Back to reading' : 'Browse notes';
+    else label.textContent = 'Find a record';
+    $('main-panel').inert = open && library;
+    if (open) focusNavigation();
+  }
   function placeContext() {
     const side = navigation.selection.view === 'graph' && !graph.onMap && wide.matches;
     $('return-graph').hidden = side;
@@ -126,12 +180,20 @@
   }
   wide.addEventListener('change', placeContext);
   narrow.addEventListener('change', placeContext);
+  narrow.addEventListener('change', () => {
+    if (navigation.selection.view !== 'library') return;
+    placeBack();
+    setDrawer(false);
+    folders.show();
+  });
   /** @param {LibraryRoute} selection */
   function renderHeader(selection) {
     const record = index.byId.get(selection.id),
       source = model.sources[selection.revision || selection.id];
     const library = selection.view === 'library';
+    document.body.classList.toggle('library-view', library);
     document.body.classList.toggle('reading-view', library && !!selection.id);
+    $('index-tools').hidden = !library || !!selection.id;
     document.body.classList.toggle('no-context', !record);
     $('investigation').hidden = library || !record;
     $('jump-context').textContent = library ? 'Evidence & links' : 'Connections';
@@ -140,7 +202,8 @@
     $('view-library').setAttribute('aria-pressed', String(selection.view === 'library'));
     $('graph-panel').hidden = selection.view !== 'graph';
     $('reader-panel').hidden = selection.view !== 'library';
-    $('folder-path').hidden = selection.view !== 'library' || !(selection.id || selection.folder);
+    $('library-trail').hidden = !library || !(selection.id || selection.folder);
+    placeBack();
     graph.setActive(selection.view === 'graph');
     $('selection-title').textContent =
       source?.title ||
@@ -163,15 +226,12 @@
 
   /** @param {LibraryRoute} selection */
   function renderReader(selection) {
+    directory ??= LibraryDirectory.create(index);
+    folders.render(directory, selection, savedFolders);
+    savedFolders = undefined;
     const key = JSON.stringify(selection);
     if (!selection.id || readerKey !== key) {
-      const title = LibraryFolders.render(
-        index,
-        selection,
-        navigate,
-        $('folder-path'),
-        $('reader-panel'),
-      );
+      LibraryFolders.breadcrumbs(directory.path(selection), selection, navigate);
       if (selection.id) {
         reader.render($('reader-panel'), selection.id, selection.revision, reading);
         $('reader-panel')
@@ -179,7 +239,7 @@
           .forEach((d, i) => {
             d.open = !!reading.open?.[i];
           });
-      } else $('selection-title').textContent = title;
+      } else LibraryFolders.listing(index, directory, selection, navigate, listing, save);
       readerKey = key;
     }
   }
@@ -197,10 +257,7 @@
       $('view-library').setAttribute('aria-pressed', 'false');
       return;
     }
-    if ($('navigation-panel').classList.contains('drawer-open')) {
-      $('navigation-panel').classList.remove('drawer-open');
-      $('toggle-navigation').setAttribute('aria-expanded', 'false');
-    }
+    setDrawer(false);
 
     renderHeader(selection);
     renderRecents();
@@ -219,7 +276,7 @@
       navigationScroll = undefined;
     }
     $('context-panel').scrollTop = panelScroll;
-    scrollPanel().scrollTop = scrolls[selection.view] || 0;
+    $('main-panel').scrollTop = scrolls[selection.view] || 0;
     performance.mark('knot-view-ready');
   }
   for (const view of ['graph', 'library', 'idle'])
@@ -246,16 +303,28 @@
   });
   document.querySelector('.skip').addEventListener('click', (event) => {
     event.preventDefault();
-    $('main-panel').focus();
+    if ($('main-panel').clientHeight) $('main-panel').focus();
+    else $('knowledge-search').focus();
   });
   $('clear-recents').addEventListener('click', () => {
     recent = [];
     renderRecents();
   });
+  $('view-list').addEventListener('click', () => {
+    listing.open = true;
+    setDrawer(false);
+    focusLibrary();
+    save();
+  });
   $('toggle-navigation').addEventListener('click', () => {
-    const open = $('navigation-panel').classList.toggle('drawer-open');
-    $('toggle-navigation').setAttribute('aria-expanded', String(open));
-    if (open) $('knowledge-search').focus();
+    if (document.body.classList.contains('list-open')) {
+      listing.open = false;
+      setDrawer(false);
+      focusNavigation();
+      save();
+      return;
+    }
+    setDrawer(!$('navigation-panel').classList.contains('drawer-open'));
   });
   $('navigation-panel').addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && $('navigation-panel').classList.contains('drawer-open')) {
@@ -269,17 +338,14 @@
       save();
     }
   });
-  for (const panel of [$('main-panel'), document.querySelector('.workspace')])
-    panel.addEventListener(
-      'scroll',
-      () => {
-        if (panel === scrollPanel()) {
-          scrolls[navigation.selection.view] = panel.scrollTop;
-          save();
-        }
-      },
-      { passive: true },
-    );
+  $('main-panel').addEventListener(
+    'scroll',
+    () => {
+      scrolls[navigation.selection.view] = $('main-panel').scrollTop;
+      save();
+    },
+    { passive: true },
+  );
   /**
    * @param {string} select
    * @param {string} value
@@ -327,16 +393,28 @@
     capture: state,
     apply: applyState,
     render,
+    focusLibrary,
     resetReader: () => {
       readerKey = '';
     },
     resetScroll: (view) => {
       scrolls[view] = 0;
       panelScroll = 0;
-      if (view === 'library') reading = {};
+      if (view === 'library') {
+        reading = {};
+        listing = {
+          order: listing.order,
+          query: '',
+          page: 0,
+          open: listing.open && !navigation.selection.id,
+        };
+      }
     },
     resumeReading: (saved) => {
       reading = saved.reading;
+      savedFolders = saved.folders;
+      listing = { ...saved.listing };
+      search.apply(saved);
       navigationScroll = saved.navigationScroll;
       scrolls.library = saved.scrolls.library;
     },
@@ -351,6 +429,7 @@
         if (idle.active) navigation.switchView('library');
         Object.assign(model, snapshot);
         Object.assign(index, LibraryModel.create(model));
+        directory = undefined;
         readerKey = '';
         $('library-tree').replaceChildren();
         search.tree();

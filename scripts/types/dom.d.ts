@@ -21,6 +21,7 @@ type ViewerControls = Record<
     | 'claim-theme'
     | 'editor-format'
     | 'graph-type'
+    | 'index-order'
     | 'kind-filter'
     | 'note-kind'
     | 'record-filter',
@@ -33,6 +34,7 @@ type ViewerControls = Record<
   Record<
     | 'clear-filters'
     | 'clear-focus'
+    | 'collapse-folders'
     | 'contract-focus'
     | 'editor-cancel'
     | 'editor-preview-toggle'

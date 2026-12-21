@@ -6,9 +6,13 @@ const LibrarySearch = (() => {
    * @param {()=>LibraryRoute} selectionForView
    * @param {(record:LibraryRecord)=>void} choose
    * @param {()=>void} save
+   * @param {()=>void} showTree
    */
-  function create(index, selectionForView, choose, save) {
+  function create(index, selectionForView, choose, save, showTree) {
     const model = index.model;
+    const placeholder = $('knowledge-search').placeholder;
+    let showFolders = false,
+      resultScroll = 0;
     let page = 0,
       collectionTitle = 'All knowledge';
     /** @type {Collection} */
@@ -26,6 +30,8 @@ const LibrarySearch = (() => {
         collection,
         collectionTitle,
         page,
+        showFolders,
+        resultScroll,
         branches: [...$('library-tree').querySelectorAll('details[open]')].map((d) =>
           d.getAttribute('data-branch'),
         ),
@@ -33,6 +39,9 @@ const LibrarySearch = (() => {
     }
     /** @param {SearchState} saved */
     function apply(saved) {
+      clearTimeout(queryTimer);
+      showFolders = saved.showFolders;
+      resultScroll = saved.resultScroll;
       $('knowledge-search').value = saved.query;
       $('search-options').open = saved.searchOptionsOpen;
       $('record-filter').value = saved.role;
@@ -62,7 +71,7 @@ const LibrarySearch = (() => {
             : record.entityTypes.join(' · '),
         ),
       );
-      if (excerpt) row.append(element('small', excerpt));
+      if (excerpt) row.append(element('small', excerpt, 'result-excerpt'));
       row.addEventListener('click', (event) => {
         if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
           event.preventDefault();
@@ -75,16 +84,17 @@ const LibrarySearch = (() => {
     /** @param {number} total @param {number} size */
     function renderPages(total, size) {
       if (total > size) {
-        const prev = button('Previous', () => {
-            page--;
-            renderResults();
-            save();
-          }),
-          next = button('Next', () => {
-            page++;
-            renderResults();
-            save();
-          });
+        /** @param {number} offset */
+        const change = (offset) => {
+          page += offset;
+          resultScroll = 0;
+          renderResults();
+          if (selectionForView().view === 'library')
+            $('search-results').querySelector('a')?.focus();
+          save();
+        };
+        const prev = button('Previous', () => change(-1));
+        const next = button('Next', () => change(1));
         prev.disabled = page === 0;
         next.disabled = (page + 1) * size >= total;
         $('result-pages').append(
@@ -95,16 +105,42 @@ const LibrarySearch = (() => {
       }
     }
 
+    function view() {
+      const library = selectionForView().view === 'library';
+      const folders = library && ($('library-matches').hidden || showFolders);
+      $('show-folders').setAttribute('aria-pressed', String(folders));
+      $('show-results').setAttribute('aria-pressed', String(!folders));
+      $('folder-pane').hidden = !folders;
+      $('result-list').hidden = folders;
+      if (folders) showTree();
+      else if (library) $('result-list').scrollTop = resultScroll;
+    }
+
     function renderResults() {
       const selection = selectionForView();
-      const searching =
-        $('knowledge-search').value.trim() ||
-        $('note-kind').value ||
-        $('record-filter').value !== 'all' ||
-        collection.type !== 'all' ||
-        collection.showAll;
-      $('result-list').hidden = selection.view === 'library' && !selection.id && !searching;
-      if ($('result-list').hidden) return;
+      $('knowledge-search').placeholder =
+        selection.view === 'library' ? 'Search notes & subjects' : placeholder;
+      const role = $('record-filter');
+      const scope = [
+        (collection.type !== 'all' || collection.showAll) && collectionTitle,
+        role.value !== 'all' && role.selectedOptions[0].textContent,
+        $('note-kind').value,
+      ].filter(Boolean);
+      const searching = $('knowledge-search').value.trim() || scope.length;
+      $('library-matches').hidden = selection.view !== 'library' || !searching;
+      $('search-scope').textContent = scope.join(' · ') || 'All knowledge';
+      $('collection-title').textContent = collectionTitle;
+      for (const choice of $('library-tree').querySelectorAll('button[data-collection]'))
+        choice.setAttribute(
+          'aria-current',
+          String(choice.getAttribute('data-collection') === collection.type),
+        );
+      if (!searching && selection.view === 'library') {
+        $('search-results').replaceChildren();
+        $('result-pages').replaceChildren();
+        view();
+        return;
+      }
       const results = index.search($('knowledge-search').value, {
         role: $('record-filter').value,
         kind: $('note-kind').value,
@@ -112,14 +148,9 @@ const LibrarySearch = (() => {
       });
       const size = 100;
       page = Math.min(page, Math.max(0, Math.ceil(results.length / size) - 1));
-      $('collection-title').textContent = collectionTitle;
-      for (const choice of $('library-tree').querySelectorAll('button[data-collection]'))
-        choice.setAttribute(
-          'aria-current',
-          String(choice.getAttribute('data-collection') === collection.type),
-        );
       $('result-count').textContent =
         `${results.length} ${results.length === 1 ? 'record' : 'records'}`;
+      $('show-results').textContent = 'Results (' + results.length + ')';
       $('search-results').replaceChildren();
       $('result-pages').replaceChildren();
 
@@ -131,6 +162,15 @@ const LibrarySearch = (() => {
           element('p', 'No matching records. Try another collection or search.', 'muted'),
         );
       renderPages(results.length, size);
+      view();
+    }
+
+    function changed() {
+      clearTimeout(queryTimer);
+      page = resultScroll = 0;
+      showFolders = false;
+      renderResults();
+      save();
     }
     /**
      * @param {string} type
@@ -148,9 +188,7 @@ const LibrarySearch = (() => {
             ? 'entity'
             : 'all');
       collectionTitle = title;
-      page = 0;
-      renderResults();
-      save();
+      changed();
     }
     /** @param {LibraryTheme} theme */
     function themeTypes(theme) {
@@ -247,21 +285,37 @@ const LibrarySearch = (() => {
       });
       parent.append(types);
     }
+    $('result-list').addEventListener(
+      'scroll',
+      () => {
+        if (selectionForView().view === 'library' && $('result-list').clientHeight)
+          resultScroll = $('result-list').scrollTop;
+      },
+      { passive: true },
+    );
+    for (const id of ['show-folders', 'show-results'])
+      $(id).addEventListener('click', () => {
+        showFolders = id === 'show-folders';
+        view();
+        save();
+      });
+    $('clear-search').addEventListener('click', () => {
+      $('knowledge-search').value = $('note-kind').value = '';
+      $('record-filter').value = 'all';
+      collection = { type: 'all' };
+      collectionTitle = 'All knowledge';
+      $('search-options').open = false;
+      changed();
+      $('knowledge-search').focus();
+    });
     $('knowledge-search').addEventListener('input', () => {
       clearTimeout(queryTimer);
       queryTimer = setTimeout(() => {
-        page = 0;
-        renderResults();
-        save();
+        changed();
         performance.mark('knot-search-ready');
       }, 120);
     });
-    for (const id of ['record-filter', 'note-kind'])
-      $(id).addEventListener('change', () => {
-        page = 0;
-        renderResults();
-        save();
-      });
+    for (const id of ['record-filter', 'note-kind']) $(id).addEventListener('change', changed);
 
     return { capture, apply, renderResults, tree, setCollection };
   }

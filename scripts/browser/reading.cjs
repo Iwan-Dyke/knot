@@ -20,10 +20,11 @@ async function openLongNote({ page, ids }) {
   }, ids.garden);
   await page.locator('#knowledge-search').fill('garden');
   await page.locator('#search-results .record-choice').first().waitFor();
+  await page.getByRole('button', { name: 'Folders', exact: true }).click();
+  const tree = page.getByRole('tree', { name: 'Note folders' });
+  await tree.getByRole('treeitem', { name: /^Community garden project/ }).click();
+  await tree.getByRole('treeitem', { name: 'Community garden plan' }).click();
   const reader = page.locator('#reader-panel');
-  await reader.getByRole('link', { name: /^Subjects/ }).click();
-  await reader.getByRole('link', { name: /^Community garden project/ }).click();
-  await reader.getByRole('link', { name: /^Community garden plan/ }).click();
   const note = await selection(page);
   assert.equal(note.id, ids.garden);
   assert.equal(note.group, ids.project);
@@ -128,9 +129,21 @@ async function checkMapHistory({ page, ids }) {
 async function returnToNote({ page }, note) {
   const main = page.locator('#main-panel');
   const position = () => main.evaluate((node) => node.scrollTop);
-  await page.locator('#read-selection').click();
+  await page.locator('#read-selection').press('Enter');
   assert.deepEqual(await selection(page), note);
   assert.equal(await position(), 1190);
+  assert.ok(
+    await main.evaluate((panel) => {
+      const bounds = panel.getBoundingClientRect();
+      const focus = document.activeElement.getBoundingClientRect();
+      return (
+        panel.contains(document.activeElement) &&
+        focus.top >= bounds.top &&
+        focus.bottom <= bounds.bottom
+      );
+    }),
+    'Keyboard focus stays visible at the restored reading position',
+  );
   assert.equal(await page.locator('#knowledge-search').inputValue(), 'garden');
   await page.locator('#view-idle').click();
   await page.locator('#idle-exit').click();

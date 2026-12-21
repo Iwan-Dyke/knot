@@ -38,7 +38,9 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
     assets = load_viewer_assets()
     html = (ASSETS / 'library.html').read_text()
     replacements = {
-        '/* KNOT_STYLES */': stylesheet(theme) + (ASSETS / 'library.css').read_text(),
+        '/* KNOT_STYLES */': stylesheet(theme)
+        + (ASSETS / 'library.css').read_text()
+        + (ASSETS / 'library_browse.css').read_text(),
         '/* VIS_STYLES */': assets[VIS_STYLE],
         '/* VIS_SCRIPT */': assets[VIS_SCRIPT],
         '/* GRAPH_FILTERS */': (ASSETS / 'graph_filters.js').read_text(),
@@ -52,8 +54,10 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'viewer_dom.js',
                 'library_dom.js',
                 'library_evidence.js',
-                'library_reader.js',
+                'library_directory.js',
                 'library_folders.js',
+                'library_tree.js',
+                'library_reader.js',
                 'library_search.js',
                 'library_layout.js',
                 'library_graph_style.js',

@@ -58,22 +58,41 @@ filters for review status, origin, kind, type and topic. Export-time `--graph`,
 
 ## Read in Library
 
-With no record selected, **Library** shows a search box above the note folders.
-Type to see matching records, or open a folder to browse. From any open note
-or entity, choose **Library folders** above its title. Open a theme folder, choose
-a note kind, then open a note. **Subjects** groups notes by their explicitly associated
-entities, including projects, people and concepts. **Note kinds** groups notes by
-their saved kind across the whole Library. **Unfiled** holds notes with no theme,
-associated subject or saved kind. Within a theme, **Unspecified** holds notes
-without a saved kind. A note can appear in several folders. Each folder counts
-it once, and every path opens the same note. The path above the title lets you go up a level.
-Large folders offer **Find in this folder** to filter entries by name. Browser Back,
-Forward and bookmarked folder links work in the offline export.
+Choose **Library** to keep reading the record selected in Graph. With no selection,
+Library opens the folder tree beside **All notes**. Open a note directly from its
+preview, or expand a folder to see the notes together. In the public example, try
+**Subjects → Community garden project → Community garden plan**. With a note open
+you can expand other folders while keeping your place in the text. Choose
+**Show current** to reveal the open record again. Use the path above the title to
+return to a list, or **All notes** to see every note.
+
+On a narrow screen, the tree and reader each use the full width. **View list**
+shows previews and sorting. While reading, **Browse notes** opens the tree or the
+last search. Choose another note or use **Back to reading** or Escape to resume.
+
+- **Subjects** groups notes by explicit associations with projects, people and
+  other entities. **Note kinds** groups notes by their saved kind.
+- Theme folders group their notes by kind, including **Unspecified** for notes
+  without a kind. **Unfiled** holds notes with no theme, associated subject or kind.
+- A note can appear in multiple branches. Each folder counts it once. Every
+  path opens the same record. Browser Back, Forward and bookmarked folder links
+  work offline. A direct link without a folder reveals the note under **All notes**.
+
+Tab into the tree once. Use Up and Down to move, Right to expand or enter a
+folder and Left to collapse or move to its parent. Home and End reach the first
+and last visible rows. Type the start of a name to jump among visible rows.
+Enter or Space activates a row. The asterisk key expands sibling folders.
+Use the numbered page controls for long branches. Lists with over 100 entries
+offer **Find in this folder** to filter titles. Sort notes by title, most recent
+change or creation date.
 
 The Library includes standalone and unclassified notes, overlapping theme groups,
 entity-type groups, recently created/modified notes and title/alias/body search.
 Open **Search options** for filters, recently viewed records and **More note
-collections**. In the reader, **Reading options** contains the exact source view
+collections**. Switch between **Results** and **Folders** to browse without
+clearing a search. Filters apply to results. Folders still show all included
+notes. **Clear all** resets the query and search filters. In the reader,
+**Reading options** contains the exact source view
 and text size controls. **Revision history** includes the current revision ID.
 Groups are virtual navigation paths. One note keeps one identity even when several
 themes include it. Recently viewed items stay in memory and reset on reload/close;
