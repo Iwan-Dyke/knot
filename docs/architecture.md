@@ -144,7 +144,8 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | Module | Responsibility |
 | --- | --- |
 | `interfaces/view_cli.py` | Shared launch entry point for `knot view` and `just visualise`, with explicit legacy selection |
-| `interfaces/library_server.py` | Optional owner-local loopback session, fixed authenticated routes, ordinary-note create/save and verified snapshot refresh |
+| `interfaces/library_server.py` | Optional owner-local loopback session, fixed authenticated routes, ordinary-note create/save, map preferences and verified snapshot refresh |
+| `writing/graph_priorities.py` | Dataset map preferences, per-choice conflict checks, atomic writes and projection onto included records |
 | `writing/examples.py` | Disposable synthetic datasets through the existing authoring APIs; shared by the CLI demo and tests |
 | `presentation/library_snapshot.py` | Read projection through existing note, label, provenance and review owners; current/cited bodies, history metadata and input signatures |
 | `presentation/note_records.py` | Verified current-note projection shared with the legacy viewer |
@@ -163,6 +164,9 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/library_graph_controls.js` and `library_connections.js` | Graph controls and filters, keyboard list and relationship inspector |
 | `presentation/library_map.js` and `library_map_scene.js` | Map lifecycle, camera input, previews, drawing and overview list |
 | `presentation/library_map_labels.js` | Name disambiguation, accessible record links and relationship buttons for both maps |
+| `presentation/library_clusters.js` | Shared grouping of eligible records and Live network target positions |
+| `presentation/library_map_priorities.js` and `library_map_guides.js` | Optional hub and bridge suggestions, saved overrides and label updates without layout changes |
+| `presentation/library_priority_editor.js` | Owner-only map preference controls and saves |
 | `presentation/library_map_worker.js` and `library_map_model.js` | Offline worker, stable positions, spatial index and dense connection background |
 | `presentation/library_forces.js` and `library_live.js` | Fixed-step forces, offline physics worker, drag constraints and session positions for Live network |
 | `presentation/library_map_base.js` and `library_map_gl.js` | WebGL point and line buffers, Canvas 2D fallback and context loss recovery |

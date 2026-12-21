@@ -233,6 +233,34 @@ class TestLibrary:
         assert '<script src=' not in html
         assert snapshot['manifest']['boundary'] == 'owner-local; all included content is disclosed'
 
+    def test_export_reuses_bodies_but_refreshes_map_priorities_by_stable_id(self, tmp_path):
+        from knot.presentation.library import export_library
+        from knot.writing.graph_priorities import save_priority
+
+        ids = self.example_builder()(self.root)
+        output = tmp_path / 'map.html'
+        before = export_library(self.root, output, reuse=True)
+        choices = {ids['isolated']: 'landmark', ids['project']: 'important'}
+        for record, value in {**choices, 'urn:example:absent': 'normal'}.items():
+            save_priority(self.root, record=record, value=value, expected='default')
+        save_priority(self.root, record=None, value=True, expected=False)
+        with patch('knot.presentation.library_snapshot.render_markup') as render:
+            after = export_library(self.root, output, reuse=True)
+            render.assert_not_called()
+        assert after['manifest']['fingerprint'] != before['manifest']['fingerprint']
+        assert after['graph_priorities'] == {'automatic': True, 'records': choices}
+        for key in before.keys() - {'manifest', 'graph_priorities'}:
+            assert before[key] == after[key]
+        html = output.read_text()
+        assert 'urn:example:absent' not in html
+        assert 'graph-priority' not in html
+        assert 'Save priority' not in html
+        note = after['notes'][ids['isolated']]
+        save_note(
+            self.root, ids['isolated'], 'Revised text.', title='New name', expected=note['revision']
+        )
+        assert self.snapshot()['graph_priorities'] == after['graph_priorities']
+
     def test_initial_record_is_verified_export_metadata(self, tmp_path):
         from knot.presentation.library import export_library
 

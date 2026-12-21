@@ -1,13 +1,7 @@
-/* Geometry for Live network only. This function is embedded verbatim in the
-   offline worker. Its temporary groups never become records or relationships. */
-/**
- * @param {Float32Array} positions
- * @param {Uint32Array} links
- * @param {number} halfWidth
- * @param {number} halfHeight
- */
-function planLibraryClusters(positions, links, halfWidth, halfHeight) {
-  const count = positions.length / 2;
+/* The label and physics workers share this partition of the eligible graph.
+   Temporary groups never become records or relationships. */
+/** @param {number} count @param {Uint32Array} links */
+function groupLibraryRecords(count, links) {
   // One vote per distinct neighbour, even with reciprocal or parallel edges.
   // Every original edge still contributes a spring in the force calculation.
   /** @type {Set<number>[]} */
@@ -114,9 +108,20 @@ function planLibraryClusters(positions, links, halfWidth, halfHeight) {
     return groups;
   }
 
+  return { neighbours, groups: groupByConnectivity(propagate()) };
+}
+
+/** Geometry for Live network only.
+ * @param {Float32Array} positions
+ * @param {Uint32Array} links
+ * @param {number} halfWidth
+ * @param {number} halfHeight
+ */
+function planLibraryClusters(positions, links, halfWidth, halfHeight) {
+  const count = positions.length / 2;
   /** @typedef {Point & {size:number, rx:number, ry:number, adjacent:Cluster[]}} Cluster */
   function collect() {
-    const groups = groupByConnectivity(propagate());
+    const { neighbours, groups } = groupLibraryRecords(count, links);
     /** @type {Map<number, Cluster>} */
     const clusters = new Map();
     /** @type {(Cluster|undefined)[]} */
@@ -246,4 +251,7 @@ function planLibraryClusters(positions, links, halfWidth, halfHeight) {
   }
   return guides;
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = planLibraryClusters;
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = planLibraryClusters;
+  module.exports.groupLibraryRecords = groupLibraryRecords;
+}

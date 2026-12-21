@@ -137,12 +137,38 @@ All paths below are relative to the selected dataset root.
 | `reviews/` | Identity decisions and dataset-specific review records |
 | `migration/` | Archive inventory, conversion ledgers, retained extracted text and coverage reports |
 | `organisation/` | Theme/type catalogue, theme reviews and generated-output hashes |
+| `organisation/graph-priorities.json` | Optional map label preferences, saved by the local Library |
 | `drafts/` | Local resumable authoring drafts; not committed notes |
 | `views/` | Disposable HTML exports that can be regenerated |
 
 Generated does not mean disposable. Extracted text can be cited evidence; conversion
 ledgers and output hashes protect rebuilds; supplementary graph files are not
 recreated by the importer. The in-memory query store and HTML exports are disposable.
+
+### Map priorities
+
+Use [the local viewer](viewer.md#choose-which-names-appear-first) to save these
+settings. A dataset with no file uses ordinary placement. This example enables
+automatic cluster guides and sets two illustrative overrides.
+
+```json
+{
+  "schema_version": 1,
+  "automatic": true,
+  "records": {
+    "urn:example:project": "landmark",
+    "urn:example:decision": "important"
+  }
+}
+```
+
+Keys are exact logical note or entity IDs. Use the IDs from your own dataset
+or an empty object for automatic suggestions alone. Values are `landmark`,
+`important` and `normal`. Remove a key to follow the automatic setting.
+The viewer computes suggestions when needed and saves only explicit choices.
+Records absent from the snapshot keep their choices on disk and are omitted
+from the exported settings. Include the file when backing up or syncing the
+dataset. Regenerate existing HTML to pick up changes. No RDF rebuild is needed.
 
 ## Back up and relocate
 

@@ -12,6 +12,8 @@ declare const LibraryMapLabels: typeof import('../../src/knot/presentation/libra
 declare const LibraryMapLayout: typeof import('../../src/knot/presentation/library_map_layout');
 declare const LibraryMapModel: typeof import('../../src/knot/presentation/library_map_model');
 declare const planLibraryClusters: typeof import('../../src/knot/presentation/library_clusters');
+declare const groupLibraryRecords: typeof planLibraryClusters.groupLibraryRecords;
+declare const LibraryMapPriorities: typeof import('../../src/knot/presentation/library_map_priorities');
 declare const createLibraryForces: typeof import('../../src/knot/presentation/library_forces');
 declare const LibraryExploration: typeof import('../../src/knot/presentation/library_exploration');
 declare const createLibraryMapModel: () => typeof LibraryMapModel;

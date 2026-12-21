@@ -1,4 +1,4 @@
-"""Serve the owner-local Library with explicitly enabled ordinary-note editing."""
+"""Serve the owner-local Library with ordinary-note editing and map preferences."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_s
 from knot.presentation.markup import render_markup
 from knot.presentation.styles import selected_theme
 from knot.shared.datasets import cli_data_root
+from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
 from knot.writing.notes import create_note, read_note, save_note
 
@@ -127,6 +128,26 @@ class LibraryServer(ThreadingHTTPServer):
         model['manifest']['fingerprint'] = before
         self.cached = model
         return model
+
+    def priority(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Only a record in the served snapshot can receive a saved label preference."""
+        if not isinstance(data, dict):
+            raise RequestError(400, 'Expected a map setting')
+        record = None
+        if set(data) == {'automatic', 'expected'}:
+            value = data['automatic']
+        else:
+            _fields(data, {'record', 'priority', 'expected'})
+            record = data['record']
+            model = self.cached or self.snapshot()
+            if record not in model['notes'] and record not in model['entities']:
+                raise RequestError(422, 'Select a record in this Library')
+            value = data['priority']
+        try:
+            save_priority(self.root, record=record, value=value, expected=data['expected'])
+        except PriorityConflict as error:
+            raise RequestError(409, str(error)) from error
+        return {'saved': value}
 
     def create(self, data: dict[str, Any]) -> dict[str, Any]:
         _fields(data, {'note', 'body', 'format'}, {'title', 'author', 'navigation'})
@@ -308,6 +329,8 @@ class LibraryHandler(BaseHTTPRequestHandler):
                     result = (self.server.create if route == 'api/create' else self.server.save)(
                         data
                     )
+                elif self.command == 'POST' and route == 'api/graph-priority' and not query:
+                    result = self.server.priority(data)
                 elif self.command == 'POST' and route == 'api/preview' and not query:
                     _fields(data, {'body', 'format'})
                     result = {'html': render_markup(data['body'], data['format'])}

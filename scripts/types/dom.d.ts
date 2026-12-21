@@ -3,6 +3,7 @@ type ViewerControls = Record<
   | 'animate-layout'
   | 'cross-links'
   | 'edge-labels'
+  | 'cluster-guides'
   | 'editor-author'
   | 'editor-link-search'
   | 'editor-title'

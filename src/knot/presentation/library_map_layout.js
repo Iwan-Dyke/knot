@@ -132,32 +132,65 @@ const LibraryMapLayout = (() => {
     };
   }
 
+  // The user keeps the first three places. Negative values precede retained
+  // names. A saved choice wins a tie with an automatic recommendation.
+  /** @param {MapPriority} hint @param {number} level */
+  function promotion(hint, level) {
+    if (!hint) return undefined;
+    if (hint.level === 'landmark') return hint.reason === 'saved' ? -4 : -3;
+    if (level > 0) return hint.reason === 'saved' ? -2 : -1;
+    return undefined;
+  }
+
   /**
    * @param {MapFrame} frame
    * @param {LabelOptions} options
+   * @param {number} level
    * @param {LabelLayout} [saved]
    */
-  function labelCandidates(frame, { selected, neighbours, aim, hovered }, saved) {
+  function labelCandidates(
+    frame,
+    { selected, neighbours, aim, hovered, priorities },
+    level,
+    saved,
+  ) {
     const { width, height, points, project } = frame;
     const previous = new Map(saved?.slots.map((slot, i) => [slot.id, { ...slot, order: i }]));
     /** @type {Map<string,LabelCandidate>} */
     const candidates = new Map();
+    // A crowded grid cell may normally yield just one higher-degree record.
+    // Give promoted records their own pass, bounded per tier on large maps.
+    const cellsPerTier = 16 * 12;
+    const cells = priorities?.size > 160 ? new Uint8Array(cellsPerTier * 4) : null;
     /** @param {MapMark} point */
-    function include(point) {
+    function include(point, sample = false) {
       if (!point) return false;
       const { id, rank, note } = point;
       if (candidates.has(id)) return true;
       const { x, y } = project(point);
       if (x < 11 || y < 11 || x > width - 11 || y > height - 11) return false;
+      const boost = promotion(priorities?.get(id), level);
+      if (sample && cells) {
+        const cell =
+          Math.floor((16 * x) / width) +
+          16 * Math.floor((12 * y) / height) +
+          cellsPerTier * (4 + boost);
+        if (cells[cell]) return false;
+        cells[cell] = 1;
+      }
       const old = previous.get(id);
+      // Retain the anchor, but release an old promotion when zooming out
+      // or restoring a camera after a filter or preference change.
+      const retained = old?.promoted ? undefined : old?.order;
       const priority =
         id === selected
-          ? -4
+          ? -7
           : id === aim?.id
-            ? -3
+            ? -6
             : id === hovered
-              ? -2
-              : (old?.order ??
+              ? -5
+              : (boost ??
+                retained ??
                 100 +
                   (neighbours.get(id) ?? 8) +
                   (aim ? Math.hypot(x - aim.x, y - aim.y) / 100 + (note ? 0 : 1) : 0) +
@@ -169,6 +202,11 @@ const LibraryMapLayout = (() => {
     include(points.get(aim?.id));
     include(points.get(hovered));
     for (const id of previous.keys()) include(points.get(id));
+    if (priorities?.size) {
+      for (const [id, hint] of priorities) {
+        if (hint.level === 'landmark' || level > 0) include(points.get(id), true);
+      }
+    }
     // A hub can touch almost the entire graph. Let the same spatial
     // samples identify its visible neighbours instead of sorting them all.
     if (neighbours.size <= 512) for (const id of neighbours.keys()) include(points.get(id));
@@ -308,7 +346,7 @@ const LibraryMapLayout = (() => {
     // A narrow label wraps differently. Reconsider available space on
     // resize (including history restores) without changing the camera.
     const sameSize = saved?.width === width && saved.height === height;
-    const pool = labelCandidates(frame, options, sameSize ? saved : undefined);
+    const pool = labelCandidates(frame, options, level, sameSize ? saved : undefined);
     const { candidates } = pool;
     let ranked = [...candidates.values()].sort((a, b) => a.priority - b.priority);
 
@@ -378,7 +416,11 @@ const LibraryMapLayout = (() => {
       if (chosen && (best < 10 || id === selected || id === aim?.id || id === hovered))
         shown.push(chosen);
     }
-    const slots = shown.map(({ id, anchor }) => ({ id, anchor }));
+    const slots = shown.map(({ id, anchor }) =>
+      promotion(options.priorities?.get(id), level) === undefined
+        ? { id, anchor }
+        : { id, anchor, promoted: true },
+    );
     return { shown, saved: { width, height, level, slots } };
   }
   return { view, place, levelFor, intersects, connectionDistance };

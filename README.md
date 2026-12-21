@@ -42,7 +42,9 @@ in the same sync. The [development setup](#development) includes both.
 ![KNOT showing the accepted garden claim, its quotation, caveat and pinned source](docs/graph-evidence.png)
 
 Try **Layout & motion → Live network** to drag records and see how their neighbours
-respond. Explore the [example tour](data-examples/README.md#explore-the-connected-example)
+respond. Turn on [Cluster guides](docs/viewer.md#choose-which-names-appear-first)
+to prioritise hubs and the records linking groups as you zoom.
+Explore the [example tour](data-examples/README.md#explore-the-connected-example)
 or the [viewer guide](docs/viewer.md) for search, filters, navigation and Idle.
 
 ## Try a note in a separate folder

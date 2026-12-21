@@ -170,8 +170,10 @@ claim, grant, theme-definition, identity, deletion and review actions use their
 existing workflows. JSON requests are limited to 1 MiB; use the
 CLI for larger edits. Snapshot rebuilding may take longer for large datasets.
 
-`knot view` and `knot browse` continue to generate independent read-only files. They
-carry no editing session or permission to write back to a dataset.
+This session can also [save map priorities](#choose-which-names-appear-first)
+for the selected dataset. `knot view` and `knot browse` continue to generate
+independent read-only files. They carry no editing session or permission to
+write back to a dataset.
 
 ## Follow a connection on the graph
 
@@ -236,6 +238,42 @@ and disables its toggle. The selected root stays visible. Library still searches
 and displays the included records and their evidence. Display filters grant no
 access and remove no data from the exported file.
 
+### Choose which names appear first
+
+Open **Graph → Layout & motion → Cluster guides** to try automatic priorities
+on the continuous map or in Live network. On narrow screens open **Layout**.
+Hover over a point or tab to a name to see why it has priority. Zoom in one
+step to look for records linking groups, then inspect the arrows for evidence.
+
+| Weight | When the name gets priority | Good candidates |
+| --- | --- | --- |
+| **Landmark** | From Overview onwards | A project overview, a central topic or the starting question for an investigation |
+| **Important** | From the first zoom step inwards | A linking note, a decision or a key source you want to find inside a cluster |
+| **Normal** | Ordinary placement, even if Cluster guides would promote it | A frequently linked reference that needs no special emphasis |
+
+Cluster guides gives one **Landmark** to each group with a qualifying hub.
+It picks the record with the most distinct neighbours inside that group,
+with a minimum of three. A record linked both within and outside its group
+gets **Important**. A hub that also links groups keeps **Landmark**. The
+groups come from the same connections that guide Live network. Filters can
+change these suggestions. Parallel and reciprocal links count once.
+
+To set your own weight, run `knot serve`, select a note or entity on the map,
+then open **Connections → Map priority**. Choose a level and **Save priority**.
+Your choice overrides the suggestion. Choose **Default** and save to remove
+the override. Even an isolated note can be a Landmark.
+
+In this owner session the Cluster guides switch saves immediately. Both settings
+belong to the [selected dataset](datasets.md#map-priorities) and travel with
+new exports. If someone changes the same setting, use **Refresh** to see their
+choice before saving again. In a read-only export the switch lasts until reload.
+Existing datasets start with guides off and no overrides.
+
+The map always gives first choice of space to the selection and the records
+you are zooming towards or pointing at. Names still need room to fit. Weights
+affect only which labels get that room. They leave positions, physics, filters,
+search, evidence, review status, Branch layout and Idle unchanged.
+
 ### Optional layouts
 
 **Layout & motion** offers two additional ways to arrange records. On narrow
@@ -272,7 +310,7 @@ WebGL. The same fallbacks as the continuous map apply. All eligible links
 affect the layout. Above 1,400 connections the drawing samples background
 lines, giving priority to the selected record and nearby detail. Use
 **Connections** or **Browse all connections** for the complete lists.
-The groups only guide the layout. To check what connects two records,
+Groups guide the layout and optional label priorities. To check what connects two records,
 inspect the arrow and its evidence. The underlying data remains a snapshot.
 
 ## Idle Mode

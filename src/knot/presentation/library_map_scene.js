@@ -206,6 +206,7 @@ const LibraryMapScene = (() => {
         {
           selected,
           neighbours,
+          priorities: tree.priorities,
           connections: live && filtered.adjacent,
           measure,
           aim,
@@ -470,6 +471,12 @@ const LibraryMapScene = (() => {
     if (start) schedule();
     return {
       snapshot: () => ({ camera: { ...target }, layout }),
+      relabel() {
+        layout = null;
+        for (const [id, label] of labels) LibraryMapLabels.describe(label, tree, id);
+        preview(hovered);
+        schedule();
+      },
       /** @param {string} id */
       contains(id) {
         if (!viewport || !points.has(id)) return false;

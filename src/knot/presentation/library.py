@@ -59,8 +59,10 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'library_graph_style.js',
                 'library_graph_labels.js',
                 'library_map_model.js',
-                'library_map_worker.js',
                 'library_clusters.js',
+                'library_map_priorities.js',
+                'library_map_worker.js',
+                'library_map_guides.js',
                 'library_forces.js',
                 'library_live.js',
                 'library_map_gl.js',
@@ -77,7 +79,12 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'library_navigation.js',
             )
             + (
-                ('library_editor.js', 'library_organisation.js', 'library_authoring.js')
+                (
+                    'library_editor.js',
+                    'library_organisation.js',
+                    'library_authoring.js',
+                    'library_priority_editor.js',
+                )
                 if model.get('authoring')
                 else ()
             )

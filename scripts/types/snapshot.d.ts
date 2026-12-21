@@ -110,7 +110,10 @@ type LibraryRelation = {
   themes?: LibraryTheme[];
 };
 type ViewerPalette = { colors: Record<string, string>; fonts: Record<string, string> };
+type PriorityLevel = 'normal' | 'important' | 'landmark';
+type GraphPriorities = { automatic: boolean; records: Record<string, PriorityLevel> };
 interface LibrarySnapshot {
+  graph_priorities?: GraphPriorities;
   manifest: {
     generated_at: string;
     fingerprint: string;

@@ -123,6 +123,8 @@ const LibraryLive = (() => {
       try {
         const script = new Blob(
           [
+            groupLibraryRecords.toString(),
+            '\n',
             planLibraryClusters.toString(),
             '\n',
             createLibraryForces.toString(),

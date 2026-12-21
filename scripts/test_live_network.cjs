@@ -42,11 +42,12 @@ function liveSession(page, folder, ids) {
 async function observeSimulation(page) {
   // Count actual worker replies, numeric inputs, draw calls and terminations.
   await page.addInitScript(() => {
-    window.probe = { workers: 0, replies: 0, frames: [], pending: 0, maxPending: 0 };
+    window.probe = { workers: 0, guides: 0, replies: 0, frames: [], pending: 0, maxPending: 0 };
     window.Worker = class extends Worker {
       /** @param {string|URL} url @param {WorkerOptions} [options] */
       constructor(url, options) {
         super(url, options);
+        if (options?.name === 'KNOT cluster guides') probe.guides++;
         this.addEventListener('message', ({ data }) => {
           if (data.regions) window.layout = data;
           if (!this.live) return;
@@ -284,9 +285,15 @@ async function checkEvidenceReturn({ page, ids, current, stage, state }) {
 }
 
 /** @param {LiveSession} session */
-async function checkFilterRecovery({ page, file, open, stage, state }) {
+async function checkFilterRecovery({ page, file, open, stage, state, tools }) {
   await page.goto(file('library'));
   await open();
+  await tools.click();
+  const guides = page.locator('#cluster-guides');
+  await guides.check();
+  await tools.click();
+  const hub = stage.locator('[aria-description*="Cluster hub"]').first();
+  await hub.waitFor();
   await stage.press('+');
   const all = await state();
   await page.locator('.graph-filters > summary').click();
@@ -295,6 +302,13 @@ async function checkFilterRecovery({ page, file, open, stage, state }) {
   assert.equal(await stage.count(), 0);
   assert.match(await page.locator('#map-contents').innerText(), /No records match/);
   await page.locator('#clear-filters').click();
+  assert.deepEqual(await state(), all);
+  await hub.waitFor();
+  assert.equal(await page.evaluate(() => probe.guides), 3, 'Recompute from the eligible edges');
+  await page.locator('#view-idle').click();
+  await page.locator('#idle-exit').click();
+  await hub.waitFor();
+  assert.equal(await guides.isChecked(), true);
   assert.deepEqual(await state(), all);
 }
 
@@ -331,7 +345,8 @@ async function checkSettledNames({ page, file, stage, state, open, ids }) {
 }
 
 /** @param {LiveSession} session @param {number} width */
-async function checkClusterFit({ page, file, stage, state, open, tools }, width) {
+async function checkClusterFit(session, width) {
+  const { page, file, stage, state, open, tools } = session;
   await page.setViewportSize({ width, height: width < 600 ? 800 : 900 });
   await page.goto(file('clusters'));
   await stage.locator('.map-landmark').first().waitFor();
@@ -373,6 +388,44 @@ async function checkClusterFit({ page, file, stage, state, open, tools }, width)
   assert.deepEqual(await state(), settled, 'Reopening restores the settled layout');
   assert.equal(await page.evaluate(() => probe.workers), 0);
   if (width === 1440) await checkOverviewNames({ page, stage, state });
+  await checkClusterGuides(session, width);
+}
+
+/** @param {LiveSession} session @param {number} width */
+async function checkClusterGuides({ page, stage, tools, state }, width) {
+  const before = await state();
+  const guides = page.locator('#cluster-guides');
+  const hubs = stage.locator('.map-landmark[aria-description^="Landmark · Cluster hub"]');
+  assert.equal(await page.evaluate(() => probe.guides), 0);
+  await tools.click();
+  await guides.press('Space');
+  await tools.click();
+  await hubs.first().waitFor();
+  await nextPaint(page);
+  assert.ok((await hubs.count()) >= (width < 600 ? 3 : 5));
+  assert.deepEqual(await state(), before, 'Guides preserve all positions and the settled camera');
+  await stage.focus();
+  const controls = await stage.locator('a,button').count();
+  for (let i = 0; i < controls; i++) {
+    await page.keyboard.press('Tab');
+    if (await stage.locator('[aria-description*="Cluster hub"]:focus').count()) break;
+  }
+  assert.match(await page.locator('#map-preview').innerText(), /Cluster hub linking groups/);
+  await stage.press('+');
+  await page.waitForFunction(() => knotLibrary.graph.getState().mapOpen.layout?.level === 1);
+  await tools.click();
+  await page.locator('#continuous-graph').click();
+  await hubs.first().waitFor();
+  assert.equal(await guides.isChecked(), true);
+  assert.equal(
+    await page.evaluate(() => probe.guides),
+    1,
+    'Reuse guides on zoom and layout changes',
+  );
+  await guides.uncheck();
+  await nextPaint(page);
+  assert.equal(await stage.locator('[aria-description]').count(), 0);
+  assert.equal(await page.evaluate(() => probe.workers), 0);
 }
 
 /** @param {Pick<LiveSession,'page'|'stage'|'state'>} session */
@@ -432,7 +485,7 @@ async function checkLargeNetwork({ page, folder, file, open, stage, state }) {
 }
 
 /** @param {LiveSession} session */
-async function checkCanvasFallback({ page, file, open, stage, state }) {
+async function checkCanvasFallback({ page, file, open, stage, state, tools }) {
   await blockAcceleration(page);
   await page.goto(file('demo'));
   await open();
@@ -441,6 +494,9 @@ async function checkCanvasFallback({ page, file, open, stage, state }) {
   const local = await state();
   await nextPaint(page);
   assert.notDeepEqual((await state()).positions, local.positions);
+  await tools.click();
+  await page.locator('#cluster-guides').check();
+  await stage.locator('[aria-description*="Cluster hub"]').first().waitFor();
 }
 
 /**

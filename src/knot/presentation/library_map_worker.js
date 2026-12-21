@@ -34,9 +34,15 @@ const LibraryMapWorker = (() => {
     return { nodes, endpoints };
   }
 
-  /** @param {LibraryIndex} index @param {(tree:MapTree)=>void} ready */
-  function prepare(index, ready) {
-    const { nodes, endpoints } = pack(index);
+  /**
+   * @template Input, Output
+   * @param {string} name
+   * @param {string} dependency
+   * @param {(data:Input)=>Output} calculate
+   * @param {Input} input
+   * @param {(data:Output)=>void} ready
+   */
+  function run(name, dependency, calculate, input, ready) {
     /** @type {Worker} */
     let worker;
     /** @type {string} */
@@ -47,34 +53,34 @@ const LibraryMapWorker = (() => {
       if (url) URL.revokeObjectURL(url);
       worker = url = null;
     }
-    /** @param {WorkerLayout} tree */
-    function finish(tree) {
+    /** @param {Output} result */
+    function finish(result) {
       if (cancelled) return;
       cancelled = true;
       dispose();
-      ready({ ...tree, byId: index.byId });
+      ready(result);
     }
     /** @param {Event} [event] */
     function fallback(event) {
       event?.preventDefault();
-      if (!cancelled) finish(compute({ nodes, endpoints }));
+      if (!cancelled) finish(calculate(input));
     }
     try {
       const script = new Blob(
         [
-          createLibraryMapModel.toString(),
-          '\n',
-          compute.toString(),
-          '\nself.onmessage = e => self.postMessage(compute(e.data));',
+          dependency,
+          '\nconst calculate = ',
+          calculate.toString(),
+          ';\nself.onmessage = e => self.postMessage(calculate(e.data));',
         ],
         { type: 'text/javascript' },
       );
       url = URL.createObjectURL(script);
-      worker = new Worker(url, { name: 'KNOT graph layout' });
+      worker = new Worker(url, { name });
       worker.onmessage = (e) => finish(e.data);
       worker.onerror = worker.onmessageerror = fallback;
       // Keep the small endpoint array available for the synchronous fallback.
-      worker.postMessage({ nodes, endpoints });
+      worker.postMessage(input);
     } catch {
       queueMicrotask(fallback);
     }
@@ -83,5 +89,37 @@ const LibraryMapWorker = (() => {
       dispose();
     };
   }
-  return { prepare };
+
+  /** @param {LibraryIndex} index @param {(tree:MapTree)=>void} ready */
+  function prepare(index, ready) {
+    return run(
+      'KNOT graph layout',
+      createLibraryMapModel.toString(),
+      compute,
+      pack(index),
+      (tree) => ready({ ...tree, byId: index.byId }),
+    );
+  }
+
+  /**
+   * @param {MapPoints} points
+   * @param {LibraryEdge[]} connections
+   * @param {(suggested:Map<string,PriorityReason>)=>void} ready
+   */
+  function guides(points, connections, ready) {
+    const ids = [...points.keys()];
+    const pairs = new Uint32Array(connections.length * 2);
+    connections.forEach((edge, i) => {
+      pairs[2 * i] = points.get(edge.from).index;
+      pairs[2 * i + 1] = points.get(edge.to).index;
+    });
+    return run(
+      'KNOT cluster guides',
+      groupLibraryRecords.toString(),
+      LibraryMapPriorities.automatic,
+      { count: ids.length, pairs },
+      (signals) => ready(LibraryMapPriorities.recommendations(ids, signals)),
+    );
+  }
+  return { prepare, guides };
 })();

@@ -76,6 +76,17 @@ const LibraryMapLabels = (() => {
     return detail ? title + ' (' + detail + ')' : title;
   }
 
+  /** @param {HTMLAnchorElement} link @param {NamedMap} tree @param {string} id */
+  function describe(link, tree, id) {
+    const record = tree.byId.get(id);
+    const description = tree.qualifiers.get(id) || category(record);
+    const hint = tree.priorities.get(id);
+    const priority = hint && LibraryMapPriorities.describe(hint);
+    link.title = [record.title, description, priority].filter(Boolean).join(' · ');
+    if (priority) link.setAttribute('aria-description', priority);
+    else link.removeAttribute('aria-description');
+  }
+
   /**
    * @param {HTMLElement} stage
    * @param {NamedMap} tree
@@ -104,7 +115,7 @@ const LibraryMapLabels = (() => {
         link.append(mark, element('span', record.title, 'map-name'));
         if (detail) link.append(element('small', detail));
         const description = detail || category(record);
-        link.title = record.title + ' · ' + description;
+        describe(link, tree, id);
         const kind = record.role === 'entity' && record.entityTypes.length ? 'entity, ' : '';
         link.setAttribute('aria-label', record.title + ', ' + kind + description);
         link.dataset.record = id;
@@ -198,6 +209,6 @@ const LibraryMapLabels = (() => {
     return { labels, verbs, sizes, positionLabel, verbFor, measure, verbSize, position, retire };
   }
 
-  return { category, qualifiers, name, create };
+  return { category, qualifiers, name, describe, create };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LibraryMapLabels;

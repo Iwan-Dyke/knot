@@ -17,6 +17,10 @@ type NoteSubmission = Pick<EditorNote, 'note' | 'title' | 'body'> & {
   navigation: EditorNavigation;
 } & ({ author: string | null; format: string } | { expected: string });
 type EditorReceipt = { note: string; revision: string };
+type PriorityChoice = PriorityLevel | 'default';
+type PrioritySubmission =
+  | { record: string; priority: PriorityChoice; expected: PriorityChoice }
+  | { automatic: boolean; expected: boolean };
 type EditorError = Error & { status?: number; current?: EditorNote };
 type EditorActions = {
   selection: () => LibraryRoute;

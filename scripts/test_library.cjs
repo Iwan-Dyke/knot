@@ -1,4 +1,5 @@
 require('./test_library_map.cjs');
+require('./test_library_priorities.cjs');
 require('./test_library_forces.cjs');
 require('./test_library_model.cjs');
 require('./test_library_editor.cjs');

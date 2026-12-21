@@ -26,6 +26,7 @@ from knot.retrieval_engine.evidence import _Evidence
 from knot.reviewing.state import read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
+from knot.writing.graph_priorities import GraphPriorities, graph_priorities
 from knot.writing.notes import _history, _registry
 from knot.writing.sources import add_note_sources
 from knot.writing.themes import read_catalogue
@@ -78,6 +79,7 @@ class Snapshot(TypedDict):
     themes: list[Record]
     reviews: list[Record]
     historical_claims: dict[str, Record]
+    graph_priorities: NotRequired[GraphPriorities]
     initial_search: NotRequired[str]
     initial_record: NotRequired[str]
 
@@ -392,4 +394,5 @@ def build_snapshot(
         'themes': list(themes.values()),
         'reviews': events,
         'historical_claims': historical,
+        'graph_priorities': graph_priorities(root, notes, entities),
     }

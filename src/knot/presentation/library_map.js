@@ -85,16 +85,18 @@ const LibraryMap = (() => {
       body.replaceChildren();
 
       if (edge) appendEdge(body, model, tree, edge);
-      else if (record)
+      else if (record) {
+        const hint = tree.priorities.get(record.id);
+        const type = tree.qualifiers.get(record.id) || LibraryMapLabels.category(record);
         appendRecord(
           body,
           model,
           record,
-          tree.qualifiers.get(record.id) || LibraryMapLabels.category(record),
+          hint ? type + ' · ' + LibraryMapPriorities.describe(hint) : type,
           filtered.adjacent.get(record.id)?.length || 0,
           related,
         );
-      else
+      } else
         body.append(
           element(
             'p',
@@ -136,6 +138,10 @@ const LibraryMap = (() => {
     let source;
     /** @type {ReturnType<typeof LibraryMapScene.create>} */
     let scene;
+    const guides = LibraryMapGuides.create(index, (priorities) => {
+      tree.priorities = priorities;
+      scene?.relabel();
+    });
     /** @type {LibraryRoute & {via?:string}} */
     let lastSelection;
     /** @type {MapPose} */
@@ -167,6 +173,7 @@ const LibraryMap = (() => {
       };
     }
     function stop() {
+      guides.stop();
       pending = null;
       emptyPose = null;
       scene?.stop();
@@ -190,7 +197,11 @@ const LibraryMap = (() => {
         source = index.nodes;
         tree = picked = lastSelection = null;
         cancel = LibraryMapWorker.prepare(index, (layout) => {
-          tree = { ...layout, qualifiers: LibraryMapLabels.qualifiers(layout.byId) };
+          tree = {
+            ...layout,
+            qualifiers: LibraryMapLabels.qualifiers(layout.byId),
+            priorities: new Map(),
+          };
           cancel = null;
           // A filter, a new selection, Library or Idle can supersede the
           // original request while layout runs. Mount only the latest view.
@@ -327,6 +338,7 @@ const LibraryMap = (() => {
      */
     function render(selection, filtered, inspected, saved, liveFilters) {
       const moving = !!liveFilters;
+      guides.configure();
       prepareLayout();
       const content = $('map-contents');
       if (!tree) {
@@ -358,6 +370,7 @@ const LibraryMap = (() => {
       }
       const { stage, legend } = createStage(content, moving);
       const edges = base.prepare(tree, filtered, selection.id, moving);
+      guides.prepare(base.points, filtered.connections, selection.id);
       if (base.sampled) legend.append(element('span', 'Background lines sampled'));
 
       syncSimulation(moving, pose.restored, pose.previous, filtered, liveFilters);

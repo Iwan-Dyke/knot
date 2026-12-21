@@ -143,6 +143,7 @@ not current command references; use the linked guides for today's behaviour.
 | [0063](0063-live-network-physics.md) | Run Live network physics in a worker and draw moving records with WebGL | Accepted | Implemented in Graph/Library |
 | [0064](0064-reproducible-contributor-checks.md) | Check contributions without a personal dataset | Proposed | Local checks and CI configuration |
 | [0065](0065-live-network-groups.md) | Give connected groups room in Live network | Proposed | Implemented in Live network |
+| [0066](0066-map-label-priorities.md) | Choose which names appear first on the map | Proposed | Implemented in the continuous map and Live network |
 
 ## Add or revise a decision
 

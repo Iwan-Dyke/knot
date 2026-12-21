@@ -16,6 +16,7 @@ from knot.curating.provenance import source_pin
 from knot.graph.rdf import VOCAB
 from knot.interfaces.library_server import MAX_REQUEST, LibraryServer
 from knot.reviewing.writer import decide
+from knot.writing.graph_priorities import PATH as PRIORITIES
 from knot.writing.notes import create_note, list_notes, note_history, read_note, save_note
 from knot.writing.themes import add_themes
 
@@ -147,6 +148,42 @@ class TestLibraryServer:
         assert self.request('api/create')[0] == 404
         assert self.request('api/create', method='OPTIONS')[0] == 405
         assert self.files() == before
+
+    def test_priority_is_an_owner_setting_for_an_existing_record(self, subtests):
+        route = 'api/graph-priority'
+        record = self.original['note']
+        request = {'record': record, 'priority': 'important', 'expected': 'default'}
+        files = self.files()
+        snapshot = self.request('api/snapshot')[1]
+        for headers in ({'X-Knot-Session': ''}, {'Origin': 'null'}, {'Host': 'untrusted.example'}):
+            assert self.request(route, payload=request, headers=headers)[0] == 403
+        for payload, status in [
+            ({**request, 'record': self.original['revision']}, 422),
+            ({**request, 'record': 'urn:example:absent'}, 422),
+            ({**request, 'priority': 'accepted'}, 422),
+            ({**request, 'priority': 2}, 400),
+            ({**request, 'automatic': True}, 400),
+            ({'record': record, 'priority': 'normal'}, 400),
+            ({'automatic': 1, 'expected': False}, 422),
+            ({'automatic': True, 'expected': 'false'}, 422),
+        ]:
+            with subtests.test(payload=payload):
+                assert self.request(route, payload=payload)[0] == status
+        assert self.files() == files
+        assert self.request(route, payload=request)[:2] == (200, {'saved': 'important'})
+        assert self.request(route, payload=request)[0] == 200
+        assert self.request(route, payload={**request, 'priority': 'landmark'})[0] == 409
+        assert self.request(route, payload={'automatic': True, 'expected': False})[0] == 200
+        after = self.request('api/snapshot')[1]
+        assert after['graph_priorities'] == {'automatic': True, 'records': {record: 'important'}}
+        assert after['manifest']['fingerprint'] != snapshot['manifest']['fingerprint']
+        assert after['notes'] == snapshot['notes']
+        changed = self.files()
+        assert json.loads(changed.pop(PRIORITIES)) == {
+            'schema_version': 1,
+            **after['graph_priorities'],
+        }
+        assert changed == files
 
     def test_create_retry_and_edit_preserve_identity_and_immutable_history(self):
         payload = {

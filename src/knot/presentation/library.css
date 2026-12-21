@@ -1172,6 +1172,32 @@ body.idle-active,
 #live-tools .graph-toolbar {
   padding: 0.6rem 0;
 }
+#cluster-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 650;
+}
+#cluster-options span,
+.map-priority p {
+  color: var(--muted);
+}
+.map-priority {
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.93rem;
+}
+.map-priority label {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-block: 0.65rem 0.3rem;
+}
+.map-priority p {
+  margin: 0.35rem 0;
+}
+.map-priority [role='status'] {
+  color: var(--text);
+}
 .map-tools {
   margin-left: auto;
   align-items: center;

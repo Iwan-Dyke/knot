@@ -39,6 +39,7 @@ const LibraryGraphControls = (() => {
   function mode(state, selection, onMap) {
     $('graph-panel').classList.toggle('map-mode', onMap);
     $('network-map').hidden = !onMap;
+    $('cluster-options').hidden = !onMap;
     $('depth-controls').hidden = onMap;
     $('graph-layout-controls').hidden = onMap && !state.full;
     $('cross-links').parentElement.hidden = $('graph-reset').hidden = state.full;

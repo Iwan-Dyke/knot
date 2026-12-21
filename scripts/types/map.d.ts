@@ -26,7 +26,12 @@ type MapRecordName = Pick<
   LibraryRecord,
   'id' | 'title' | 'role' | 'entityTypes' | 'kind' | 'aliases'
 >;
-type NamedMap = MapTree & { qualifiers: Map<string, string> };
+type PriorityReason = 'hub' | 'bridge' | 'hub-bridge';
+type MapPriority = { level: Exclude<PriorityLevel, 'normal'>; reason: 'saved' | PriorityReason };
+type NamedMap = MapTree & {
+  qualifiers: Map<string, string>;
+  priorities: Map<string, MapPriority>;
+};
 type EligibleGraph = ReturnType<LibraryIndex['eligible']>;
 type MapMotion = [enabled: boolean, spacing: number, selected: string | null];
 type MapItem = { record?: string; edge?: string };
@@ -62,12 +67,13 @@ type MapFrame = ReturnType<typeof LibraryMapLayout.view>;
 type LabelSize = { w: number; h: number };
 type LabelBox = { left: number; right: number; top: number; bottom: number };
 type MapAim = Point & { id?: string };
-type LabelSlot = { id: string; anchor: number };
+type LabelSlot = { id: string; anchor: number; promoted?: boolean };
 type LabelLayout = { width: number; height: number; level: number; slots: LabelSlot[] };
 type MapLabel = LabelSlot & Point & { box: LabelBox; left: number; top: number; opacity?: number };
 type LabelCandidate = Point & { id: string; priority: number; old?: LabelSlot & { order: number } };
 type LabelOptions = {
   selected: string;
+  priorities?: Map<string, MapPriority>;
   neighbours: Map<string, number>;
   measure: (ids: string[]) => Map<string, LabelSize>;
   aim?: MapAim;

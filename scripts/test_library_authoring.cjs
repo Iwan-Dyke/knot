@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { editor, fixture, withServer } = require('./browser/fixtures.cjs');
+const { checkPriorities } = require('./browser/priorities.cjs');
 const { artifacts, fail, nextPaint, snapshot, withBrowser } = require('./browser/support.cjs');
 
 /** @param {BrowserPage} tab @param {string} id @param {string | null} [revision] */
@@ -414,12 +415,24 @@ async function checkDraftCancellation({ page, folder, notes }) {
 }
 
 /** @param {EditorSession} session */
-async function checkOfflineExport({ page, folder }) {
+async function checkOfflineExport({ page, folder, ids }) {
   fixture(folder, 'offline');
   await page.goto(snapshot(folder, 'offline'));
   assert.equal(await page.locator('#new-note').isVisible(), false);
   assert.equal(await page.evaluate(() => knotLibrary.index.model.authoring), undefined);
   assert.equal(await page.evaluate(() => typeof LibraryOrganisation), 'undefined');
+  assert.equal(await page.evaluate(() => typeof LibraryPriorityEditor), 'undefined');
+  await page.evaluate((id) => knotLibrary.navigate({ view: 'graph', id }), ids.plain);
+  await page.locator('.map-stage [aria-current="true"][aria-description^="Landmark"]').waitFor();
+  assert.equal(await page.locator('.map-priority').count(), 0);
+  const toggle = page.locator('#cluster-guides');
+  await page.locator('#live-tools > summary').click();
+  assert.equal(await toggle.isChecked(), true);
+  await toggle.uncheck();
+  assert.equal(await page.evaluate(() => knotLibrary.index.model.graph_priorities.automatic), true);
+  await page.reload();
+  await page.locator('.map-stage').waitFor();
+  assert.equal(await toggle.isChecked(), true, 'Offline changes only last until reload');
 }
 
 /** @param {EditorSession} session @param {string} url */
@@ -444,6 +457,7 @@ async function checkEditor(session, url) {
   await checkOrgFormat(session);
   await checkExternalChanges(session);
   await checkDraftCancellation(session);
+  await checkPriorities(session, url);
   await checkOfflineExport(session);
 }
 

@@ -52,6 +52,7 @@ declare var release: () => void;
 declare var supportsGL: boolean;
 declare var probe: {
   workers: number;
+  guides: number;
   replies: number;
   frames: number[];
   pending: number;
