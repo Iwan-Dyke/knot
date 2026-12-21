@@ -60,6 +60,7 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'library_graph_labels.js',
                 'library_map_model.js',
                 'library_map_worker.js',
+                'library_clusters.js',
                 'library_forces.js',
                 'library_live.js',
                 'library_map_gl.js',

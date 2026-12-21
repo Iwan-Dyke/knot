@@ -3,8 +3,8 @@
 const LibraryLive = (() => {
   const stepMs = 1000 / 60;
   /** @param {SimulationInput} input @returns {Simulation} */
-  function simulation({ positions, links }) {
-    const step = createLibraryForces(positions, links);
+  function simulation({ positions, links, ...geometry }) {
+    const step = createLibraryForces(positions, links, geometry);
     return ({ spacing, pin, steps, output }) => {
       let moving;
       for (let i = 0; i < steps; i++) {
@@ -51,6 +51,8 @@ const LibraryLive = (() => {
     const stored = restorePositions(tree, list, saved);
     /** @type {Uint32Array} */
     let links;
+    /** @type {Float32Array} */
+    let seeds;
     /** @type {HTMLElement} */
     let stage;
     /** @type {()=>void} */
@@ -71,6 +73,9 @@ const LibraryLive = (() => {
       spacing = saved?.spacing ?? 100;
     const scope = JSON.stringify(filters);
     let settled = !!saved?.settled && scope === saved.scope;
+    // Resume the initial spread and cooling at the last painted step.
+    // A negative step marks completion or an explicit adjustment by the reader.
+    let openingStep = saved?.scope === scope ? saved.openingStep : 0;
     let output = new Float32Array(list.length * 2);
 
     function dispose() {
@@ -85,6 +90,14 @@ const LibraryLive = (() => {
     }
     function init() {
       if (!links) {
+        // A paused or restored worker needs the same reference for ordering
+        // clusters, even when the current positions are still in flight.
+        seeds = new Float32Array(list.length * 2);
+        for (const p of list) {
+          const seed = tree.positions.get(p.id);
+          seeds[2 * p.index] = seed.x;
+          seeds[2 * p.index + 1] = seed.y;
+        }
         links = new Uint32Array(edges.length * 2);
         edges.forEach((e, i) => {
           links[i * 2] = points.get(e.from).index;
@@ -96,7 +109,8 @@ const LibraryLive = (() => {
         positions[p.index * 2] = p.x;
         positions[p.index * 2 + 1] = p.y;
       }
-      return { positions, links };
+      const aspect = stage.clientWidth / Math.max(1, stage.clientHeight) || 1;
+      return { positions, links, seeds, aspect, openingStep };
     }
     function local() {
       dispose();
@@ -109,6 +123,8 @@ const LibraryLive = (() => {
       try {
         const script = new Blob(
           [
+            planLibraryClusters.toString(),
+            '\n',
             createLibraryForces.toString(),
             '\n',
             simulation.toString(),
@@ -149,6 +165,8 @@ const LibraryLive = (() => {
       }
       if (pin === request.pin && !dragging) pin = null;
       settled = !pending.moving && !pin && request.spacing === spacing;
+      if (settled) openingStep = -1;
+      else if (openingStep >= 0) openingStep += request.steps;
       request = pending = null;
       if (settled) {
         dispose();
@@ -186,6 +204,7 @@ const LibraryLive = (() => {
      */
     function update(active, percent, selected) {
       if (percent !== spacing) {
+        openingStep = -1;
         if (!active) {
           const centre = points.get(selected) || { x: 0, y: 0 };
           for (const p of list) {
@@ -220,6 +239,7 @@ const LibraryLive = (() => {
        * @param {number} y
        */
       drag(point, x, y) {
+        openingStep = -1;
         // Seed a sleeping solver from the pose before the first displacement.
         if (enabled && settled) start();
         point.x = x;
@@ -238,7 +258,7 @@ const LibraryLive = (() => {
           positions[p.rank * 2] = p.x;
           positions[p.rank * 2 + 1] = p.y;
         }
-        return { positions, spacing, settled, scope };
+        return { positions, spacing, settled, scope, openingStep };
       },
       home() {
         let extent = spacing / 100;

@@ -227,6 +227,18 @@ const LibraryMapScene = (() => {
       const scale = Math.log(target.radius / camera.radius);
       const easing =
         !direct && !reducedMotion.matches && (distance > 0.0005 || Math.abs(scale) > 0.0005);
+      // Reconsider names once the groups settle or Overview finishes
+      // zooming out. Keep any active pointer or keyboard target in place.
+      const refreshNames =
+        live &&
+        (settled || (!easing && scale > 0)) &&
+        points.size > 24 &&
+        target.radius >= 1 &&
+        !aim &&
+        !hovered &&
+        !pointers.size &&
+        !stage.querySelector('a:focus, button:focus');
+      if (refreshNames) layout = null;
       if (easing) {
         const alpha = 1 - Math.exp(-dt / 48);
         const radius = camera.radius * Math.exp(scale * alpha);
@@ -244,7 +256,7 @@ const LibraryMapScene = (() => {
       } else camera = { ...target };
       direct = false;
       const fading = paint(dt);
-      if (settled) moved();
+      if (settled || refreshNames) moved();
       if (easing || fading) schedule();
       else lastFrame = 0;
     }

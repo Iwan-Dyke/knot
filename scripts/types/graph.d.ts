@@ -49,7 +49,13 @@ type ConnectionList = {
   emptyMessage: (id: string) => string;
 };
 type MapCamera = Point & { radius: number };
-type LivePositions = { positions: Float32Array; spacing: number; settled: boolean; scope: string };
+type LivePositions = {
+  positions: Float32Array;
+  spacing: number;
+  settled: boolean;
+  scope: string;
+  openingStep: number;
+};
 type MapPose = {
   layout?: LabelLayout;
   id?: string;

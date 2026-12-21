@@ -98,6 +98,7 @@ def main() -> None:
         'remove-theme',
         'external-note',
         'offline',
+        'clusters',
     ):
         actions.add_parser(name)
     actions.add_parser('scale')
@@ -113,6 +114,13 @@ def main() -> None:
             print(json.dumps(library(folder)))
         case 'legacy':
             legacy(folder)
+        case 'clusters':
+            from knot.presentation.library import render_snapshot
+            from support.live_network import clustered_notes
+
+            (folder / 'clusters.html').write_text(
+                render_snapshot(clustered_notes(), visual_theme='paper')
+            )
         case 'scale':
             from library_scale_fixture import model_for
 

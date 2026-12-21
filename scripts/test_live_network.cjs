@@ -64,6 +64,9 @@ async function observeSimulation(page) {
           this.live = true;
           probe.workers++;
           probe.fields = Object.keys(data).sort();
+          probe.aspect = data.aspect;
+          probe.seeds = Array.from(data.seeds);
+          probe.openingStep = data.openingStep;
           probe.nodes = data.positions.length / 2;
           probe.edges = data.links.length / 2;
         } else if (this.live) {
@@ -112,7 +115,11 @@ async function checkWorkerMotion({ page, file, open, stage, state, moreFrames })
     );
   }
   const stats = await page.evaluate(() => window.probe);
-  assert.deepEqual(stats.fields, ['links', 'positions']);
+  assert.deepEqual(stats.fields, ['aspect', 'links', 'openingStep', 'positions', 'seeds']);
+  assert.ok(Number.isFinite(stats.aspect) && stats.aspect > 1);
+  assert.equal(stats.seeds.length, stats.output);
+  assert.ok(stats.seeds.every(Number.isFinite));
+  assert.equal(stats.openingStep, 0);
   assert.equal(stats.nodes, 14);
   assert.equal(stats.edges, 34);
   assert.equal(stats.output, 28);
@@ -122,6 +129,7 @@ async function checkWorkerMotion({ page, file, open, stage, state, moreFrames })
 
 /** @param {LiveSession} session */
 async function checkVisibilityAndPause({ page, state, toggle }) {
+  const seeds = await page.evaluate(() => probe.seeds);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -135,6 +143,12 @@ async function checkVisibilityAndPause({ page, state, toggle }) {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await page.waitForFunction(() => probe.workers === 1);
+  assert.deepEqual(
+    await page.evaluate(() => probe.seeds),
+    seeds,
+    'Resume keeps the original seeds',
+  );
+  assert.ok(await page.evaluate(() => probe.openingStep > 0), 'Resume skips the opening steps');
   await toggle.click();
   const paused = await state();
   await nextPaint(page);
@@ -283,6 +297,71 @@ async function checkFilterRecovery({ page, file, open, stage, state }) {
   assert.deepEqual(await state(), all);
 }
 
+/** @param {LiveSession} session @param {number} width */
+async function checkClusterFit({ page, file, stage, state, open, tools }, width) {
+  await page.setViewportSize({ width, height: width < 600 ? 800 : 900 });
+  await page.goto(file('clusters'));
+  await stage.locator('.map-landmark').first().waitFor();
+  await stage.press('+');
+  // The camera target changes before its first zoomed labels are painted.
+  await page.waitForFunction(() => knotLibrary.graph.getState().mapOpen.layout?.level === 1);
+  const map = () => page.evaluate(() => knotLibrary.graph.getState().mapOpen);
+  const original = await map();
+  assert.ok(original.camera.radius < 1);
+  await open();
+  await page.mouse.move(1, 1);
+  await page.waitForFunction(() => probe.replies >= 2);
+  const opening = await state();
+  await page.locator('.map-stage[data-physics="settled"]').waitFor({ timeout: 15000 });
+  const settled = await state();
+  assert.equal(settled.positions.length, 127 * 2);
+  assert.notDeepEqual(settled.positions, opening.positions);
+  assert.deepEqual(settled.camera, opening.camera);
+  assert.equal(settled.camera.radius, 1);
+  assert.ok(settled.positions.every((v) => Math.abs(v) < 1 / 0.86));
+  const stats = await page.evaluate(() => window.probe);
+  assert.equal(stats.edges, 276);
+  assert.equal(stats.workers, 0);
+  assert.equal(stats.maxPending, 1);
+  assert.ok(
+    Math.abs(stats.aspect - (await stage.evaluate((el) => el.clientWidth / el.clientHeight))) <
+      0.001,
+  );
+  const hubs = stage.locator('.map-landmark').filter({ hasText: /study$/ });
+  assert.ok((await hubs.count()) >= (width < 600 ? 3 : 5), 'Name the groups once they settle');
+
+  await tools.click();
+  await page.locator('#continuous-graph').click();
+  await tools.click();
+  await nextPaint(page);
+  assert.deepEqual(await map(), original, 'Live motion leaves the original map intact');
+  await open();
+  await nextPaint(page);
+  assert.deepEqual(await state(), settled, 'Reopening restores the settled layout');
+  assert.equal(await page.evaluate(() => probe.workers), 0);
+  if (width === 1440) await checkOverviewNames({ page, stage, state });
+}
+
+/** @param {Pick<LiveSession,'page'|'stage'|'state'>} session */
+async function checkOverviewNames({ page, stage, state }) {
+  const settled = await state();
+  await stage.getByText('Canopy study', { exact: true }).hover();
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -160);
+  await page.waitForFunction(() => knotLibrary.graph.getState().mapOpen.layout?.level >= 7);
+  await page.locator('#whole-map').click();
+  // A point that was prominent in the close-up should not keep every
+  // other group's name off the overview.
+  await page.waitForFunction(() => {
+    const layout = knotLibrary.graph.getState().mapOpen?.layout;
+    return (
+      layout?.level === 0 &&
+      layout.slots.filter(({ id }) => knotLibrary.index.byId.get(id).title.endsWith(' study'))
+        .length >= 5
+    );
+  });
+  assert.deepEqual((await state()).positions, settled.positions);
+}
+
 /** @param {LiveSession} session */
 async function checkLargeNetwork({ page, folder, file, open, stage, state }) {
   fixture(folder, 'scale');
@@ -346,6 +425,9 @@ module.exports = async function checkLiveNetwork(context, folder, ids) {
       await checkEvidenceReturn(session);
     }
     await checkFilterRecovery(session);
+    fixture(folder, 'clusters');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    for (const width of [1440, 360]) await checkClusterFit(session, width);
     await checkLargeNetwork(session);
     await checkCanvasFallback(session);
     console.log(

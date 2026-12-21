@@ -59,6 +59,9 @@ declare var probe: {
   nodes?: number;
   edges?: number;
   fields?: string[];
+  aspect?: number;
+  openingStep?: number;
+  seeds?: number[];
   output?: number;
 };
 declare var centres: [number, number][];

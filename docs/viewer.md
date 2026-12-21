@@ -240,12 +240,15 @@ screens the disclosure is called **Layout**.
   connections. **Reset branches** keeps your filters and spacing.
   **Live layout** starts motion and **Pause layout** freezes it. **Fit**
   frames the branch.
-- **Live network** starts with every eligible record in view. Linked records
-  pull towards each other and nearby records push apart. Drag a point or name
-  to move it and watch its neighbours respond. Drag the background to pan.
+- **Live network** starts with every eligible record in view. Over the first
+  few seconds, closely linked groups move apart to make room for each other.
+  Larger groups get more space. You can zoom or inspect a connection while
+  the records are moving. Drag a point or name to move it and watch its
+  neighbours respond. Drag the background to pan.
   Zoom with the wheel, pinch or + and − to reveal names, arrows and verbs.
   **Overview** or Home fits the moving network. Choose **Continuous map** to
-  return to the fixed layout.
+  return to the fixed layout at your previous zoom. Reopening a settled
+  network restores its positions.
 
 In Live network, **Pause** beside the zoom controls freezes the arrangement.
 You can still move individual records, follow names and inspect sources.
@@ -261,7 +264,8 @@ WebGL. The same fallbacks as the continuous map apply. All eligible links
 affect the layout. Above 1,400 connections the drawing samples background
 lines, giving priority to the selected record and nearby detail. Use
 **Connections** or **Browse all connections** for the complete lists.
-Only the layout moves. The underlying data remains a snapshot.
+The groups only guide the layout. To check what connects two records,
+inspect the arrow and its evidence. The underlying data remains a snapshot.
 
 ## Idle Mode
 

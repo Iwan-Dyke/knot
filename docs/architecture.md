@@ -181,6 +181,9 @@ adds manually started Idle exploration. Branch layout shares a vis-network
 instance with Idle. The continuous map and [Live network](../design_decisions/0063-live-network-physics.md)
 share WebGL and Canvas surfaces, camera input and accessible labels. Live
 network keeps moving positions separate from the fixed map coordinates.
+Its worker uses [temporary groups](../design_decisions/0065-live-network-groups.md)
+to guide the opening motion. The page retains the last painted positions
+and the progress of that motion when the worker stops.
 The physics worker stops before Idle starts. Idle has its own traversal
 and layout state. The navigation controller saves manual context through
 shell callbacks on entry and restores it on exit.

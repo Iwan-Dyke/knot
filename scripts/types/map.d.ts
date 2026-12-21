@@ -37,7 +37,12 @@ type MapActions = {
 type MapMark = Point & { id: string; rank: number; index: number; weight: number; note: boolean };
 type MapPoints = Map<string, MapMark>;
 type DragPin = Point & { index: number };
-type SimulationInput = { positions: Float32Array; links: Uint32Array };
+type SimulationGeometry = {
+  seeds: Float32Array;
+  aspect: number;
+  openingStep: number;
+};
+type SimulationInput = SimulationGeometry & { positions: Float32Array; links: Uint32Array };
 type SimulationStep = {
   spacing: number;
   pin?: DragPin | null;

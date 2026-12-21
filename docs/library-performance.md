@@ -52,10 +52,11 @@ they are not a replacement for the verified exporter tests. The smaller
 `data-examples/` fixture exercises real note creation, revisions, curation, claims,
 review corrections and provenance through existing APIs.
 
-## Live network physics — 2026-12-20
+## Live network physics — 2026-12-21
 
-[Live network](../design_decisions/0063-live-network-physics.md) runs its
-forces in an offline worker. Profile L uses all 15,000 records and 65,000
+[Live network](../design_decisions/0063-live-network-physics.md) computes
+[group positions](../design_decisions/0065-live-network-groups.md) and runs
+the forces in an offline worker. Profile L uses all 15,000 records and 65,000
 connections in the simulation. Each redraw submits every eligible point.
 The viewer samples up to 1,400 background lines, prioritising selected and
 nearby connections. Individual arrows and the complete text lists retain
@@ -64,22 +65,29 @@ their own evidence. The worker stops when motion settles.
 The Linux harness ran at 1500 × 1000 in headless Chromium 151 with WebGL
 through SwiftShader and Firefox 153 with Canvas 2D. Each profile and browser
 used 20 fresh contexts and one warm context with zero HTTP(S) requests.
-A separate drag check ran on the same host during part of the Firefox L run.
+The browsers ran one at a time.
 
 | Operation, p95 milliseconds | Chromium M | Chromium L | Firefox M | Firefox L |
 | --- | ---: | ---: | ---: | ---: |
-| Initial continuous map | 832.7 | 2,144.7 | 853.0 | 2,938.0 |
-| Switch to Live network | 73.0 | 131.0 | 198.0 | 277.0 |
-| Frame interval while zooming in Live network | 33.3 | 33.4 | 33.4 | 34.2 |
+| Initial continuous map | 828.7 | 2,555.3 | 971.0 | 2,809.0 |
+| Switch to Live network | 73.1 | 145.9 | 166.0 | 325.0 |
+| Frame interval while zooming in Live network | 33.4 | 33.4 | 33.4 | 50.5 |
 
 The switch starts with the continuous map already open. It includes automatic
 confirmation and two animation callbacks. The warm run checks that positions
 change during 90 intervals between callbacks across three inward and outward
 wheel sweeps. Callback timing measures scheduling on this host. Display
-rates and time to settle depend on the graph and device.
+rates and time to settle depend on the graph and device. The Firefox L run
+also measured 50.3 ms at p95 when zooming the fixed map. The previous
+Live network measurement on Firefox L was 34.2 ms. These short runs vary
+with scheduling and do not establish a speed improvement.
 
 Run `node scripts/test_library_browser.cjs chromium --live-only` for focused
-checks of physics, drawing, interaction and offline fallbacks.
+checks of physics, drawing, interaction and offline fallbacks. The
+[127-record fixture](../tests/support/live_network.py) has six linked
+groups and eight isolated notes. The checks exercise it at 1440 × 900
+and 360 × 800, including a return to the original map. These are browser
+viewport sizes on a desktop host.
 
 ## Whole graph and live zoom — 2026-12-20
 
