@@ -1,4 +1,4 @@
-"""Export a verified, read-only Knowledge Library and focused Graph snapshot."""
+"""Export a verified offline snapshot for Library, Graph, Questions and Idle."""
 
 from __future__ import annotations
 
@@ -40,7 +40,8 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
     replacements = {
         '/* KNOT_STYLES */': stylesheet(theme)
         + (ASSETS / 'library.css').read_text()
-        + (ASSETS / 'library_browse.css').read_text(),
+        + (ASSETS / 'library_browse.css').read_text()
+        + (ASSETS / 'library_questions.css').read_text(),
         '/* VIS_STYLES */': assets[VIS_STYLE],
         '/* VIS_SCRIPT */': assets[VIS_SCRIPT],
         '/* GRAPH_FILTERS */': (ASSETS / 'graph_filters.js').read_text(),
@@ -48,6 +49,7 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
             (ASSETS / name).read_text()
             for name in (
                 'library_exploration.js',
+                'library_question_pattern.js',
                 'library_model.js',
                 'library_idle_model.js',
                 'library_idle_scene.js',
@@ -81,6 +83,13 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'library_map.js',
                 'library_graph_controls.js',
                 'library_graph.js',
+                'library_question_model.js',
+                'library_question_files.js',
+                'library_sparql.js',
+                'library_question_picker.js',
+                'library_question_builder.js',
+                'library_question_editor.js',
+                'library_questions.js',
                 'library_idle.js',
                 'library_navigation.js',
             )

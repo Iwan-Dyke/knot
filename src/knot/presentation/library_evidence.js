@@ -9,9 +9,9 @@ const LibraryEvidence = (() => {
   function create(model, navigate, recordLink) {
     /**
      * @param {EvidencePin} pin
-     * @param {{expanded?:boolean;inline?:boolean}} [options]
+     * @param {{expanded?:boolean;inline?:boolean;highlight?:boolean}} [options]
      */
-    function citation(pin, { expanded = false, inline = false } = {}) {
+    function citation(pin, { expanded = false, inline = false, highlight = false } = {}) {
       const source = model.sources[pin.revision],
         card = inline ? element('div') : details(source?.title || pin.revision, expanded);
       card.className = inline ? 'inline-pin' : 'evidence-card';
@@ -38,7 +38,12 @@ const LibraryEvidence = (() => {
         field(provenance, 'Locator', JSON.stringify(locator));
         card.append(
           button('Open pinned source', () =>
-            navigate({ view: 'library', id: source.note || pin.revision, revision: pin.revision }),
+            navigate({
+              view: 'library',
+              id: source.note || pin.revision,
+              revision: pin.revision,
+              ...(highlight && pin.id ? { pin: pin.id } : {}),
+            }),
           ),
         );
         if (inline) {
@@ -96,6 +101,16 @@ const LibraryEvidence = (() => {
         badge(claim.lifecycle || 'Active'),
       );
       card.append(element('p', claim.rationale));
+      appendClaimFields(card, claim);
+      for (const account of claim.evidence_accounts || [])
+        field(card, 'Evidence qualification', JSON.stringify(account));
+      for (const pin of claim.evidence || []) card.append(citation(pin));
+      appendReviews(card, claim);
+      return card;
+    }
+
+    /** @param {HTMLElement} card @param {LibraryClaim} claim */
+    function appendClaimFields(card, claim) {
       card.append(recordLink(claim.subject.id));
       if (!claim.object.literal) {
         card.append(document.createTextNode(' → '), recordLink(claim.object.id));
@@ -118,15 +133,57 @@ const LibraryEvidence = (() => {
           'Theme membership',
           `${theme.label} · ${theme.status || 'Author declared'} (separate from claim review)`,
         );
-      for (const account of claim.evidence_accounts || [])
-        field(card, 'Evidence qualification', JSON.stringify(account));
-      for (const pin of claim.evidence || []) card.append(citation(pin));
-
-      appendReviews(card, claim);
-      return card;
     }
 
-    return { citation, claimCard };
+    /** @param {QuestionRow} row */
+    function answerEvidence({ claim, pins, step }) {
+      const answer = element('section', undefined, 'answer-evidence');
+      const qualification = element('p');
+      qualification.append(element('strong', 'Rationale '), claim.rationale);
+      const info = details(pins.length === 1 ? 'Claim and source details' : 'Claim details');
+      for (const account of claim.evidence_accounts || []) {
+        const note = element('p');
+        const label =
+          account.relationship === 'RepeatedAccount' ? 'Repeated account' : 'Unresolved overlap';
+        note.append(element('strong', label + ' '), account.qualification);
+        answer.append(note);
+        field(info, 'Evidence account', account.id);
+        field(info, 'Reviewer', account.reviewer);
+      }
+      for (const pin of pins) {
+        const source = model.sources[pin.revision];
+        const note = model.notes[source?.note];
+        const earlier = note && note.revision !== pin.revision;
+        const card = citation(pin, { inline: true, highlight: true });
+        const title = card.querySelector('small');
+        if (title) {
+          if (pin === pins[0] && step) title.prepend('Step ' + step + ' · ');
+          if (note) title.append(earlier ? ' · Earlier revision' : ' · Current revision');
+          if (source.author) title.append(' · ' + source.author);
+          card.prepend(title);
+        }
+        const provenance = card.querySelector('details');
+        if (pins.length === 1 && provenance) {
+          info.append(provenance);
+          card.append(info);
+        }
+        if (pin === pins[0]) card.querySelector('blockquote').after(qualification);
+        answer.append(card);
+      }
+      appendClaimFields(info, claim);
+      if (!claim.relationship_label) field(info, 'RDF predicate', claim.predicate);
+      appendReviews(info, claim);
+      if (pins.length < claim.evidence.length) {
+        const more = details('Other citations for this claim');
+        for (const pin of claim.evidence)
+          if (!pins.includes(pin)) more.append(citation(pin, { highlight: true }));
+        info.append(more);
+      }
+      if (!info.parentNode) answer.append(info);
+      return answer;
+    }
+
+    return { citation, claimCard, answerEvidence };
   }
   return { create };
 })();

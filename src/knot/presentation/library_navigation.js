@@ -8,6 +8,9 @@ const LibraryNavigation = (() => {
    * @param {LibraryRoute | null} [manual]
    */
   function transition(current, route, manual = null) {
+    const question =
+      route.view === 'questions' &&
+      (route.question || (current.view === 'idle' && manual?.question));
     if (route.view === 'idle' && current.view === 'idle')
       return { kind: 'stay', selection: { ...current } };
     if (current.view === 'idle' && route.view && route.view !== 'idle')
@@ -18,6 +21,7 @@ const LibraryNavigation = (() => {
           view: route.view,
           id: route.id ?? manual?.id ?? null,
           revision: route.revision ?? (route.view === 'library' ? manual?.revision : null) ?? null,
+          ...(question ? { question } : {}),
           ...(route.view === 'graph' && (route.map || (!route.id && manual?.map))
             ? { map: route.map || manual.map }
             : {}),
@@ -33,6 +37,8 @@ const LibraryNavigation = (() => {
         view: route.view || current.view,
         id: route.id ?? null,
         revision: route.revision || null,
+        ...(route.view === 'library' && route.revision && route.pin ? { pin: route.pin } : {}),
+        ...(question ? { question } : {}),
         ...(route.view === 'graph' && route.map ? { map: route.map } : {}),
         ...modelRoutes.folderPath(route),
       },
@@ -46,7 +52,7 @@ const LibraryNavigation = (() => {
   function create(
     index,
     graph,
-    { idle, capture, apply, render, focusLibrary, resetReader, resetScroll, resumeReading, visit },
+    { idle, capture, apply, render, focusLibrary, resetReader, resetScroll, resumeView, visit },
   ) {
     const $ = LibraryDOM.byId;
     const model = index.model;
@@ -88,6 +94,13 @@ const LibraryNavigation = (() => {
     function restoreFocus() {
       (idleFocus?.isConnected ? idleFocus : $('main-panel')).focus({ preventScroll: true });
     }
+    function focusQuestion(resume = false) {
+      const selected =
+        resume && $('question-results').querySelector('button[aria-expanded="true"]');
+      (selected instanceof HTMLElement ? selected : $('question-title')).focus({
+        preventScroll: true,
+      });
+    }
     // Only offer Back for a known in-page entry. Deep links have no assumed predecessor.
     const previousSession = () => sessions.get(history.state?.previousKey);
     $('back-selection').addEventListener('click', () => {
@@ -100,9 +113,18 @@ const LibraryNavigation = (() => {
         (selection.view === 'graph' &&
           previous.view === 'library' &&
           previous.id === selection.id) ||
-        !(selection.view === 'graph' || selection.revision || previous.view === 'graph');
+        !(
+          selection.view === 'graph' ||
+          selection.revision ||
+          previous.view === 'graph' ||
+          previous.view === 'questions'
+        );
       $('back-selection').textContent =
-        previous?.view === 'graph' && selection.view === 'library' ? '← Graph' : '← Back';
+        previous?.view === 'questions'
+          ? '← Questions'
+          : previous?.view === 'graph' && selection.view === 'library'
+            ? '← Graph'
+            : '← Back';
       const trail = $('graph-trail');
       trail.replaceChildren();
       if (selection.view === 'graph') {
@@ -123,7 +145,7 @@ const LibraryNavigation = (() => {
         }
       }
       trail.hidden = !trail.childElementCount;
-      if (selection.view !== 'idle') visit(selection.id);
+      if (selection.view !== 'idle' && selection.view !== 'questions') visit(selection.id);
       render();
       if (selection.view !== 'idle' || idle().active) return;
       let filters = idleReturn?.graph.filters || {};
@@ -190,7 +212,7 @@ const LibraryNavigation = (() => {
     }
 
     /** @param {LibraryRoute} route @param {NavigateOptions} [options] */
-    function navigate(route, { focus = false, reading } = {}) {
+    function navigate(route, { focus = false, resume } = {}) {
       const plan = transition(selection, route, idleReturn?.selection);
       if (plan.kind === 'stay') return;
       const previous = selection;
@@ -225,17 +247,20 @@ const LibraryNavigation = (() => {
 
       prepareGraph(previous, focus);
       if (
+        selection.view === 'questions' ||
         previous.revision !== selection.revision ||
+        previous.pin !== selection.pin ||
         previous.map !== selection.map ||
         previous.id !== selection.id ||
         previous.folder !== selection.folder ||
         previous.group !== selection.group
       )
         resetScroll(selection.view);
-      if (reading) resumeReading(reading);
+      if (resume) resumeView(resume);
       paint();
       save();
       if (selection.view === 'library') return focusLibrary();
+      if (selection.view === 'questions') return focusQuestion(!!resume);
       const target = /** @type {HTMLElement} */ (
         selection.view === 'idle'
           ? $('idle-toggle')
@@ -302,6 +327,7 @@ const LibraryNavigation = (() => {
       restoring = false;
       save();
       if (leavingIdle) restoreFocus();
+      else if (saved && selection.view === 'questions') focusQuestion(true);
       else if (saved && selection.view === 'library') focusLibrary();
       else if (previous.revision && selection.view === 'graph' && !$('active-relationship').hidden)
         $('active-relationship').focus({ preventScroll: true });
@@ -330,10 +356,23 @@ const LibraryNavigation = (() => {
       /** @param {string} view */
       switchView(view) {
         if (selection.view === view) return;
-        if (view === 'library' && selection.view === 'graph') {
+        const previous = previousSession();
+        // Switching back on the same record resumes its investigation. A new
+        // record or revision always starts with its own contextual question.
+        if (
+          view === 'questions' &&
+          selection.view !== 'idle' &&
+          previous?.selection.view === 'questions' &&
+          previous.selection.id === selection.id &&
+          previous.selection.revision === selection.revision
+        ) {
+          navigate(previous.selection, { resume: previous });
+          return;
+        }
+        if (view === 'library' && (selection.view === 'graph' || selection.view === 'questions')) {
           const reading = sessions.get(history.state?.readingKey);
           if (reading && reading.selection.id === selection.id) {
-            navigate(reading.selection, { reading });
+            navigate(reading.selection, { resume: reading });
             return;
           }
         }
@@ -341,7 +380,7 @@ const LibraryNavigation = (() => {
         navigate({
           view,
           id: manual?.id,
-          revision: view === 'library' ? manual?.revision : null,
+          revision: view === 'library' || view === 'questions' ? manual?.revision : null,
           ...(view === 'library' ? modelRoutes.folderPath(manual) : {}),
           ...(view === 'graph' && manual?.map ? { map: manual.map } : {}),
         });

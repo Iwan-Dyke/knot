@@ -163,6 +163,12 @@ async function checkReadingJourney(session) {
     await page.goto(url);
 
     const note = await openLongNote(session);
+    await page.locator('#view-questions').press('Enter');
+    assert.equal(await page.locator('.question-row').count(), 2);
+    await page.locator('#view-library').press('Enter');
+    assert.deepEqual(await selection(page), note);
+    assert.equal(await page.locator('#main-panel').evaluate((el) => el.scrollTop), 1190);
+    assert.equal(await page.locator('#knowledge-search').inputValue(), 'garden');
     await filterConnections(session);
     await inspectPinnedSource(session, width);
     await checkMapHistory(session);

@@ -72,8 +72,10 @@ type Neighbourhood = {
 };
 type LibraryRoute = {
   view: string;
+  question?: QuestionSpec;
   id?: string | null;
   revision?: string | null;
+  pin?: string;
   folder?: string;
   group?: string;
   map?: string;

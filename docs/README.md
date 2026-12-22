@@ -15,7 +15,7 @@ Both work without a pre-existing dataset.
 | [STRIDE status](stride-status.md) | Acceptance matrix, implemented boundaries and remaining work |
 | [Evaluation](evaluation.md) | Deterministic coverage via CLI and scoped MCP, checked question templates, requests, receipts and limits |
 | [Decision explanations](explanations.md) | Preview, explicitly review, withdraw and reuse exact source-backed wording |
-| [Viewer](viewer.md) | Graph/Library/Idle, optional local note editing, synthetic demo, visual themes and the supported legacy viewer |
+| [Viewer](viewer.md) | Library, Graph, Questions, Idle, optional local note editing, synthetic demo, visual themes and the supported legacy viewer |
 | [Reviews](reviews.md) | Assertion acceptance/correction, history and identity review |
 | [Organisation](organisation.md) | Add/import knowledge themes, type suggestions and separate theme review |
 | [Datasets](datasets.md) | Folder selection, authoritative files, backups, import and Git limitations |
@@ -63,6 +63,7 @@ launcher or package. The command families are intentionally distinct:
 | Write a curated note interactively | `knot curate` |
 | Validate/publish an assertion candidate JSON file | `just curate check FILE`, `just curate publish FILE` |
 | Open Graph and Library together | `knot view` or `just visualise`; add `example` for synthetic data |
+| Build a query and export the evidence | Use [Questions](viewer.md#build-a-query) in the viewer |
 | Create/edit ordinary notes in Library | `knot serve`; add `--no-open` to print the local session URL |
 | Export that interface without opening it | `knot browse` or `just browse` |
 | Select colours/fonts | `knot theme list`, `knot theme use NAME` |

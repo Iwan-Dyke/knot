@@ -1,4 +1,10 @@
 /* Library has a single navigation pane, shared by the index and the reader. */
+.reading-view mark.cited-passage {
+  background: var(--hover);
+  color: var(--text);
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 0.2em;
+}
 .library-view {
   --rule: color-mix(in srgb, var(--border) 65%, transparent);
   --gutter: clamp(1.3rem, 4vw, 3.2rem);

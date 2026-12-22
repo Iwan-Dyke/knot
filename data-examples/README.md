@@ -3,7 +3,7 @@
 These invented notes are part of KNOT's MIT-licensed examples. They contain no
 personal knowledge. The demo and browser tests use the same files.
 
-Open the examples directly in one browser tab with Graph and Library buttons:
+Open the examples directly in one browser tab.
 
 ```sh
 knot view example
@@ -51,6 +51,13 @@ Review events are synthetic demonstration decisions, made only in this new datas
    proposal, decision and readiness check; open the pinned sources to verify them.
 5. Read **An independent question** for the deliberately isolated case. The note
    has no saved connections. Other records on the map have no arrows to it.
+6. In **Questions**, choose **Dependencies** and select **Rainwater tank** under
+   **Object or value**. Both the project and the trial depend on it. Choose
+   **Decision paths** to follow the volunteers' decision through to the tank.
+   Each step has its own evidence. Choose **Edit in builder** to change a step.
+7. [Build a query](../docs/viewer.md#build-a-query) for a project that depends
+   on a tool and relates to a concept. Save the query and reopen it to check
+   both matches.
 
 The scenario distinguishes proposals and dependencies from completed work. It does
 not claim the trial happened or water was saved. Multiple notes in this scenario

@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src KNOT_CONNECT; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <title>KNOT · Library, Graph &amp; Idle</title>
+    <title>KNOT · Library, Graph, Questions &amp; Idle</title>
     <style>
       /* VIS_STYLES */
     </style>
@@ -22,6 +22,7 @@
       <nav aria-label="Views">
         <button id="view-library" aria-pressed="false">Library</button>
         <button id="view-graph" aria-pressed="true">Graph</button>
+        <button id="view-questions" aria-pressed="false">Questions</button>
         <button id="view-idle" aria-pressed="false">Idle</button>
       </nav>
       <div id="authoring-controls" class="button-row" hidden>
@@ -110,6 +111,12 @@
           <div id="search-results"></div>
           <div id="result-pages" class="button-row"></div>
         </div>
+      </aside>
+      <aside id="question-nav" aria-label="Questions" hidden>
+        <h2>Questions</h2>
+        <p>Find claims and check the passages behind them.</p>
+        <nav id="question-starters" aria-label="Choose a question"></nav>
+        <button id="open-question">Open a saved question</button>
       </aside>
       <section id="main-panel" tabindex="-1" aria-label="Selected knowledge">
         <div id="library-trail" hidden>
@@ -266,6 +273,41 @@
           </div>
         </div>
         <article id="reader-panel" hidden></article>
+        <section id="questions-panel" aria-labelledby="question-title" hidden>
+          <div class="question-compact">
+            <label for="question-choice">Questions</label>
+            <select id="question-choice"></select>
+          </div>
+          <div class="question-heading">
+            <div>
+              <h1 id="question-title" tabindex="-1"></h1>
+              <p id="question-description"></p>
+            </div>
+            <div class="question-actions">
+              <button id="question-refine" aria-controls="question-fields" aria-expanded="false">Refine</button>
+              <button id="show-sparql" aria-haspopup="dialog">
+                <svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" />
+                </svg>
+                SPARQL
+              </button>
+              <button id="export-question" aria-haspopup="dialog">
+                <svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" />
+                </svg>
+                Save &amp; export
+              </button>
+            </div>
+          </div>
+          <div id="question-builder" role="group" aria-label="Query conditions" hidden></div>
+          <div class="question-summary">
+            <span id="question-count" role="status"></span>
+            <button id="question-edit" hidden>Edit in builder</button>
+            <button id="question-clear" hidden>Clear filters</button>
+          </div>
+          <div id="question-fields" class="question-grid" role="group" aria-label="Refine the question"></div>
+          <div id="question-results" aria-label="Matching claims" role="region"></div>
+        </section>
       </section>
       <aside id="context-panel" aria-label="Context and evidence">
         <div id="investigation">
@@ -344,6 +386,34 @@
       </div>
       <p id="idle-snapshot" class="metadata"></p>
     </section>
+    <input id="question-file" type="file" accept=".rq,.sparql" hidden />
+    <dialog id="question-picker" class="question-dialog" aria-labelledby="picker-title">
+      <div class="question-dialog-title">
+        <h2 id="picker-title"></h2>
+        <button aria-label="Close" type="button">×</button>
+      </div>
+      <div id="picker-content"></div>
+    </dialog>
+    <dialog id="question-query" class="question-dialog" aria-labelledby="query-title">
+      <div class="question-dialog-title">
+        <h2 id="query-title">SPARQL</h2>
+        <button aria-label="Close" type="button">×</button>
+      </div>
+      <p id="query-help"></p>
+      <textarea id="query-text" rows="14" aria-label="SPARQL SELECT query" spellcheck="false"
+        autocomplete="off" autocapitalize="off"></textarea>
+      <div class="button-row">
+        <button id="query-run" hidden>Run SELECT</button>
+        <button id="query-download">Save .rq</button>
+        <button id="query-open">Open .rq</button>
+        <button id="query-reset" hidden>Restore generated query</button>
+      </div>
+      <div class="query-summary">
+        <span id="query-status" role="status"></span>
+        <button id="query-csv" hidden>Download displayed CSV</button>
+      </div>
+      <div id="query-output" role="region" aria-label="SELECT results"></div>
+    </dialog>
     <dialog id="note-editor" aria-labelledby="editor-heading">
       <h2 id="editor-heading">New note</h2>
       <p id="editor-attribution" class="metadata"></p>

@@ -15,9 +15,10 @@ type NoteRevision = {
   reason?: string;
 };
 type EvidencePin = {
+  id?: string;
   revision: string;
   quote: string;
-  locator?: { startLine?: number; characterOffset?: number };
+  locator?: { startLine?: number | string; characterOffset?: number | string };
   start_line?: number;
   character_offset?: number;
 };
@@ -79,7 +80,12 @@ type LibraryClaim = ClaimDetails & {
   };
   kind: string;
   themes: LibraryTheme[];
-  evidence_accounts?: unknown[];
+  evidence_accounts?: {
+    id: string;
+    relationship: string;
+    qualification: string;
+    reviewer: string;
+  }[];
   classification?: Classification;
 };
 type HistoricalClaim = ClaimDetails & {
@@ -128,6 +134,7 @@ interface LibrarySnapshot {
   notes: Record<string, LibraryNote>;
   entities: Record<string, LibraryEntity>;
   claims: Record<string, LibraryClaim>;
+  query_types?: Record<string, string[]>;
   relations: LibraryRelation[];
   sources: Record<string, LibrarySource>;
   bodies: Record<string, { text: string; html: Record<string, string> }>;

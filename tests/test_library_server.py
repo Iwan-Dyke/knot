@@ -98,6 +98,36 @@ class TestLibraryServer:
         assert 'Access-Control-Allow-Origin' not in headers
         assert self.files() == before
 
+    def test_query_is_owner_only_read_only_and_requires_current_inputs(self):
+        before = self.files()
+        fingerprint = self.server.snapshot()['manifest']['fingerprint']
+        query = (
+            'SELECT ?s WHERE { GRAPH <urn:knot:notes> { ?s <urn:knot:vocab:currentRevision> ?r } }'
+        )
+        body = {'query': query, 'expected': fingerprint}
+        assert self.request('api/query')[0] == 404
+        for headers in ({'Origin': 'null'}, {'X-Knot-Session': 'wrong'}):
+            assert self.request('api/query', payload=body, headers=headers)[0] == 403
+        status, result, headers = self.request('api/query', payload=body)
+        assert status == 200
+        assert headers['Cache-Control'] == 'no-store'
+        assert result['rows'] == [[{'type': 'iri', 'value': self.original['note']}]]
+        for invalid in ('INSERT DATA {}', 'SELECT * WHERE { SERVICE ?url {} }'):
+            assert self.request('api/query', payload={**body, 'query': invalid})[0] == 422
+        assert self.request('api/query', payload={**body, 'root': 'elsewhere'})[0] == 400
+        assert self.files() == before
+        create_note(self.root, 'External edit.')
+        assert self.request('api/query', payload=body)[0] == 409
+
+    def test_changes_during_a_query_discard_the_returned_rows(self):
+        with patch(
+            'knot.interfaces.library_server.input_signature', side_effect=['first', 'second']
+        ):
+            body = {'query': 'SELECT (42 AS ?value) WHERE {}', 'expected': 'first'}
+            status, result, _ = self.request('api/query', payload=body)
+        assert status == 409
+        assert 'rows' not in result
+
     def test_host_origin_session_and_fetch_metadata_are_checked_before_writes(self, subtests):
         data = {
             'note': 'urn:knot:note:' + str(uuid4()),

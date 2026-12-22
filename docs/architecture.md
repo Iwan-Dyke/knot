@@ -16,6 +16,8 @@ flowchart LR
     Q --> V[Verified offline snapshot]
     V --> G[Graph with continuous zoom]
     V --> L[Knowledge Library]
+    V --> A[Guided questions and evidence]
+    Q --> S[Owner-local SELECT preview]
     V --> I[Ambient Idle exploration]
 ```
 
@@ -36,7 +38,7 @@ All implementation paths are under `src/knot/`.
 | `retrieval_engine/` | Retrieval coordination, graph/text search, discovery, selection and response budgets |
 | `evaluation/` | Typed coverage rule, scoped views, input manifests, deterministic receipts and CLI |
 | `interfaces/` | CLI adapters, terminal authoring/curation workflows, MCP and source access grants |
-| `presentation/` | Verified offline snapshots, Library/Graph renderers and legacy viewer |
+| `presentation/` | Verified offline snapshots, Library, Graph, Questions, Idle and the legacy viewer |
 | `diagnostics/` | Integrity/quality diagnostics and benchmark interfaces |
 | `shared/` | Dataset/configuration resolution, hashing, atomic JSON writes, text extraction and vocabulary values |
 | `_compat/` | Historical import and module-command aliases |
@@ -143,12 +145,16 @@ entry and reveals details continuously. `knot view` and `just visualise` open th
 The snapshot builder checks input signatures before and after verification and
 publishes the completed HTML atomically; this is not a whole-dataset transaction.
 
+[ADR 0070](../design_decisions/0070-viewer-questions.md) adds Questions. Guided
+answers use the same claims and pins as the reader. A separate, explicitly
+requested SELECT preview in `knot serve` uses the CLI's read projection.
+
 ### Library and Graph module boundaries
 
 | Module | Responsibility |
 | --- | --- |
 | `interfaces/view_cli.py` | Shared launch entry point for `knot view` and `just visualise`, with explicit legacy selection |
-| `interfaces/library_server.py` | Optional owner-local loopback session, fixed authenticated routes, ordinary-note create/save, map preferences and verified snapshot refresh |
+| `interfaces/library_server.py` | Owner-local loopback session, fixed authenticated routes, ordinary-note create/save, map preferences, SELECT previews and verified snapshot refresh |
 | `writing/graph_priorities.py` | Dataset map preferences, per-choice conflict checks, atomic writes and projection onto included records |
 | `writing/examples.py` | Disposable synthetic datasets through the existing authoring APIs; shared by the CLI demo and tests |
 | `presentation/library_snapshot.py` | Read projection through existing note, label, provenance and review owners; current/cited bodies, history metadata and input signatures |
@@ -163,6 +169,11 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 | `presentation/viewer.js` and `viewer_inspector.js` | Legacy PyVis controls, selection and evidence |
 | `presentation/library_model.js` and `library_exploration.js` | Canonical indexes, search, virtual membership, routes and bounded traversal |
 | `presentation/library_dom.js` | Library links, details and pagination |
+| `presentation/library_question_model.js` and `library_sparql.js` | Guided matches over the snapshot and equivalent portable SELECT queries |
+| `presentation/library_question_pattern.js` and `library_question_builder.js` | Connected conditions, direction, shared endpoints, feasible choices and the visual query builder |
+| `presentation/library_questions.js` and `library_question_picker.js` | Question navigation, term choices, results and inline evidence |
+| `presentation/library_question_editor.js` and `library_question_files.js` | Explicit query execution, saved questions and local answer downloads |
+| `presentation/library_query.py` | Time and size limits for owner-local read-only SELECT previews |
 | `presentation/library_search.js` | Search results, filters and collection selection |
 | `presentation/library_directory.js` | Virtual paths and shared note identities for the [Library tree](../design_decisions/0067-library-folder-tree.md) |
 | `presentation/library_tree.js` | Paged branches, keyboard navigation and revealing the current record |

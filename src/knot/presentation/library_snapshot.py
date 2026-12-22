@@ -33,7 +33,7 @@ from knot.reviewing.state import read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
 from knot.writing.graph_priorities import GraphPriorities, graph_priorities
-from knot.writing.notes import _history, _registry
+from knot.writing.notes import CURRENT, _history, _registry
 from knot.writing.sources import add_note_sources
 from knot.writing.themes import read_catalogue
 
@@ -85,6 +85,7 @@ class Snapshot(TypedDict):
     themes: list[Record]
     reviews: list[Record]
     historical_claims: dict[str, Record]
+    query_types: NotRequired[dict[str, list[str]]]
     graph_priorities: NotRequired[GraphPriorities]
     theme_folders: NotRequired[dict[str, list[ThemeFolder]]]
     initial_search: NotRequired[str]
@@ -201,6 +202,28 @@ def _review_history(
     return events, historical
 
 
+def _query_types(store: Store, claims: list[Record]) -> dict[str, list[str]]:
+    """Keep type filters aligned with the named graphs in downloaded SELECTs."""
+    endpoints = {
+        term['id']
+        for claim in claims
+        for term in (claim['subject'], claim['object'])
+        if not term.get('literal')
+    }
+    types: dict[str, set[str]] = {}
+    allowed = {VOCAB + kind for kind in TYPES | {'Note'}}
+    for graph in (META, NamedNode(CURRENT)):
+        for quad in store.quads_for_pattern(None, NamedNode(RDF_TYPE), None, graph):
+            if (
+                isinstance(quad.subject, NamedNode)
+                and quad.subject.value in endpoints
+                and isinstance(quad.object, NamedNode)
+                and quad.object.value in allowed
+            ):
+                types.setdefault(quad.subject.value, set()).add(local_name(quad.object.value))
+    return {key: sorted(names) for key, names in types.items()}
+
+
 def build_snapshot(
     root: str | Path, *, previous_bodies: dict[str, Record] | None = None
 ) -> Snapshot:
@@ -208,6 +231,7 @@ def build_snapshot(
     store = load_store(root / 'graph', allow_empty=True)
     bindings = {source.value: target.value for source, target in identity_bindings(store).items()}
     records = entries(store)
+    query_types = _query_types(store, records)
     labels = _labels(store, records)
     add_note_sources(root, store, store, labels)
     # Label overlays also apply to associated entities without active claims. Use
@@ -400,6 +424,7 @@ def build_snapshot(
         'bodies': index.bodies,
         'sources': index.sources,
         'claims': claims,
+        'query_types': query_types,
         'relations': relations,
         'themes': list(themes.values()),
         'reviews': events,

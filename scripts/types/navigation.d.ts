@@ -31,6 +31,7 @@ type FolderState = {
 type IndexState = { query: string; order: string; page: number; open: boolean };
 type LibrarySessionState = SearchState & {
   selection: LibraryRoute;
+  questions?: QuestionState;
   folders?: FolderState;
   listing: IndexState;
   graph: GraphState;
@@ -41,7 +42,7 @@ type LibrarySessionState = SearchState & {
   scrolls: Record<string, number>;
   previousKey?: number;
 };
-type NavigateOptions = { focus?: boolean; reading?: LibrarySessionState };
+type NavigateOptions = { focus?: boolean; resume?: LibrarySessionState };
 type NavigationActions = {
   idle: () => IdleController;
   capture: (includeRecents?: boolean) => LibrarySessionState;
@@ -50,7 +51,7 @@ type NavigationActions = {
   focusLibrary: () => void;
   resetReader: () => void;
   resetScroll: (view: string) => void;
-  resumeReading: (saved: LibrarySessionState) => void;
+  resumeView: (saved: LibrarySessionState) => void;
   visit: (id: string) => void;
 };
 type LibraryNavigationController = ReturnType<typeof LibraryNavigation.create>;

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { editor, fixture, withServer } = require('./browser/fixtures.cjs');
 const { checkPriorities } = require('./browser/priorities.cjs');
+const { checkQueryEditor } = require('./browser/questions.cjs');
 const { artifacts, fail, nextPaint, snapshot, withBrowser } = require('./browser/support.cjs');
 
 /** @param {BrowserPage} tab @param {string} id @param {string | null} [revision] */
@@ -448,6 +449,7 @@ async function checkOfflineExport({ page, folder, ids }) {
 async function checkEditor(session, url) {
   const { page, context } = session;
   await page.goto(url);
+  await checkQueryEditor(session);
   await checkOriginalBytes(session);
   const note = await createLinkedNote(session);
   await reviseLinkedNote(session, note);

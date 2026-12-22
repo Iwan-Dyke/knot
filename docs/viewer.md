@@ -16,8 +16,8 @@ knot view example
 knot view --data-root /path/to/dataset --output /tmp/knowledge.html --visual-theme paper
 ```
 
-`knot view` and `just visualise` generate and open one browser tab containing all three
-views. The **Library**, **Graph** and **Idle** buttons switch within that tab. Use `--no-open`
+`knot view` and `just visualise` generate and open one browser tab. The **Library**,
+**Graph**, **Questions** and **Idle** buttons switch within that tab. Use `--no-open`
 to generate without launching a browser. `knot browse` and `just browse` retain
 export-only defaults, with `--open` available explicitly.
 
@@ -152,6 +152,102 @@ other records or an open source. Graph filters stay in place between views and
 do not limit Library evidence or grant access.
 Offline exports are read-only. Use the optional local Library below to edit ordinary
 notes; source-backed curation and claim review use the CLI or authorised MCP workflows.
+
+## Ask questions
+
+Use **Questions** to find exactly which claims match a question and read the
+passages behind them. Try `knot view example`, then choose **Questions → Shared
+passages**. Two claims cite one sentence in an earlier revision. Select each row
+to compare its rationale, review status and origin. **Open pinned source** opens
+that revision in Library and highlights the quotation when its recorded location
+matches the text. **← Questions** or browser Back restores the row and scroll
+position.
+
+Entering from a selected entity shows claims where it appears on either side.
+Entering from a note shows claims citing it, including earlier revisions.
+Starting from a pinned revision restricts the citations to that version.
+Without a selection, **Build a query** opens with all eligible claims.
+
+### Build a query
+
+Try asking which projects depend on a tool and also relate to a concept.
+
+1. In the garden example, choose **Questions → Build a query**. Set **Any
+   subject** to **Any Project**, **Any relationship** to **depends on** and
+   **Any object or value** to **Any Tool**. Results update after each choice.
+2. Choose **Add condition**. Under **Continue from**, select **Start · Community
+   garden project**. Choose **Outgoing → relates to**. Set **Any result** to
+   **Any Concept**. This checks both conditions on the same project.
+3. Compare the two matches. Both depend on the rainwater tank, but the two
+   claims about water conservation have different review decisions. Select
+   a step to see its quotation and rationale.
+
+To follow a chain instead, continue from the result of an earlier step.
+Choose **Incoming** to work backwards. The answer always shows the original
+direction of the claim. You can also open **Dependencies** or **Decision paths**
+and choose **Edit in builder** to start from a working query.
+
+Each of up to six steps must match. Pick a declared type or search for an
+exact name, alias, identifier or value. The choices reflect the matching
+claims. **Review & origin** applies to every step and keeps the review
+decision separate from whether a claim is explicit or inferred. Select a
+relationship to change it. Removing a step also removes steps that depend
+on it, after confirmation. Switching to a preset keeps the query in this
+tab. Choose **Build a query** to return, or **Start over** to clear it.
+Browser Back undoes one change.
+
+### Start from a question
+
+Use the column headings to narrow a preset. **Clear filters** keeps that
+question. On a narrow screen, use the **Questions** menu to switch questions,
+**Refine** for preset filters and **Hide query** to make room for answers.
+
+| Question | What counts |
+| --- | --- |
+| Build a query | Active, source-backed Accepted and Unreviewed claims, including literal values |
+| Dependencies | A subject pointing to the thing it depends on |
+| Decision paths | A decision maker, their decision, its subject and that subject's dependency. Review and origin filters apply to all three steps |
+| Shared passages | Distinct claims citing the same revision, character offset and quotation. Filters narrow the claims shown after checking for sharing |
+| Earlier revisions | Citations of a note version older than its current revision |
+
+Claims can have several citations. Shared wording alone does not establish
+independent corroboration. Check the source and any evidence qualifications.
+**Claim and source details** includes identifiers, hashes and available review
+history. Navigation links stay separate. Graph filters and Library search
+do not change the answers. Display filters grant no access.
+
+### Save or export
+
+**Save & export** saves the question as a SPARQL `.rq` file. Use **Open a saved
+question** to rerun it on a new snapshot. The file includes the guided settings
+in a comment. Editing the query opens it as text for inspection. A link such as
+`#view=questions&ask=shared` also opens a guided question.
+
+Export answers from all pages as a Markdown report, CSV or JSON. The exports
+keep one entry per matching citation and preserve the steps of each match.
+CSV protects formula-like cells with a leading apostrophe. Use JSON for exact
+values. For multi-step questions the viewer shows and exports up to 500
+complete matches and flags incomplete results. The builder still considers
+all eligible claims when suggesting choices. Narrow the question or run
+the saved query with `just query FILE.rq` for the full set.
+Keep exports, question files and links private. They can contain identifiers,
+values and source text.
+
+### Inspect or edit SPARQL
+
+**SPARQL** shows the SELECT corresponding to the current question. Guided
+questions work entirely offline using the verified snapshot. For a custom
+SELECT, save a `.rq` file and run `just query FILE.rq` from the checkout against
+the intended dataset, or start [`knot serve`](#write-notes-in-the-local-library)
+and choose **Run SELECT**. Review files from other people before running them.
+
+The local preview reads the selected dataset's RDF, including named graphs
+outside the guided claim list. It runs only on request and displays a separate
+table. The preview accepts up to 64 KiB of query text and 64 columns. It stops
+after 15 seconds and limits rows to 250 or 2 MiB of results. Use UTF-8 text.
+The preview blocks updates, Unicode escape sequences and any occurrence of
+`SERVICE`, even in comments or identifiers, to prevent remote queries.
+If the dataset has changed, refresh the viewer first.
 
 ## Write notes in the local Library
 
@@ -407,7 +503,7 @@ You can still move individual records, follow names and inspect sources.
 **Resume** enables the forces again. Movement settles on its own. Dragging a
 record or changing **Node spacing** wakes the layout. Spacing also works when
 paused. Branch and Live network keep separate positions and motion settings.
-Opening Library, entering Idle or hiding the tab stops the simulation.
+The simulation stops when you switch to Library, Questions or Idle, or hide the tab.
 Branch starts paused, as does Live network with reduced motion.
 
 Live network asks for confirmation above 100 records. The viewer runs the

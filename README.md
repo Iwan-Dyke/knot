@@ -38,6 +38,12 @@ in the same sync. The [development setup](#development) includes both.
    conservation. The caveat explains why that does not establish any water savings.
 3. Choose **Open pinned source** to see the exact passage, then **Back** to return
    to the connection. In **Library**, read *Why the trial is still a proposal*.
+4. In [**Questions**](docs/viewer.md#ask-questions), choose **Shared passages**.
+   Compare the two readings of the same sentence, then save the question as
+   SPARQL or download the answers with their citations.
+5. Choose **Decision paths → Edit in builder**. Follow the decision from
+   the volunteers to the tank, or [build your own query](docs/viewer.md#build-a-query)
+   by adding a condition to any step.
 
 ![KNOT showing the accepted garden claim, its quotation, caveat and pinned source](docs/graph-evidence.png)
 

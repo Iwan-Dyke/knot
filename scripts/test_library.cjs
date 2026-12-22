@@ -2,6 +2,7 @@ require('./test_library_map.cjs');
 require('./test_library_priorities.cjs');
 require('./test_library_forces.cjs');
 require('./test_library_model.cjs');
+require('./test_library_questions.cjs');
 require('./test_library_editor.cjs');
 const assert = require('node:assert/strict');
 const { create, route } = require('../src/knot/presentation/library_model.js');

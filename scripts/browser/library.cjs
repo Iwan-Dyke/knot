@@ -7,6 +7,7 @@ const checkContinuousGraph = require('../test_continuous_graph.cjs');
 const { checkGraphNotes } = require('./graph_notes.cjs');
 const { checkGraphFocus } = require('./graph_focus.cjs');
 const { checkReadingJourney } = require('./reading.cjs');
+const { checkQuestions } = require('./questions.cjs');
 const { checkTree } = require('./folders.cjs');
 const { checkThemeFolders } = require('./theme_folders.cjs');
 const { checkDenseFocus } = require('./dense.cjs');
@@ -18,6 +19,7 @@ const viewport = { width: 1500, height: 1000 };
 /** @param {LibrarySession} session @param {(session: LibrarySession) => Promise<void>} checkIdle */
 async function runJourneys(session, checkIdle) {
   const { context, page, folder, ids, assertClean } = session;
+  if (process.argv.includes('--questions-only')) return checkQuestions(session);
   if (process.argv.includes('--live-only')) {
     await checkLiveNetwork(context, folder, ids);
     return;
@@ -39,6 +41,7 @@ async function runJourneys(session, checkIdle) {
     await checkTree(session);
     await checkThemeFolders(session);
     await checkReadingJourney(session);
+    await checkQuestions(session);
     assertClean();
     if (process.argv.includes('--reading-only')) return;
     await page.setViewportSize(viewport);
@@ -67,7 +70,11 @@ async function runLibrary(checkIdle) {
   await withBrowser(process.argv[2] || 'chromium', { viewport }, (session) =>
     runJourneys({ ...session, folder, ids }, checkIdle),
   );
-  const scope = process.argv.includes('--idle-only') ? 'Idle' : 'Graph/Library';
+  const scope = process.argv.includes('--idle-only')
+    ? 'Idle'
+    : process.argv.includes('--questions-only')
+      ? 'Questions'
+      : 'Graph/Library/Questions';
   console.log('Offline ' + scope + ' browser checks passed. Artifacts: ' + folder);
 }
 

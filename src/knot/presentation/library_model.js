@@ -3,6 +3,7 @@ const LibraryModel = (() => {
   const commonJS = typeof module !== 'undefined' && module.exports;
   const searchText = commonJS ? require('./graph_filters.js').entitySearchText : entitySearchText;
   const exploration = commonJS ? require('./library_exploration.js') : LibraryExploration;
+  const patterns = commonJS ? require('./library_question_pattern.js') : LibraryQuestionPattern;
 
   /**
    * @template T
@@ -257,9 +258,17 @@ const LibraryModel = (() => {
   function route(hash, initialRecord = null) {
     const params = new URLSearchParams(hash.replace(/^#/, ''));
     return {
-      view: ['library', 'idle'].includes(params.get('view')) ? params.get('view') : 'graph',
+      view: ['library', 'idle', 'questions'].includes(params.get('view'))
+        ? params.get('view')
+        : 'graph',
       id: hash ? params.get('id') : initialRecord,
       revision: params.get('revision'),
+      ...(params.get('view') === 'library' && params.get('revision') && params.get('pin')
+        ? { pin: params.get('pin') }
+        : {}),
+      ...(params.get('view') === 'questions' && params.get('ask')
+        ? { question: questionParams(params) }
+        : {}),
       ...(params.get('view') === 'graph' && params.get('map') ? { map: params.get('map') } : {}),
       ...folderPath({
         view: params.get('view'),
@@ -275,12 +284,45 @@ const LibraryModel = (() => {
     return { folder: selection.folder, ...(selection.group ? { group: selection.group } : {}) };
   }
 
+  /** @param {URLSearchParams} params @returns {QuestionSpec} */
+  function questionParams(params) {
+    const fields = ['subject', 'predicate', 'object', 'review', 'origin'];
+    const steps = params.has('steps') && patterns.decode(params.get('steps'));
+    if (params.has('steps') && (!steps || params.get('ask') !== 'claims'))
+      return { ask: 'invalid' };
+    return {
+      ask: params.get('ask'),
+      ...Object.fromEntries(
+        fields.filter((key) => params.get(key)).map((key) => [key, params.get(key)]),
+      ),
+      ...(steps ? { steps } : {}),
+    };
+  }
+
   /** @param {LibraryRoute} selection */
   function hash(selection) {
     const params = new URLSearchParams({ view: selection.view });
     if (selection.id) params.set('id', selection.id);
     if (selection.view === 'graph' && selection.map) params.set('map', selection.map);
     if (selection.revision) params.set('revision', selection.revision);
+    if (selection.view === 'library' && selection.revision && selection.pin)
+      params.set('pin', selection.pin);
+    if (selection.view === 'questions' && selection.question) {
+      // Keep the same saved SELECT even if filters were chosen in a different order.
+      const fields = /** @type {const} */ ([
+        'ask',
+        'subject',
+        'predicate',
+        'object',
+        'review',
+        'origin',
+      ]);
+      for (const key of fields) {
+        const value = selection.question[key];
+        if (value) params.set(key, value);
+      }
+      if (selection.question.steps) params.set('steps', JSON.stringify(selection.question.steps));
+    }
     for (const [key, value] of Object.entries(folderPath(selection))) params.set(key, value);
     return '#' + params;
   }

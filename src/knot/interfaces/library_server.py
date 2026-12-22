@@ -1,4 +1,4 @@
-"""Serve the owner-local Library with ordinary-note editing and map preferences."""
+"""Serve the owner-local viewer with note editing, map preferences and SELECT previews."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from uuid import UUID
 
 from knot.presentation.browser import open_url
 from knot.presentation.library import render_snapshot
+from knot.presentation.library_query import preview
 from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
 from knot.presentation.markup import render_markup
 from knot.presentation.styles import selected_theme
@@ -148,6 +149,16 @@ class LibraryServer(ThreadingHTTPServer):
         except PriorityConflict as error:
             raise RequestError(409, str(error)) from error
         return {'saved': value}
+
+    def query(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Read the same local RDF projection as just query, against the displayed version."""
+        _fields(data, {'query', 'expected'})
+        if data['expected'] != input_signature(self.root):
+            raise RequestError(409, 'The dataset changed. Refresh before running this query.')
+        result = preview(self.root, data['query'])
+        if data['expected'] != input_signature(self.root):
+            raise RequestError(409, 'The dataset changed during the query. Refresh and retry.')
+        return result
 
     def create(self, data: dict[str, Any]) -> dict[str, Any]:
         _fields(data, {'note', 'body', 'format'}, {'title', 'author', 'navigation'})
@@ -331,6 +342,8 @@ class LibraryHandler(BaseHTTPRequestHandler):
                     )
                 elif self.command == 'POST' and route == 'api/graph-priority' and not query:
                     result = self.server.priority(data)
+                elif self.command == 'POST' and route == 'api/query' and not query:
+                    result = self.server.query(data)
                 elif self.command == 'POST' and route == 'api/preview' and not query:
                     _fields(data, {'body', 'format'})
                     result = {'html': render_markup(data['body'], data['format'])}

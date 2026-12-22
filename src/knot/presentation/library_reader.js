@@ -2,20 +2,42 @@
 const LibraryReader = (() => {
   const { element, button, details, section, field, badge, local, date, link, paged } = LibraryDOM;
 
+  /** @param {string} text @param {EvidencePin} [pin] */
+  function exactSource(text, pin) {
+    const pre = element('pre', undefined, 'source-text');
+    // Evidence locators count Unicode characters. DOM text offsets count UTF-16 units.
+    const offset = Number(pin?.locator?.characterOffset ?? pin?.character_offset);
+    if (pin && Number.isSafeInteger(offset) && offset >= 0) {
+      let start = 0;
+      for (let i = 0; i < offset && start < text.length; i++)
+        start += text.codePointAt(start) > 0xffff ? 2 : 1;
+      if (text.startsWith(pin.quote, start)) {
+        pre.append(
+          text.slice(0, start),
+          element('mark', pin.quote, 'cited-passage'),
+          text.slice(start + pin.quote.length),
+        );
+        return pre;
+      }
+    }
+    pre.textContent = text;
+    return pre;
+  }
+
   /**
    * Both views use the same allowlisted snapshot markup and literal source fallback.
    * @param {LibrarySnapshot['bodies'][string]} body
    * @param {LibrarySource | LibraryNote} source
    * @param {Navigate} navigate
    * @param {string} [prefix]
+   * @param {EvidencePin} [pin]
    */
-  function createBody(body, source, navigate, prefix = '') {
+  function createBody(body, source, navigate, prefix = '', pin) {
     const article = element('div', undefined, 'note-body');
     const draw = (raw = false) => {
       article.dataset.raw = String(raw);
       article.replaceChildren();
-      if (raw || !body.html?.[source.format])
-        article.append(element('pre', body.text, 'source-text'));
+      if (raw || !body.html?.[source.format]) article.append(exactSource(body.text, pin));
       else {
         article.innerHTML = body.html[source.format];
         // The hidden Library and the graph can hold the same formatted note.
@@ -57,7 +79,11 @@ const LibraryReader = (() => {
     const recordLink = (id, view = 'library') =>
       link(index.byId.get(id) || { id, title: 'Not included: ' + id }, view, navigate);
 
-    const { citation, claimCard } = LibraryEvidence.create(model, navigate, recordLink);
+    const { citation, claimCard, answerEvidence } = LibraryEvidence.create(
+      model,
+      navigate,
+      recordLink,
+    );
     /** @param {HTMLElement} parent @param {string} id */
     function appendNavigation(parent, id) {
       /** @type {[string,LibraryRelation[],(edge:LibraryRelation)=>string][]} */
@@ -207,8 +233,9 @@ const LibraryReader = (() => {
      * @param {HTMLElement} parent
      * @param {LibrarySource | LibraryNote} source
      * @param {ReadingOptions} settings
+     * @param {EvidencePin} [pin]
      */
-    function content(parent, source, settings) {
+    function content(parent, source, settings, pin) {
       const body = model.bodies[source.body];
       if (!body) {
         parent.append(
@@ -217,7 +244,7 @@ const LibraryReader = (() => {
         return;
       }
       const toolbar = element('div', undefined, 'button-row');
-      const { article, draw } = createBody(body, source, navigate);
+      const { article, draw } = createBody(body, source, navigate, '', pin);
       article.classList.add('reader-content');
       toolbar.append(
         button('Formatted', () => draw()),
@@ -238,7 +265,7 @@ const LibraryReader = (() => {
       options.append(toolbar);
       parent.append(options, article);
       if (settings.size) article.style.fontSize = settings.size;
-      draw(settings.raw);
+      draw(settings.raw ?? !!pin);
     }
     /**
      * @param {HTMLElement} parent
@@ -276,7 +303,14 @@ const LibraryReader = (() => {
       parent.append(pin);
       if (record?.role === 'note' && record.revision !== revision)
         parent.append(button('Read current note', () => navigate({ view: 'library', id })));
-      content(parent, source, settings);
+      let cited;
+      if (settings.pin) {
+        for (const claim of Object.values(model.claims)) {
+          cited = claim.evidence.find((p) => p.id === settings.pin && p.revision === revision);
+          if (cited) break;
+        }
+      }
+      content(parent, source, settings, cited);
       for (const pin of source.derivation?.sources || []) parent.append(citation(pin));
     }
 
@@ -385,7 +419,7 @@ const LibraryReader = (() => {
       if (record.role === 'note') renderNote(parent, record, settings);
       else renderEntity(parent, record);
     }
-    return { render, renderContext, citation, claimCard };
+    return { render, renderContext, citation, claimCard, answerEvidence };
   }
   return { create, createBody };
 })();

@@ -5,6 +5,10 @@ declare const initialFilters: typeof import('../../src/knot/presentation/graph_f
 declare const entitySearchText: typeof import('../../src/knot/presentation/graph_filters').entitySearchText;
 declare const matchesSearch: typeof import('../../src/knot/presentation/graph_filters').matchesSearch;
 declare const LibraryModel: typeof import('../../src/knot/presentation/library_model');
+declare const LibraryQuestionModel: typeof import('../../src/knot/presentation/library_question_model');
+declare const LibraryQuestionPattern: typeof import('../../src/knot/presentation/library_question_pattern');
+declare const LibraryQuestionFiles: typeof import('../../src/knot/presentation/library_question_files');
+declare const LibrarySparql: typeof import('../../src/knot/presentation/library_sparql');
 declare const LibraryDirectory: typeof import('../../src/knot/presentation/library_directory');
 declare const LibraryNavigation: typeof import('../../src/knot/presentation/library_navigation');
 declare const LibraryLayout: typeof import('../../src/knot/presentation/library_layout');

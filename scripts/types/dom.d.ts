@@ -56,6 +56,12 @@ type ViewerControls = Record<
     | 'show-neighbours',
     HTMLButtonElement
   > & {
+    'question-choice': HTMLSelectElement;
+    'question-file': HTMLInputElement;
+    'question-query': HTMLDialogElement;
+    'question-picker': HTMLDialogElement;
+    'query-text': HTMLTextAreaElement;
+    'query-run': HTMLButtonElement;
     'editor-organisation-fields': HTMLFieldSetElement;
     'note-editor': HTMLDialogElement;
     'editor-body': HTMLTextAreaElement;
@@ -63,11 +69,8 @@ type ViewerControls = Record<
 type ViewerElement<K extends string> = K extends keyof ViewerControls
   ? ViewerControls[K]
   : HTMLElement;
-type ReadingOptions = { size?: string; raw?: boolean; open?: boolean[] };
-type Navigate = (
-  route: LibraryRoute,
-  options?: { focus?: boolean; reading?: LibrarySessionState },
-) => void;
+type ReadingOptions = { size?: string; raw?: boolean; open?: boolean[]; pin?: string };
+type Navigate = (route: LibraryRoute, options?: NavigateOptions) => void;
 type SelectCollection = (
   type: string,
   id: string | null,
