@@ -23,7 +23,7 @@ class Reporter(Protocol):
 
 READ_ERRORS = (ValueError, OSError, SyntaxError, TypeError, KeyError)
 REPORT_VERSION = 1
-RULESET_VERSION = 'continuous-curation-v1'
+RULESET_VERSION = 'continuous-curation-v2'
 
 
 def _classification(severity: str, code: str) -> tuple[str, str]:
@@ -35,7 +35,12 @@ def _classification(severity: str, code: str) -> tuple[str, str]:
         return 'metadata_completeness', 'informational'
     if code in {'shared_source_bytes', 'repeated_source_span'}:
         return 'source_dependence', 'review'
-    if code in {'conversational_note', 'missing_derivation', 'unsupported_curated_association'}:
+    if code in {
+        'conversational_note',
+        'missing_derivation',
+        'unsupported_curated_association',
+        'note_caption_lapsed',
+    }:
         return 'note_curation', 'editorial'
     if code in {
         'decision_subject_needs_review',

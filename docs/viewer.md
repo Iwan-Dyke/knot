@@ -306,6 +306,13 @@ Saving a new revision leaves the previous revision's captions behind. Review
 the new navigation and supply fresh wording where useful. If a caption is
 absent, ambiguous or invalid, the viewer uses the usual relationship wording.
 
+`just quality` counts current note links and associations and how many have a
+usable caption. The editorial warning `note_caption_lapsed` identifies a target
+whose caption is missing or unusable after an edit, if an earlier revision's
+caption is still available. The check compares destinations, even when links
+move. New relationships and notes that never used captions need no wording.
+The check never copies previous wording or changes the saved note.
+
 ### Keyboard and selection
 
 Tab through names and verbs. Enter follows a name or inspects a relationship.

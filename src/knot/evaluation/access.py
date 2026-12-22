@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pyoxigraph import Literal, NamedNode, Store
+from pyoxigraph import CanonicalizationAlgorithm, Dataset, Literal, NamedNode, Store
 
 from knot.curating.evidence_accounts import _validate_group
 from knot.evaluation.snapshot import Snapshot, canonical_hash, implementation
@@ -156,9 +156,14 @@ def load_view(root: Path, scope: AccessScope) -> View:
         term_value(quad.object): outputs.get(term_value(quad.object))
         for quad in projected.quads_for_pattern(None, NamedNode(VOCAB + 'textPath'), None, META)
     }
+    # Blank-node labels are local to each parse. Compare the complete visible
+    # dataset up to renaming, including any sharing across named graphs. Keep
+    # the original granted view intact for evidence reads.
+    comparable = Dataset(projected)
+    comparable.canonicalize(CanonicalizationAlgorithm.RDFC_1_0)
     signature = canonical_hash(
         {
-            'graph': sorted(map(str, projected)),
+            'graph': sorted(map(str, comparable)),
             'reviews': events,
             'classifications': [
                 {key: r[key] for key in ('id', 'kind', 'classification')} for r in records

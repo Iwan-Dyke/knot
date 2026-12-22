@@ -254,7 +254,10 @@ canonical JSON of the receipt before that field is added. Equal inputs produce
 equal receipts; no time-dependent metadata is inserted.
 
 Metadata membership and hashes are checked before and after evaluation; scoped
-calls rebuild and compare the granted view. Verified sources are checked again
+calls rebuild and compare the granted view. The view hash uses RDF dataset
+canonicalisation (RDFC-1.0) so a parser can assign different blank node labels
+without changing the hash. Changes to visible values, shared nodes or graph
+membership still affect the hash. Verified sources are checked again
 before returning. A new accessible assertion or review changes the manifest even
 if it was not a previous witness. This detects changes across the
 read window; it is not a transaction or protection against an uncooperative writer

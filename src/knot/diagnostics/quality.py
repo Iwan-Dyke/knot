@@ -16,6 +16,7 @@ from knot.curating.evidence_accounts import annotate_accounts
 from knot.curating.provenance import validate_sources
 from knot.curating.rules import ACTOR_TYPES as ACTOR_TYPES
 from knot.curating.rules import SPECIFIC_TYPES as SPECIFIC_TYPES
+from knot.diagnostics.captions import audit_captions
 from knot.diagnostics.graph_audit import GraphAudit, SetsById, audit_graph
 from knot.diagnostics.names import NameAudit, audit_names, audit_semantics
 from knot.diagnostics.names import name_warnings as name_warnings
@@ -385,6 +386,7 @@ def audit(root: str | Path) -> Report:
     quotes = _audit_evidence(root, graph, notes, counts, report)
     names = audit_semantics(root, graph, quotes, counts, report)
     _audit_associations(graph, notes, names, report)
+    audit_captions(graph.store, notes.revisions, notes.current, names.bindings, counts, report)
     audit_names(graph, notes.current, names, counts, report)
     counts['errors'] = len(result['errors'])
     counts['warnings'] = len(result['warnings'])
