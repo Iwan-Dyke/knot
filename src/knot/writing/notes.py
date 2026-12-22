@@ -94,7 +94,7 @@ def _entity_ids(entities: object) -> list[str]:
     return sorted(set(entities))
 
 
-def _entity_view(root: str | Path) -> _EntityView:
+def _entity_view(root: str | Path, *, current: list[Note] | None = None) -> _EntityView:
     from knot.graph.query import identity_bindings, load_store
     from knot.shared.vocabulary import TYPES
 
@@ -124,7 +124,7 @@ def _entity_view(root: str | Path) -> _EntityView:
                 known.add(quad.object)
     known.update(
         NamedNode(e['id'])
-        for n in list_notes(root)
+        for n in (list_notes(root) if current is None else current)
         for e in n.get('navigation', {}).get('declarations', [])
     )
     return bindings, known

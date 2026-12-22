@@ -178,10 +178,15 @@ Historical label and timestamp notices are informational. These diagnostics are 
 an owner decision queue or a knowledge-quality score. Output must be outside the
 data root and must not overwrite its baseline.
 
-An audit reuses its entity view and verified source reader within that run, while
-checking every committed note revision and derivation pin. It does not retain a
-cache between runs or change source, review or access records. Large histories
-still take longer; let the command finish before interpreting its report.
+Each run verifies the manifests and body hashes of every committed note revision.
+The audit builds one in-memory evidence view from those histories, including
+uncited edits. It checks each citation and derivation pin against its exact
+source. Profiles can reuse verified text within the same view, but each quotation
+and offset is checked separately.
+
+`--baseline` compares findings after the full audit. No cache survives the run.
+This matters when a source changes under an unchanged note or a review changes
+which claims are active. The audit leaves source, review and access records intact.
 
 The [continuous curation standard](../design_decisions/0030-continuous-knowledge-curation.md)
 defines what is enforced, what is advisory and what requires human judgement.

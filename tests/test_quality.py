@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -34,12 +35,17 @@ class TestQuality:
         assert quality_data.files() == before
 
     def test_audit_preserves_accepted_reviews_and_all_files(self, quality_data):
+        from knot.reviewing import state
+
         quality_data.claim()
         decide(
             quality_data.root, 'urn:claim', 'accept', reviewer='Owner', reason='Checked original.'
         )
         before = quality_data.files()
-        result = audit(quality_data.root)
+        with patch.object(state, 'managed_path', wraps=state.managed_path) as paths:
+            result = audit(quality_data.root)
+        assert sum(str(call.args[1]).endswith('.trig') for call in paths.call_args_list) == 1
+        assert result['counts']['review_events'] == 1
         assert result['errors'] == []
         assert result['counts']['assertions'] == 1
         assert result['counts']['statuses'] == {'Accepted': 1}
@@ -182,6 +188,64 @@ class TestQuality:
         assert result['counts']['verified_citations'] == 1
         assert result['counts']['native_revisions'] == 2
 
+    @pytest.mark.parametrize('field', ['body_sha256', 'body_path'])
+    def test_conflicting_historical_registration_is_not_repaired_by_projection(
+        self, quality_data, field
+    ):
+        first = create_note(quality_data.root, 'A chose B.')
+        current = save_note(
+            quality_data.root, first['note'], 'A chose C.', expected=first['revision']
+        )
+        quality_data.claim(native={**first, field: current[field]})
+        before = quality_data.files()
+        report = audit(quality_data.root)
+        assert {'invalid_native_source', 'invalid_source_snapshot', 'invalid_citation'} <= (
+            quality_data.codes(report)
+        )
+        assert report['counts']['verified_citations'] == 0
+        assert quality_data.files() == before
+
+    def test_partial_registration_conflict_preserves_already_checked_sources(self, quality_data):
+        # Choose the first historical selection in the audit's stable revision order.
+        history = [create_note(quality_data.root, 'A chose B.')]
+        for i in range(4):
+            previous = history[-1]
+            history.append(
+                save_note(
+                    quality_data.root, previous['note'], f'Edit {i}.', expected=previous['revision']
+                )
+            )
+        old = sorted(saved['revision'] for saved in history[:-1])
+        data = Dataset()
+        data.add(old[0], VOCAB + 'sha256', '0' * 64, literal=True)
+        quality_data.write_graph(data)
+        result = audit(quality_data.root)
+        assert [(e['code'], e['record']) for e in result['errors']] == [
+            *(('invalid_native_source', revision) for revision in old[1:]),
+            ('invalid_source_snapshot', old[0]),
+        ]
+
+    def test_each_audit_checks_historical_bytes_even_with_unchanged_size_and_time(
+        self, quality_data
+    ):
+        first = create_note(quality_data.root, 'A chose B.')
+        save_note(quality_data.root, first['note'], 'A chose C.', expected=first['revision'])
+        quality_data.curate(first)
+        quality_data.claim(native=first)
+        path = quality_data.root / first['body_path']
+        initial = audit(quality_data.root)
+        assert initial['errors'] == []
+        assert initial['counts']['verified_citations'] == 1
+        stat = path.stat()
+        path.write_bytes(b'A chose X.')
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        changed = audit(quality_data.root)
+        assert {'invalid_note_history', 'invalid_derivation', 'invalid_citation'} <= (
+            quality_data.codes(changed)
+        )
+        path.write_bytes(first['body'].encode())
+        assert audit(quality_data.root) == initial
+
     def test_corrupt_native_ancestry_and_derivation_are_errors(self, quality_data):
         original = create_note(quality_data.root, 'Original account.')
         pin = source_pin(quality_data.root, original['revision'], original['body'], 0)
@@ -201,6 +265,42 @@ class TestQuality:
         result = audit(quality_data.root)
         assert 'invalid_note_history' in quality_data.codes(result)
         assert 'invalid_derivation' in quality_data.codes(result)
+
+    def test_broken_historical_input_does_not_block_other_revisions(self, quality_data):
+        from knot.writing import sources
+
+        root = quality_data.root
+        lost = create_note(root, 'An earlier account.')
+        good = create_note(root, 'A chose B.')
+        old = quality_data.curate(lost)
+        save_note(
+            root,
+            old['note'],
+            'A later account.',
+            expected=old['revision'],
+            agent='Test',
+            derivation={
+                **old['derivation'],
+                'sources': [source_pin(root, good['revision'], good['body'], 0)],
+            },
+        )
+        quality_data.claim(native=good)
+        for i in range(4):
+            good = save_note(root, good['note'], f'Edit {i}.', expected=good['revision'])
+        path = root / 'notes/registry.json'
+        registry = json.loads(path.read_bytes())
+        del registry['notes'][lost['note']]
+        del registry['history'][lost['note']]
+        path.write_text(json.dumps(registry))
+        with patch.object(sources, '_load_projection', wraps=sources._load_projection) as loads:
+            result = audit(root)
+        assert [(e['code'], e['record']) for e in result['errors']] == [
+            ('invalid_native_source', old['revision']),
+            ('invalid_derivation', old['revision']),
+        ]
+        assert result['counts']['current_valid_curated_notes'] == 1
+        assert result['counts']['verified_citations'] == 1
+        assert loads.call_count == 1
 
     def test_profiles_and_unknown_associations_are_checked(self, quality_data):
         quality_data.claim()
@@ -579,9 +679,10 @@ class TestQuality:
         path.write_text(json.dumps(catalogue))
         assert 'invalid_evidence_accounts' in quality_data.codes(audit(quality_data.root))
 
-    def test_audit_reuses_views_across_distinct_notes_and_associations(self, quality_data):
+    @pytest.mark.parametrize('indexed', [True, False], ids=['indexed', 'legacy'])
+    def test_audit_reuses_views_across_distinct_notes_and_associations(self, quality_data, indexed):
         from knot.graph.query import load_store
-        from knot.writing.sources import add_note_sources
+        from knot.writing import notes, sources
 
         data = Dataset()
         for index in range(6):
@@ -594,19 +695,38 @@ class TestQuality:
                 entities=[f'urn:example:entity:{index}'],
             )
             quality_data.curate(source)
+            # Each note has a pinned original, an uncited edit and a current head.
+            for edit in range(2):
+                source = save_note(
+                    quality_data.root,
+                    source['note'],
+                    f'Component {index}, edit {edit}.',
+                    expected=source['revision'],
+                )
+        if not indexed:
+            path = quality_data.root / 'notes/registry.json'
+            heads = json.loads(path.read_bytes())['notes']
+            path.write_text(json.dumps({'schema_version': 1, 'notes': heads}))
         before = quality_data.files()
         with (
             patch('knot.graph.query.load_store', wraps=load_store) as loads,
-            patch('knot.quality.add_note_sources', wraps=add_note_sources) as projections,
+            patch.object(notes, '_verified', wraps=notes._verified) as reads,
+            patch.object(
+                sources, '_load_projection', wraps=sources._load_projection
+            ) as projections,
         ):
             result = audit(quality_data.root)
         assert result['errors'] == []
         assert result['counts']['current_valid_curated_notes'] == 6
-        assert result['counts']['native_revisions'] == 12
+        assert result['counts']['native_revisions'] == 24
         assert quality_data.files() == before
         # Whole-dataset setup must not repeat for every distinct note or association.
         assert loads.call_count <= 2
-        assert projections.call_count <= 2
+        assert projections.call_count == 1
+        projected = set(projections.call_args.args[2])
+        assert len(projected) == 24
+        manifests = [c.args[1] for c in reads.call_args_list if c.args[1].endswith('.json')]
+        assert len(manifests) == len(set(manifests)) == 24
 
     def test_audit_reports_each_invalid_association_after_reusing_valid_view(self, quality_data):
         data = Dataset()

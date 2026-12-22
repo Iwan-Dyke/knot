@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, overload
 
@@ -13,15 +14,20 @@ from knot.graph.query import identity_bindings
 from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, Dataset, term_value, values
 from knot.writing.notes import (
     REVISION,
+    Note,
     NoteRevision,
     _history,
     _read_revision,
+    _Registry,
     _registry,
     _revision_hash,
 )
 
 if TYPE_CHECKING:
     from knot.interfaces.access import AccessScope
+
+# A verified full revision or a manifest whose body is read by the evidence reader.
+type _Source = Note | NoteRevision[None]
 
 
 @overload
@@ -96,40 +102,61 @@ def curated_scope(root: str | Path, scope: AccessScope | None) -> AccessScope | 
     return AccessScope(revisions=tuple(pair for pair in scope.revisions if pair[0] not in denied))
 
 
+def _registered_sources(store: Store) -> set[str]:
+    return {
+        term_value(q.subject)
+        for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'snapshotPath'), None, META)
+        if term_value(q.subject).startswith(REVISION)
+    }
+
+
+def _check_registration(store: Store, saved: _Source) -> None:
+    # Factual RDF may also register a native source. It must agree with
+    # the immutable manifest even when it is not the selected text head.
+    for key, expected in (
+        ('sha256', saved['body_sha256']),
+        ('snapshotPath', saved['body_path']),
+    ):
+        registered = values(store, saved['revision'], VOCAB + key)
+        if registered and (len(registered) != 1 or registered[0].value != expected):
+            raise ValueError('Native source registration does not match its manifest')
+
+
+def _members(histories: dict[str, list[str]]) -> dict[str, str]:
+    return {revision: note for note, history in histories.items() for revision in history}
+
+
+@dataclass(frozen=True)
+class _Manifests:
+    """Committed membership for one view. Only the owner audit supplies verified notes."""
+
+    root: Path
+    members: dict[str, str]
+    verified: Mapping[str, Note] = field(default_factory=dict)
+
+    def read(self, revision: str) -> _Source:
+        if revision in self.verified:
+            return self.verified[revision]
+        return _read_revision(self.root, self.members[revision], revision, verify_body=False)
+
+
 def _verify_manifests(
-    root: Path,
-    store: Store,
-    histories: dict[str, list[str]],
-    required: set[str],
-    pins: dict[str, str] | None,
-) -> dict[str, NoteRevision[None]]:
+    manifests: _Manifests, store: Store, required: set[str], pins: dict[str, str] | None
+) -> dict[str, _Source]:
     """Verify membership and registrations before making any body eligible."""
-    verified: dict[str, NoteRevision[None]] = {}
+    verified: dict[str, _Source] = {}
     if not required:
         return verified
-    members = {
-        revision: note
-        for note, revisions in histories.items()
-        for revision in revisions
-        if revision in required
-    }
-    if required - members.keys():
+    if required - manifests.members.keys():
         raise ValueError('Unavailable note revision')
-    for revision, note in members.items():
-        saved = _read_revision(root, note, revision, verify_body=False)
+    for revision in manifests.members:
+        if revision not in required:
+            continue
+        saved = manifests.read(revision)
         if pins is not None and pins[revision] != saved['body_sha256']:
             raise ValueError('Source grant no longer matches the dataset')
-        # Factual RDF may also register a native source. It must agree with
-        # the immutable manifest even when it is not the selected text head.
-        for key, expected in (
-            ('sha256', saved['body_sha256']),
-            ('snapshotPath', saved['body_path']),
-        ):
-            registered = values(store, revision, VOCAB + key)
-            if registered and (len(registered) != 1 or registered[0].value != expected):
-                raise ValueError('Native source registration does not match its manifest')
+        _check_registration(store, saved)
         verified[revision] = saved
-
     return verified
 
 
@@ -144,14 +171,14 @@ def _latest_granted(histories: dict[str, list[str]], allowed: set[str]) -> dict[
 
 
 def _include_derivation_inputs(
-    root: Path,
-    histories: dict[str, list[str]],
-    sources: dict[str, NoteRevision[None]],
+    manifests: _Manifests,
+    sources: dict[str, _Source],
     pins: dict[str, str] | None,
+    *,
+    admitted: Collection[str] = (),
 ) -> None:
-    # Include historical native inputs as evidence-only sources. They are not
-    # promoted to current text heads and cannot change the original note's head.
-    members = {revision: note for note, revisions in histories.items() for revision in revisions}
+    # Include historical native inputs as evidence only. The audit can supply
+    # already verified histories and skip whole input chains admitted earlier.
     pending = list(sources)
     while pending:
         saved = sources[pending.pop()]
@@ -160,18 +187,17 @@ def _include_derivation_inputs(
             revision = pin['revision']
             if pins is not None and pins.get(revision) != pin['sha256']:
                 raise ValueError('Unavailable derivation source')
-            if revision.startswith(REVISION) and revision not in sources:
-                if revision not in members:
-                    raise ValueError('Unavailable derivation source')
-                sources[revision] = _read_revision(
-                    root, members[revision], revision, verify_body=False
-                )
-                pending.append(revision)
+            if not revision.startswith(REVISION) or revision in sources or revision in admitted:
+                continue
+            if revision not in manifests.members:
+                raise ValueError('Unavailable derivation source')
+            sources[revision] = manifests.read(revision)
+            pending.append(revision)
 
 
 def _project_source(
     dataset: Dataset,
-    saved: NoteRevision[None],
+    saved: _Source,
     revision: str,
     bindings: dict[NamedNode, NamedNode],
     labels: dict[str, set[str]],
@@ -255,6 +281,78 @@ def _load_projection(
         original.load(input=raw, format=RdfFormat.TRIG)
 
 
+def _audit_manifests(root: Path, registry: _Registry, revisions: Mapping[str, Note]) -> _Manifests:
+    if 'history' in registry:
+        return _Manifests(root, _members(registry['history']), revisions)
+    # An unindexed registry requires complete ancestry to prove membership.
+    members = {revision: saved['note'] for revision, saved in revisions.items()}
+    for note, head in registry['notes'].items():
+        if members.get(head) != note:
+            members.update((saved['revision'], note) for saved in _history(root, note, registry))
+    return _Manifests(root, members, revisions)
+
+
+def add_audit_sources(
+    root: Path, store: Store, registry: _Registry, revisions: Mapping[str, Note]
+) -> dict[str, Exception]:
+    """Project owner histories once, isolating unavailable historical inputs.
+
+    Only the audit has already verified complete histories. Scoped reads must
+    still select permitted revisions before opening any files.
+    """
+    manifests = _audit_manifests(root, registry, revisions)
+    # A history with damaged bytes can still have a valid manifest. Preserve
+    # the independent diagnostics for its citations and snapshot.
+    required = _verify_manifests(manifests, store, _registered_sources(store), None)
+    for head in registry['notes'].values():
+        if head not in required:
+            required[head] = manifests.read(head)
+    _include_derivation_inputs(manifests, required, None)
+    sources: dict[str, _Source] = {}
+    errors: dict[str, Exception] = {}
+    conflict = None
+    for revision, saved in sorted(revisions.items()):
+        if revision in sources:
+            continue
+        if conflict is not None:
+            errors[revision] = conflict
+            continue
+        # Stage each historical closure separately so a missing ancestor cannot
+        # admit partial inputs or discard unrelated verified sources.
+        pending: dict[str, _Source] = {revision: saved}
+        try:
+            _include_derivation_inputs(manifests, pending, None, admitted=sources or required)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            errors[revision] = error
+            continue
+        if not sources:
+            pending.update(required)
+        sources.update(pending)
+        # A stray hash with no snapshot becomes a registration only when the
+        # source is added. Keep its snapshot error and fail subsequent selections
+        # just as the individual source adapter would, without reloading the graph.
+        try:
+            for source in pending.values():
+                _check_registration(store, source)
+        except ValueError as error:
+            conflict = error
+    bindings = identity_bindings(store)
+    dataset = Dataset()
+    labels: dict[str, set[str]] = {}
+    for revision, saved in sources.items():
+        _project_source(
+            dataset,
+            saved,
+            revision,
+            bindings,
+            labels,
+            text_head=False,
+            currentness='EvidenceRevision',
+        )
+    _load_projection(store, store, sources.keys(), dataset.text().encode())
+    return errors
+
+
 def add_note_sources(
     root: str | Path,
     store: Store,
@@ -281,20 +379,16 @@ def add_note_sources(
     if restricted and registry['schema_version'] != 2:
         raise ValueError('Run index_note_revisions locally before granting native revisions')
     histories = registry.get('history', {})
-    registered_sources = {
-        term_value(q.subject)
-        for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'snapshotPath'), None, META)
-        if term_value(q.subject).startswith(REVISION)
-    }
+    registered_sources = _registered_sources(store)
     if 'history' not in registry and (note_revision is not None or registered_sources):
         histories = {
             note: [r['revision'] for r in _history(root, note, registry)]
             for note in registry['notes']
         }
+    manifests = _Manifests(root, _members(histories))
     verified = _verify_manifests(
-        root,
+        manifests,
         store,
-        histories,
         allowed if restricted else registered_sources,
         pins,
     )
@@ -312,7 +406,7 @@ def add_note_sources(
         selected = registry['notes']
     bindings = identity_bindings(store)
     dataset = Dataset()
-    sources = {revision: verified[revision] for revision in registered_sources}
+    sources: dict[str, _Source] = {revision: verified[revision] for revision in registered_sources}
     if note_revision is not None:
         # Selecting an exact text head must not remove permitted provenance needed
         # by display overlays or evidence-account qualifications. Keep the normal
@@ -329,7 +423,7 @@ def add_note_sources(
             if revision in verified
             else _read_revision(root, note, revision, verify_body=False)
         )
-    _include_derivation_inputs(root, histories, sources, pins)
+    _include_derivation_inputs(manifests, sources, pins)
     for revision, saved in sorted(sources.items()):
         text_head = selected.get(saved['note']) == revision
         currentness = (

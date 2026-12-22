@@ -38,9 +38,10 @@ from knot.writing.notes import (
     _canonical_entities,
     _entity_view,
     _history,
+    _Registry,
     _registry,
 )
-from knot.writing.sources import add_note_sources
+from knot.writing.sources import add_audit_sources
 
 AI_AUTHORS = {'codex', 'kiro', 'sage', 'chatgpt'}
 CONVERSATIONAL = re.compile(
@@ -99,21 +100,31 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
             revisions[revision] = saved
             bodies[saved['body_sha256']].add(revision)
 
-    _audit_native_sources(root, graph.store, revisions, report)
+    current_notes = [revisions[head] for head in registry['notes'].values() if head in revisions]
+    _audit_native_sources(root, graph.store, registry, revisions, report)
+    entity_view, entity_error = None, None
+    if any(saved['entities'] for saved in revisions.values()):
+        # A partial set of declarations cannot establish a valid entity view.
+        complete = len(histories) == len(registry['notes'])
+        try:
+            entity_view = _entity_view(root, current=current_notes if complete else None)
+        except READ_ERRORS as error:
+            entity_error = str(error)
     association_checks = set()
-    entity_view, reader = None, None
+    reader = None
     for note, history in histories:
         for saved in history:
             revision = saved['revision']
             entities = tuple(saved['entities'])
-            if entities not in association_checks:
+            if entities and entities not in association_checks:
                 association_checks.add(entities)
-                try:
-                    if entities and entity_view is None:
-                        entity_view = _entity_view(root)
-                    _canonical_entities(root, entities, view=entity_view)
-                except READ_ERRORS as error:
-                    report('errors', 'invalid_note_association', revision, error)
+                if entity_error is not None:
+                    report('errors', 'invalid_note_association', revision, entity_error)
+                else:
+                    try:
+                        _canonical_entities(root, entities, view=entity_view)
+                    except READ_ERRORS as error:
+                        report('errors', 'invalid_note_association', revision, error)
             derivation = saved.get('derivation')
             if derivation:
                 try:
@@ -147,7 +158,6 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
             if source is not None:
                 # Equal bytes in another logical note do not curate this source.
                 covered_captures.add((source['note'], pin['sha256']))
-    current_notes = [revisions[head] for head in registry['notes'].values() if head in revisions]
     source_notes = [saved for saved in current_notes if not saved.get('derivation')]
     curated = [saved for saved in current_notes if saved.get('derivation')]
     counts['current_note_heads_read'] = len(current_notes)
@@ -180,26 +190,17 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
 
 
 def _audit_native_sources(
-    root: Path, store: Store, revisions: dict[str, Note], report: Reporter
+    root: Path, store: Store, registry: _Registry, revisions: dict[str, Note], report: Reporter
 ) -> None:
-    # This is an owner-local audit; admitting historical sources here does not widen MCP grants.
-    admitted: set[str] = set()
-    for revision in sorted(revisions):
-        if revision in admitted:
-            continue
-        try:
-            add_note_sources(root, store, store, {}, note_revision=revision)
-            # The adapter also verifies registered revisions, current heads and their inputs.
-            # Reproject only historical revisions it has not already admitted in this run.
-            admitted.update(
-                term_value(q.subject)
-                for q in store.quads_for_pattern(
-                    None, NamedNode(VOCAB + 'snapshotPath'), None, META
-                )
-                if values(store, term_value(q.subject), VOCAB + 'noteMetadata')
-            )
-        except READ_ERRORS as error:
-            report('errors', 'invalid_native_source', revision, error)
+    if not revisions:
+        return
+    try:
+        errors = add_audit_sources(root, store, registry, revisions)
+    except READ_ERRORS as error:
+        # A failed registration or current head invalidates every selection.
+        errors = dict.fromkeys(sorted(revisions), error)
+    for revision, problem in errors.items():
+        report('errors', 'invalid_native_source', revision, problem)
 
 
 def _audit_evidence(
@@ -243,9 +244,15 @@ def _audit_evidence(
                 report('errors', 'invalid_citation', evidence, error)
         for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'snapshotPath'), None, META):
             revision = term_value(quad.subject)
+            path = term_value(quad.object)
             try:
                 sha = one(store, revision, VOCAB + 'sha256').value
-                reader.read(term_value(quad.object), sha)
+                # _history already verified these bytes and recorded this exact
+                # revision. A matching hash alone cannot vouch for another path.
+                saved = notes.revisions.get(revision)
+                if saved and saved['body_path'] == path and saved['body_sha256'] == sha:
+                    continue
+                reader.read(path, sha)
                 bodies[sha].add(revision)
             except READ_ERRORS as error:
                 report(
@@ -253,7 +260,7 @@ def _audit_evidence(
                     'invalid_source_snapshot',
                     revision,
                     error,
-                    path=term_value(quad.object),
+                    path=path,
                 )
     repeated = {quote: spans for quote, spans in repeated_spans.items() if len(spans) > 1}
     counts['repeated_source_span_groups'] = len(repeated)
@@ -310,6 +317,8 @@ def _audit_associations(
                 )
         for declared in saved['entities']:
             entity = bindings.get(declared, declared)
+            if entity in supported:
+                continue
             # A mention is only a navigation trace for the already-declared IRI.
             # It neither resolves another identity nor validates a substantive claim.
             mentioned = any(
@@ -318,7 +327,7 @@ def _audit_associations(
                 for label in canonical_labels.get(entity, ())
                 for pin in pins
             )
-            if entity not in supported and not mentioned:
+            if not mentioned:
                 report(
                     'warnings',
                     'unsupported_curated_association',

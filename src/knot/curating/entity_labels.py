@@ -8,17 +8,11 @@ from typing import TYPE_CHECKING, Any
 
 from pyoxigraph import NamedNode, Store
 
-from knot.curating.provenance import SourcePin
+from knot.curating.provenance import validate_sources
 from knot.shared.storage import managed_path
 
 if TYPE_CHECKING:
     from knot.interfaces.access import AccessScope
-
-
-def _validate_sources(root: str | Path, sources: list[SourcePin], store: Store) -> None:
-    from knot.curating.provenance import validate_sources
-
-    validate_sources(root, sources, store=store)
 
 
 def _profile(value: dict[str, Any]) -> None:
@@ -50,6 +44,7 @@ def apply_entity_labels(
 ) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
     """Copy display fields after access filtering; never infer or mutate identities."""
     from knot.graph.query import identity_bindings
+    from knot.retrieval_engine.evidence import _Evidence
 
     path = managed_path(root, 'curation/entity-labels.json')
     if not path.exists():
@@ -66,6 +61,7 @@ def apply_entity_labels(
     grants = dict(scope.revisions) if scope is not None and not scope.whole_dataset else None
     bindings = {source.value: target.value for source, target in identity_bindings(store).items()}
     profiles = {}
+    reader = None
     for profile in data['profiles']:
         if not isinstance(profile, dict):
             raise ValueError('Invalid entity label profile')
@@ -90,7 +86,11 @@ def apply_entity_labels(
         _profile(profile)
         if entity in profiles:
             raise ValueError('Duplicate entity label profile')
-        _validate_sources(root, profile['sources'], store)
+        # Profiles share a ledger and verified text only within this eligible view.
+        # Each profile still has its own hashes, quotation and offsets to check.
+        if reader is None:
+            reader = _Evidence(root, store, verify_derivation=False)
+        validate_sources(root, profile['sources'], reader=reader)
         profiles[entity] = profile
     if not profiles:
         return records, labels

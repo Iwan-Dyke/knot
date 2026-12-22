@@ -69,9 +69,13 @@ server remains stateless; other hosts and direct calls bypass this coordinator.
 Source verification stays with existing tools, and generated answers remain
 unverified exploratory output. See [usage and enforcement boundaries](investigation.md).
 
-`diagnostics/quality.py` coordinates the audit. `graph_audit.py` checks graph
-integrity, `names.py` checks names and relationship semantics, and `reports.py`
-assigns stable finding IDs and compares reports across runs.
+`diagnostics/quality.py` coordinates the audit. `graph_audit.py` replays and
+counts one review chain and checks authoritative source registrations before
+adding note metadata. The owner audit passes verified histories to
+`writing/sources.py` for a single evidence projection. Scoped retrieval still
+selects permitted revisions before reading manifests. `names.py` checks names
+and relationship semantics, and `reports.py` assigns stable finding IDs and
+compares reports across runs.
 
 `retrieval_engine/search.py` coordinates ranking and selection. `sections.py`
 locates verified text with its original offsets. `packages.py` groups candidates

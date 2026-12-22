@@ -22,7 +22,7 @@ from knot.graph.rdf import (
     term_value,
     values,
 )
-from knot.reviewing.state import apply_reviews, read_events
+from knot.reviewing.state import read_events, replay_reviews
 from knot.shared.storage import managed_path
 from knot.writing.notes import REVISION
 
@@ -52,12 +52,12 @@ def audit_graph(root: Path, counts: Counts, report: Reporter) -> GraphAudit:
         except READ_ERRORS as error:
             report('errors', 'invalid_graph', str(path.relative_to(root)), error)
     # Fingerprints describe authoritative RDF. Replay before adding native view metadata.
-    events = []
     try:
-        apply_reviews(store, root, history=True)
         events = read_events(root)
+        replay_reviews(store, events, history=True)
         counts['review_events'] = len(events)
     except READ_ERRORS as error:
+        events = []
         report('errors', 'invalid_reviews', 'reviews/events', error)
 
     assertions = sorted(

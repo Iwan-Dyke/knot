@@ -81,7 +81,7 @@ class TestEntityLabel:
         )
         self.profile['preferred_label'] = 'Secret project name'
         self.write_profiles()
-        with patch('knot.entity_labels._validate_sources') as validate:
+        with patch('knot.curating.entity_labels.validate_sources') as validate:
             assert lookup(self.root, 'Recovery', scope=scope) == before
             assert not lookup(self.root, 'Secret', scope=scope)['candidates']
             validate.assert_not_called()
@@ -92,7 +92,7 @@ class TestEntityLabel:
         assert lookup(self.root, 'Recovery activity', scope=scope)['candidates'][0]['id'] == WORK
         store, _, records, labels = self.prepared
         wrong = AccessScope(revisions=((self.source['revision'], 'a' * 64),))
-        with patch('knot.entity_labels._validate_sources') as validate:
+        with patch('knot.curating.entity_labels.validate_sources') as validate:
             changed, names = apply_entity_labels(self.root, store, records, labels, scope=wrong)
             assert changed == records
             assert names == labels
@@ -139,7 +139,7 @@ class TestEntityLabel:
                     one(store, evidence['revision'], VOCAB + 'nativeTextEligible').value == 'false'
                 )
         denied = AccessScope(revisions=((target['revision'], target['body_sha256']),))
-        with patch('knot.entity_labels._validate_sources') as validate:
+        with patch('knot.curating.entity_labels.validate_sources') as validate:
             store, _, _, labels = _prepare(
                 self.root, scope=denied, note_revision=target['revision']
             )
@@ -162,6 +162,20 @@ class TestEntityLabel:
         candidates = lookup(self.root, 'Orion recovery work')['candidates']
         assert {c['id'] for c in candidates} == {WORK, 'urn:project:orion'}
 
+    def test_profiles_share_verified_text_but_check_each_pin(self):
+        from knot.retrieval_engine import evidence
+
+        other = {**self.profile, 'entity': 'urn:project:orion'}
+        self.write_profiles([self.profile, other])
+        store, _, records, labels = self.prepared
+        with patch.object(evidence, '_Evidence', wraps=evidence._Evidence) as readers:
+            apply_entity_labels(self.root, store, records, labels)
+        assert readers.call_count == 1
+        other['sources'] = [{**self.source, 'character_offset': 1}]
+        self.write_profiles([self.profile, other])
+        with pytest.raises(ValueError, match='exact source offset'):
+            apply_entity_labels(self.root, store, records, labels)
+
     def test_changed_citation_is_rejected_and_no_new_identity_is_manufactured(self):
         self.profile['sources'][0]['quote'] = 'Unsupported replacement quotation'
         self.write_profiles()
@@ -169,7 +183,7 @@ class TestEntityLabel:
             lookup(self.root, 'Recovery')
         self.profile['entity'] = 'urn:entity:unknown'
         self.write_profiles()
-        with patch('knot.entity_labels._validate_sources') as validate:
+        with patch('knot.curating.entity_labels.validate_sources') as validate:
             assert not lookup(self.root, 'Recovery activity')['candidates']
             validate.assert_not_called()
 
@@ -192,6 +206,6 @@ class TestEntityLabel:
         self.profile['sources'].append({**self.source, 'revision': 'urn:revision:secret'})
         self.write_profiles()
         scope = AccessScope(revisions=((self.source['revision'], self.source['sha256']),))
-        with patch('knot.entity_labels._validate_sources') as validate:
+        with patch('knot.curating.entity_labels.validate_sources') as validate:
             assert not lookup(self.root, 'Recovery activity', scope=scope)['candidates']
             validate.assert_not_called()

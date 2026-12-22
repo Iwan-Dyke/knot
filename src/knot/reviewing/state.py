@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 
@@ -52,7 +53,7 @@ def set_value(store: Store, target: str, predicate: str, value: str) -> None:
 
 def read_events(root: str | Path) -> list[ReviewEvent]:
     root = Path(root).resolve()
-    events = []
+    successors: dict[str, list[ReviewEvent]] = defaultdict(list)
     for path in sorted(managed_path(root, 'reviews/events').glob('*.trig')):
         path = managed_path(root, path.relative_to(root))
         store = Store()
@@ -80,22 +81,26 @@ def read_events(root: str | Path) -> list[ReviewEvent]:
         replacement = values(store, event['id'], VOCAB + 'replacement', EVENTS)
         if replacement:
             event['replacement_id'] = replacement[0].value
-        events.append(event)
+        successors[event['previous']].append(event)
     # Time is descriptive, not an ordering authority. The predecessor chain orders events.
     ordered, previous = [], 'urn:knot:review:start'
-    while events:
-        next_events = [e for e in events if e['previous'] == previous]
+    while successors:
+        next_events = successors.pop(previous, [])
         if len(next_events) != 1:
             raise ValueError('Conflicting or disconnected review history; reconcile events')
         event = next_events[0]
         ordered.append(event)
-        events.remove(event)
         previous = event['id']
     return ordered
 
 
 def apply_reviews(store: Store, root: str | Path, history: bool = False) -> Store:
-    for event in read_events(root):
+    return replay_reviews(store, read_events(root), history=history)
+
+
+def replay_reviews(store: Store, events: list[ReviewEvent], *, history: bool) -> Store:
+    """Replay the same ordered chain used for diagnostics, checking each target in turn."""
+    for event in events:
         target = event['target']
         if fingerprint(store, target) != event['fingerprint']:
             raise ValueError(f'Reviewed assertion changed; reconcile before querying: {target}')

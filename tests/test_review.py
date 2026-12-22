@@ -121,11 +121,12 @@ class TestReview:
         with pytest.raises(ValueError, match='changed'):
             load_store(self.root / 'graph')
 
-    def test_forked_history_is_rejected(self):
+    @pytest.mark.parametrize('previous', ['urn:knot:review:start', 'urn:knot:review:missing'])
+    def test_forked_or_disconnected_history_is_rejected(self, previous):
         first = self.decide('accept')
         second = self.decide('reject')
         path = self.root / 'reviews/events' / (second['id'].rsplit(':', 1)[-1] + '.trig')
-        path.write_text(path.read_text().replace(first['id'], 'urn:knot:review:start'))
+        path.write_text(path.read_text().replace(first['id'], previous))
         with pytest.raises(ValueError, match='history'):
             load_store(self.root / 'graph')
 
