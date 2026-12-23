@@ -146,3 +146,15 @@ index_note_revisions(root)
 
 This verifies the old committed ancestry and replaces only the registry. Immutable
 bodies/manifests and assertion reviews are unchanged. MCP never runs this write.
+
+## Owner-local text clients
+
+Use `knot.presentation.library_snapshot.build_snapshot(root, render_html=False)`
+to obtain the viewer's schema 1 model without invoking Pandoc. Each body retains
+its exact `text` and an empty `html` mapping. Source verification and the active
+claim projection are unchanged. This discloses the entire dataset to the local
+owner. Never serve it to a scoped client. As in the Library server, compare
+`input_signature(root)` before and after construction and discard a changed read.
+Only reuse a fingerprint when `manifest.fingerprint_covers_sources` is true.
+Resolve evidence through `sources[revision].body` into `bodies`, never through
+the mutable note head.

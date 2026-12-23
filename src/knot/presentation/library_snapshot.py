@@ -97,13 +97,14 @@ class _SourceIndex:
     """Deduplicate verified text and defer conversion until evidence is collected."""
 
     previous_bodies: dict[str, Record] | None
+    render_html: bool
     bodies: dict[str, Record] = field(default_factory=dict)
     sources: dict[str, Record] = field(default_factory=dict)
     pending: list[tuple[Record, str]] = field(default_factory=list)
 
     def body_record(self, text: str, sha: str, format: str | None = None) -> str:
         record = self.bodies.setdefault(sha, {'text': text, 'html': {}})
-        if format and format not in record['html']:
+        if self.render_html and format and format not in record['html']:
             previous = (self.previous_bodies or {}).get(sha, {})
             record['html'][format] = (
                 previous.get('html', {}).get(format) if previous.get('text') == text else None
@@ -225,8 +226,9 @@ def _query_types(store: Store, claims: list[Record]) -> dict[str, list[str]]:
 
 
 def build_snapshot(
-    root: str | Path, *, previous_bodies: dict[str, Record] | None = None
+    root: str | Path, *, previous_bodies: dict[str, Record] | None = None, render_html: bool = True
 ) -> Snapshot:
+    """Build the verified Library model, optionally omitting markup conversion."""
     root = Path(root).resolve()
     store = load_store(root / 'graph', allow_empty=True)
     bindings = {source.value: target.value for source, target in identity_bindings(store).items()}
@@ -259,7 +261,7 @@ def build_snapshot(
     entities: dict[str, Record] = {}
     claims: dict[str, Record] = {}
     relations: list[Record] = []
-    index = _SourceIndex(previous_bodies)
+    index = _SourceIndex(previous_bodies, render_html)
     registry = _registry(root)
 
     def entity(
@@ -409,7 +411,8 @@ def build_snapshot(
     for claim in claims.values():
         for theme in claim['themes']:
             themes.setdefault(theme['id'], {'id': theme['id'], 'label': theme['label']})
-    index.render()
+    if render_html:
+        index.render()
     return {
         'manifest': {
             'schema_version': 1,

@@ -34,3 +34,14 @@ class TestRenderedBodies:
             },
         }
         assert cached[key]['html'] == {'markdown': '<p>* Trial</p>'}
+
+    def test_text_client_gets_verified_text_without_conversion(self, tmp_path):
+        note = create_note(tmp_path, 'Café\r\n', format='org')
+        with patch('knot.presentation.library_snapshot.render_markup') as render:
+            model = build_snapshot(tmp_path, render_html=False)
+        render.assert_not_called()
+        assert model['notes'][note['note']]['revision'] == note['revision']
+        assert model['bodies'][note['body_sha256']] == {'text': 'Café\r\n', 'html': {}}
+        (tmp_path / note['body_path']).write_bytes(b'changed')
+        with pytest.raises(ValueError, match='hash mismatch'):
+            build_snapshot(tmp_path, render_html=False)
