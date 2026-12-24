@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -12,7 +14,7 @@ from itertools import batched
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
-from pyoxigraph import Literal, NamedNode, Store
+from pyoxigraph import Literal, NamedNode, RdfFormat, Store
 
 from knot.curating.entity_labels import apply_entity_labels
 from knot.curating.evidence_accounts import annotate_accounts
@@ -21,7 +23,7 @@ from knot.graph.query import identity_bindings, load_store
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.presentation.library_folders import ThemeFolder, theme_folders
 from knot.presentation.markup import render_markup
-from knot.presentation.note_records import curated_notes
+from knot.presentation.note_records import _verified_notes
 from knot.presentation.relationship_labels import (
     association_labels,
     note_link_label,
@@ -33,27 +35,52 @@ from knot.reviewing.state import read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
 from knot.writing.graph_priorities import GraphPriorities, graph_priorities
-from knot.writing.notes import CURRENT, _history, _registry
+from knot.writing.notes import CURRENT, Note, _project_notes
 from knot.writing.sources import add_note_sources
 from knot.writing.themes import read_catalogue
 
 
+def _fingerprints(folder: int, parts: tuple[str, ...]) -> Iterable[tuple[tuple[str, ...], str]]:
+    """Walk relative to open directories. Reject redirects, including dangling links."""
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            path = (*parts, entry.name)
+            if entry.is_symlink():
+                raise ValueError('Unsafe dataset path: managed files cannot use symlinks')
+            if entry.is_dir(follow_symlinks=False):
+                child = os.open(
+                    entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder
+                )
+                try:
+                    yield from _fingerprints(child, path)
+                finally:
+                    os.close(child)
+            elif entry.is_file(follow_symlinks=False) and not entry.name.endswith('.lock'):
+                # A racing replacement with a FIFO must never hang a refresh.
+                fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+                with os.fdopen(fd, 'rb') as stream:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise ValueError('Dataset changed during fingerprinting')
+                    os.set_blocking(fd, True)
+                    yield path, hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
 def input_signature(root: str | Path) -> str:
-    """Cover authoritative inputs, including file-set changes; never hash generated views."""
+    """Hash the same sorted relative paths and bytes without resolving each ancestor per file."""
     root = Path(root).resolve()
-    paths: list[Path] = []
+    files = []
     for directory in DATASET_DIRECTORIES:
-        paths.extend(
-            managed_path(root, p.relative_to(root))
-            for p in managed_path(root, directory).rglob('*')
-            if p.is_symlink() or (p.is_file() and not p.name.endswith('.lock'))
-        )
-    fingerprints = []
-    for path in sorted(paths):
-        with path.open('rb') as stream:
-            fingerprints.append(
-                (str(path.relative_to(root)), hashlib.file_digest(stream, 'sha256').hexdigest())
-            )
+        path = managed_path(root, directory)
+        try:
+            folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            continue
+        try:
+            files.extend(_fingerprints(folder, (directory,)))
+        finally:
+            os.close(folder)
+    # Path ordering is by component, which differs from sorting joined strings.
+    fingerprints = [(os.sep.join(parts), sha) for parts, sha in sorted(files)]
     return digest(json.dumps(fingerprints).encode())
 
 
@@ -159,14 +186,22 @@ class _SourceIndex:
 
 
 def _review_history(
-    root: Path, bindings: dict[str, str], index: _SourceIndex
+    root: Path, bindings: dict[str, str], index: _SourceIndex, projection: bytes
 ) -> tuple[list[Record], dict[str, Record]]:
     events: list[Record] = [
         {k: v for k, v in event.items() if k != 'store'} for event in read_events(root)
     ]
     historical: dict[str, Record] = {}
     if events:
-        history_store = load_store(root / 'graph', history=True, allow_empty=True)
+        history_store = load_store(
+            root / 'graph', history=True, include_notes=False, allow_empty=True
+        )
+        # The projection depends on accepted identities. Historical assertions
+        # retain original endpoints, so compare the actual mappings before reuse.
+        if {s.value: t.value for s, t in identity_bindings(history_store).items()} != bindings:
+            projection = _project_notes(root, history_store)
+        if projection:
+            history_store.load(input=projection, format=RdfFormat.TRIG)
         add_note_sources(root, history_store, history_store, {})
         history_reader = _Evidence(root, history_store)
         for aid in {e['target'] for e in events} | {
@@ -230,7 +265,29 @@ def build_snapshot(
 ) -> Snapshot:
     """Build the verified Library model, optionally omitting markup conversion."""
     root = Path(root).resolve()
-    store = load_store(root / 'graph', allow_empty=True)
+    histories: dict[str, list[Record]] = {}
+
+    def collect_history(note: str, revisions: list[Note]) -> None:
+        # Never retain uncited historical bodies in the Library.
+        histories[note] = [
+            {
+                'revision': r['revision'],
+                'parent': r['parent'],
+                'body_sha256': r['body_sha256'],
+                'modified_at': r['modified_at'],
+                'author': r['author'],
+                'agent': r['agent'],
+                'reason': r['reason'],
+                'title': r['title'],
+                'format': r['format'],
+            }
+            for r in revisions
+        ]
+
+    store = load_store(root / 'graph', include_notes=False, allow_empty=True)
+    projection = _project_notes(root, store, collect_history)
+    if projection:
+        store.load(input=projection, format=RdfFormat.TRIG)
     bindings = {source.value: target.value for source, target in identity_bindings(store).items()}
     records = entries(store)
     query_types = _query_types(store, records)
@@ -254,15 +311,14 @@ def build_snapshot(
     }
     records = displayed[: len(records)]
     records = annotate_accounts(root, store, records)
-    payload = curated_notes(root, store, [], include_all=True)
-    association_captions = association_labels(store)
     reader = _Evidence(root, store)
+    payload = _verified_notes(reader, [], include_all=True)
+    association_captions = association_labels(store)
     notes: dict[str, Record] = {}
     entities: dict[str, Record] = {}
     claims: dict[str, Record] = {}
     relations: list[Record] = []
     index = _SourceIndex(previous_bodies, render_html)
-    registry = _registry(root)
 
     def entity(
         id: str,
@@ -289,7 +345,6 @@ def build_snapshot(
 
     for id, current in payload['notes'].items():
         header = json.loads(one(store, current['revision'], VOCAB + 'noteMetadata').value)
-        history = _history(root, id, registry)
         source = index.source_record(current['revision'], reader)
         notes[id] = {k: v for k, v in current.items() if k != 'body'}
         notes[id].update(
@@ -299,20 +354,7 @@ def build_snapshot(
             modified_at=header['modified_at'],
             agent=header['agent'],
             reason=header['reason'],
-            history=[
-                {
-                    'revision': r['revision'],
-                    'parent': r['parent'],
-                    'body_sha256': r['body_sha256'],
-                    'modified_at': r['modified_at'],
-                    'author': r['author'],
-                    'agent': r['agent'],
-                    'reason': r['reason'],
-                    'title': r['title'],
-                    'format': r['format'],
-                }
-                for r in history
-            ],
+            history=histories[id],
         )
         for position, link in enumerate(current['navigation']['links']):
             relations.append(
@@ -400,7 +442,7 @@ def build_snapshot(
                     {'origin': 'RecordedType', 'status': 'Unreviewed'},
                 )
 
-    events, historical = _review_history(root, bindings, index)
+    events, historical = _review_history(root, bindings, index, projection)
 
     for item in entities.values():
         item['types'] = [t for t in item['types'] if t != 'Entity'] or ['Entity']

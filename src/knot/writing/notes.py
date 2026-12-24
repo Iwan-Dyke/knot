@@ -5,7 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -625,6 +625,13 @@ def build_note_projection(root: str | Path, store: Store) -> bytes:
     The registry is read once. Immutable ancestors stay consistent even if a save
     publishes a new head while this snapshot is being projected. No index is kept.
     """
+    return _project_notes(root, store)
+
+
+def _project_notes(
+    root: str | Path, store: Store, visit: Callable[[str, list[Note]], None] | None = None
+) -> bytes:
+    """Let the Library retain history metadata in the same pass that verifies the chains."""
     from knot.graph.query import identity_bindings
 
     root = Path(root).resolve()
@@ -633,6 +640,8 @@ def build_note_projection(root: str | Path, store: Store) -> bytes:
     dataset = Dataset()
     for note in sorted(registry['notes']):
         history = _history(root, note, registry)
+        if visit is not None:
+            visit(note, history)
         latest = history[-1]
         from knot.writing.navigation import project_navigation
 

@@ -23,10 +23,17 @@ def curated_notes(
     root: str | Path, store: Store, entity_ids: Iterable[str], *, include_all: bool = False
 ) -> NoteRecords:
     """Export verified current notes once, indexed by declared canonical associations."""
+    return _verified_notes(_Evidence(root, store), entity_ids, include_all=include_all)
+
+
+def _verified_notes(
+    reader: _Evidence, entity_ids: Iterable[str], *, include_all: bool
+) -> NoteRecords:
+    """Share verified bytes only with other projections of this same store."""
+    store = reader.store
     entity_ids = set(entity_ids)
     notes: dict[str, dict[str, Any]] = {}
     associations: defaultdict[str, list[str]] = defaultdict(list)
-    reader = _Evidence(root, store)
     candidates = []
     for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'noteMetadata'), None, META):
         revision = term_value(quad.subject)

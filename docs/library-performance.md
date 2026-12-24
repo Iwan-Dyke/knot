@@ -4,6 +4,26 @@ The new interface is an offline file. Lazy DOM rendering and bounded graph layou
 reduce interactive work, but the full embedded payload still loads. These measurements
 describe synthetic browser fixtures, not export-generation speed or private datasets.
 
+## Verified snapshot construction
+
+The Library builds the RDF projection and collects revision metadata during
+one verification of each note chain. The historical review store can reuse
+the projection only if its identity bindings match. Current notes and source
+records share a verified reader for that store and call. Uncited older bodies
+stay out of the snapshot. A subsequent call verifies the inputs again.
+
+The local change signature includes the relative paths and SHA-256 digests
+of regular files under the managed dataset directories, except lock files.
+Directory-relative opens reject symlinks, including dangling links, while
+keeping the same path order. Generated views and modification times do not
+participate. Callers must check `fingerprint_covers_sources` before using
+the signature to skip a build. Imported evidence may live elsewhere.
+
+`build_snapshot(root, render_html=False)` is suitable for local text clients.
+The default continues to generate the viewer markup. Run
+`just test tests/test_library_snapshot.py` to check the signature, history,
+body verification and rendering behavior.
+
 ## Reproduce
 
 Install the [locked viewer tools and browsers](../CONTRIBUTING.md#viewer-and-browser-checks)
