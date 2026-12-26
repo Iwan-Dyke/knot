@@ -1,0 +1,105 @@
+"""Regenerate a reviewed import binding without re-extracting unrelated source documents."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from pyoxigraph import Literal, NamedNode, RdfFormat, Store
+
+from knot.graph.rdf import META, VOCAB, Dataset, term_value
+from knot.ingestion.migrate import _add_bindings, _report, curation_directory
+from knot.shared.storage import digest, managed_path
+
+
+def catalogue(root: Path) -> tuple[Path, dict[str, Any]]:
+    path = managed_path(root, curation_directory(root).relative_to(root) / 'entities.json')
+    if not path.is_file():
+        raise ValueError('This proposal has no imported identity catalogue')
+    data = json.loads(path.read_bytes())
+    if not isinstance(data, dict) or not isinstance(data.get('bindings'), list):
+        raise ValueError('Invalid identity catalogue')
+    for entry in data['bindings']:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get('status', 'unreviewed'), str)
+            or any(
+                not isinstance(entry.get(key), str) or not entry[key].strip()
+                for key in ('source_sha256', 'label', 'entity_id', 'rationale')
+            )
+        ):
+            raise ValueError('Invalid binding in the identity catalogue')
+    return path, data
+
+
+def json_bytes(value: object) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode()
+
+
+def _projection(
+    graph: bytes, before: list[dict[str, Any]], after: list[dict[str, Any]]
+) -> tuple[bytes, int]:
+    """Use the migrator's own serializer and refuse any non-reproducible input."""
+    store = Store()
+    store.load(input=graph, format=RdfFormat.TRIG)
+    proposals = {
+        q.subject
+        for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'sourceEntity'), None, META)
+    }
+    dataset = Dataset()
+    for quad in store:
+        if not isinstance(quad.graph_name, NamedNode):
+            raise ValueError('The import contains an unexpected graph. Reconcile the import first.')
+        if quad.graph_name == META and quad.subject in proposals:
+            continue
+        dataset.add(
+            term_value(quad.subject),
+            quad.predicate.value,
+            quad.object if isinstance(quad.object, Literal) else term_value(quad.object),
+            graph=quad.graph_name.value,
+        )
+    # The entire original import must round-trip, including the original proposals.
+    metadata = dataset.graphs[META.value].copy()
+    _add_bindings(dataset, before)
+    if dataset.text().encode() != graph:
+        raise ValueError('The import and catalogue disagree. Reconcile with just migrate first.')
+    dataset.graphs[META.value] = metadata
+    _add_bindings(dataset, after)
+    result = dataset.text().encode()
+    check = Store()
+    check.load(input=result, format=RdfFormat.TRIG)
+    return result, len(check)
+
+
+def binding_outputs(
+    root: Path, path: Path, data: dict[str, Any], bindings: list[dict[str, Any]]
+) -> dict[Path, bytes]:
+    """Prepare only the catalogue and its affected migration outputs before publication."""
+    ledger_path = managed_path(root, 'migration/conversion.json')
+    graph_path = managed_path(root, 'graph/knowledge.trig')
+    report_path = managed_path(root, 'migration/REPORT.md')
+    if not all(p.is_file() for p in (ledger_path, graph_path, report_path)):
+        raise ValueError(
+            'The required import outputs are missing. Reconcile with just migrate first.'
+        )
+    ledger = json.loads(ledger_path.read_bytes())
+    graph = graph_path.read_bytes()
+    try:
+        original = ledger['outputs']['graph/knowledge.trig']
+        report = _report(ledger['summary'], ledger['revisions'])
+    except (KeyError, AttributeError, TypeError) as error:
+        raise ValueError(
+            'The conversion ledger is incomplete. Reconcile the import first.'
+        ) from error
+    if original != digest(graph) or report_path.read_bytes() != report:
+        raise ValueError('The generated import has changed. Reconcile with just migrate first.')
+    updated, count = _projection(graph, data['bindings'], bindings)
+    ledger['outputs']['graph/knowledge.trig'] = digest(updated)
+    ledger['summary']['rdf_quads'] = count
+    return {
+        path: json_bytes({**data, 'bindings': bindings}),
+        graph_path: updated,
+        ledger_path: json_bytes(ledger),
+        report_path: _report(ledger['summary'], ledger['revisions']),
+    }

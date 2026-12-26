@@ -76,12 +76,20 @@ function serverURL(server) {
   });
 }
 
-/** @param {string} folder @param {(url:string) => Promise<void>} run */
-async function withServer(folder, run) {
+/** @param {string} folder @param {(url:string) => Promise<void>} run @param {boolean} [allowReview] */
+async function withServer(folder, run, allowReview = false) {
   const env = environment(folder);
   const server = spawn(
     python,
-    ['-m', 'knot.interfaces.note_cli', 'serve', '--data-root', env.KNOT_DATA_ROOT, '--no-open'],
+    [
+      '-m',
+      'knot.interfaces.note_cli',
+      'serve',
+      '--data-root',
+      env.KNOT_DATA_ROOT,
+      '--no-open',
+      ...(allowReview ? ['--allow-review'] : []),
+    ],
     { cwd: root, env },
   );
   try {

@@ -37,6 +37,7 @@
     if (navigation.selection.view === 'library' && narrow.matches) setDrawer(true);
   });
   const questions = LibraryQuestions.create(index, reader, navigate, save);
+  const review = LibraryReviewQueue.create(index, reader, navigate, save, refreshSnapshot);
   const graph = LibraryGraph.create(index, {
     navigate,
     route: () => navigation.selection,
@@ -67,6 +68,7 @@
     return {
       selection: { ...selection },
       questions: selection.view === 'questions' ? questions.capture() : undefined,
+      review: selection.view === 'review' ? review.capture() : undefined,
       ...(includeRecents ? { recent: [...recent] } : {}),
       graph: graph.getState(),
 
@@ -83,6 +85,7 @@
   function applyState(saved) {
     graph.setState(saved.graph);
     questions.restore(saved.questions);
+    review.restore(saved.review);
 
     search.apply(saved);
     savedFolders = saved.selection.view === 'library' ? saved.folders : undefined;
@@ -189,15 +192,19 @@
       source = model.sources[selection.revision || selection.id];
     const library = selection.view === 'library';
     const asking = selection.view === 'questions';
+    const reviewing = selection.view === 'review';
+    document.body.classList.toggle('review-view', reviewing);
+    $('view-review').setAttribute('aria-pressed', String(reviewing));
+    $('review-panel').hidden = $('review-nav').hidden = !reviewing;
     document.body.classList.toggle('questions-view', asking);
     $('view-questions').setAttribute('aria-pressed', String(asking));
     $('questions-panel').hidden = $('question-nav').hidden = !asking;
-    $('navigation-panel').hidden = $('selection-bar').hidden = asking;
+    $('navigation-panel').hidden = $('selection-bar').hidden = asking || reviewing;
     document.body.classList.toggle('library-view', library);
     document.body.classList.toggle('reading-view', library && !!selection.id);
     $('index-tools').hidden = !library || !!selection.id;
     document.body.classList.toggle('no-context', !record);
-    $('investigation').hidden = library || asking || !record;
+    $('investigation').hidden = library || asking || reviewing || !record;
     $('jump-context').textContent = library ? 'Evidence & links' : 'Connections';
     if (library) placeContext();
     $('view-graph').setAttribute('aria-pressed', String(selection.view === 'graph'));
@@ -253,6 +260,7 @@
     const selection = navigation.selection;
     // A history step can change the question while a native dialog is open.
     if (!$('questions-panel').hidden) questions.dismiss();
+    if (!$('review-panel').hidden) review.dismiss();
     authoring?.update();
     const isIdle = selection.view === 'idle';
     document.body.classList.toggle('idle-active', isIdle);
@@ -263,14 +271,15 @@
       $('view-graph').setAttribute('aria-pressed', 'false');
       $('view-library').setAttribute('aria-pressed', 'false');
       $('view-questions').setAttribute('aria-pressed', 'false');
+      $('view-review').setAttribute('aria-pressed', 'false');
       return;
     }
     setDrawer(false);
 
     renderHeader(selection);
-    if (selection.view === 'questions') {
-      questions.render(selection);
-      $('main-panel').scrollTop = scrolls.questions || 0;
+    if (selection.view === 'questions' || selection.view === 'review') {
+      (selection.view === 'questions' ? questions : review).render(selection);
+      $('main-panel').scrollTop = scrolls[selection.view] || 0;
       performance.mark('knot-view-ready');
       return;
     }
@@ -306,7 +315,7 @@
     if (mark.bottom > bounds.bottom || mark.top < bounds.top + header)
       panel.scrollTop += mark.top - bounds.top - header - 32;
   }
-  for (const view of ['graph', 'library', 'questions', 'idle'])
+  for (const view of ['graph', 'library', 'questions', 'review', 'idle'])
     $('view-' + view).addEventListener('click', () => navigation.switchView(view));
   $('read-selection').addEventListener('click', () => navigation.switchView('library'));
   $('return-graph').addEventListener('click', () => {
@@ -438,6 +447,11 @@
       }
     },
     resumeView: (saved) => {
+      if (saved.selection.view === 'review') {
+        review.restore(saved.review);
+        scrolls.review = saved.scrolls.review;
+        return;
+      }
       if (saved.selection.view === 'questions') {
         questions.restore(saved.questions);
         scrolls.questions = saved.scrolls.questions;
@@ -454,20 +468,23 @@
       if (index.byId.has(id)) recent = [id, ...recent.filter((other) => other !== id)].slice(0, 20);
     },
   });
+  /** @param {LibrarySnapshot} snapshot @param {LibraryRoute} [route] */
+  function refreshSnapshot(snapshot, route) {
+    if (idle.active) navigation.switchView('library');
+    Object.assign(model, snapshot);
+    Object.assign(index, LibraryModel.create(model));
+    directory = undefined;
+    readerKey = '';
+    $('library-tree').replaceChildren();
+    search.tree();
+    metadata();
+    navigate(route || navigation.selection);
+  }
   if (model.authoring && typeof LibraryAuthoring !== 'undefined') {
     authoring = LibraryAuthoring.create(index, {
       selection: () => navigation.selection,
-      refresh: (snapshot, note) => {
-        if (idle.active) navigation.switchView('library');
-        Object.assign(model, snapshot);
-        Object.assign(index, LibraryModel.create(model));
-        directory = undefined;
-        readerKey = '';
-        $('library-tree').replaceChildren();
-        search.tree();
-        metadata();
-        navigate(note ? { view: 'library', id: note } : navigation.selection);
-      },
+      refresh: (snapshot, note) =>
+        refreshSnapshot(snapshot, note ? { view: 'library', id: note } : undefined),
     });
   }
   search.tree();

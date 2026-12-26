@@ -17,6 +17,9 @@ DOMAIN_PREDICATES = frozenset(
     'proposed implemented enabled developed mentored hasMember eventCount used '
     'attributedByAuthorTo hasCompetency hasCriterion requires'.split()
 )
+RELATIONSHIP_IRIS = frozenset(VOCAB + name for name in DOMAIN_PREDICATES) | {
+    'http://www.w3.org/2004/02/skos/core#definition'
+}
 ACTOR_TYPES = {VOCAB + 'Person', VOCAB + 'Group', 'http://www.w3.org/ns/prov#Agent'}
 SPECIFIC_TYPES = {
     VOCAB + kind
@@ -31,9 +34,7 @@ def validate_relationship(subject: object, predicate: object, obj: object) -> No
     """Reject unsupported structure/vocabulary, never missing or uncertain domain types."""
     if not isinstance(subject, NamedNode) or not isinstance(predicate, NamedNode):
         raise ValueError('Assertion subject and predicate must be named IRIs')
-    if predicate.value not in {VOCAB + name for name in DOMAIN_PREDICATES} | {
-        'http://www.w3.org/2004/02/skos/core#definition'
-    }:
+    if predicate.value not in RELATIONSHIP_IRIS:
         raise ValueError(f'Unsupported assertion predicate: {predicate.value}')
     if not isinstance(obj, (NamedNode, Literal)):
         raise ValueError('Assertion object must be a named IRI or an RDF literal')

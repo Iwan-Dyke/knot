@@ -305,7 +305,10 @@ const LibraryReader = (() => {
         parent.append(button('Read current note', () => navigate({ view: 'library', id })));
       let cited;
       if (settings.pin) {
-        for (const claim of Object.values(model.claims)) {
+        for (const claim of [
+          ...Object.values(model.claims),
+          ...Object.values(model.historical_claims),
+        ]) {
           cited = claim.evidence.find((p) => p.id === settings.pin && p.revision === revision);
           if (cited) break;
         }

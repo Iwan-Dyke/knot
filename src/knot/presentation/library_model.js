@@ -258,7 +258,7 @@ const LibraryModel = (() => {
   function route(hash, initialRecord = null) {
     const params = new URLSearchParams(hash.replace(/^#/, ''));
     return {
-      view: ['library', 'idle', 'questions'].includes(params.get('view'))
+      view: ['library', 'idle', 'questions', 'review'].includes(params.get('view'))
         ? params.get('view')
         : 'graph',
       id: hash ? params.get('id') : initialRecord,
@@ -268,6 +268,14 @@ const LibraryModel = (() => {
         : {}),
       ...(params.get('view') === 'questions' && params.get('ask')
         ? { question: questionParams(params) }
+        : {}),
+      ...(params.get('view') === 'review' && (params.has('queue') || params.has('target'))
+        ? {
+            review: {
+              queue: params.get('queue') || 'claims',
+              target: params.get('target') || undefined,
+            },
+          }
         : {}),
       ...(params.get('view') === 'graph' && params.get('map') ? { map: params.get('map') } : {}),
       ...folderPath({
@@ -307,6 +315,10 @@ const LibraryModel = (() => {
     if (selection.revision) params.set('revision', selection.revision);
     if (selection.view === 'library' && selection.revision && selection.pin)
       params.set('pin', selection.pin);
+    if (selection.view === 'review' && selection.review) {
+      params.set('queue', selection.review.queue);
+      if (selection.review.target) params.set('target', selection.review.target);
+    }
     if (selection.view === 'questions' && selection.question) {
       // Keep the same saved SELECT even if filters were chosen in a different order.
       const fields = /** @type {const} */ ([

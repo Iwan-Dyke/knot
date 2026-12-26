@@ -22,6 +22,7 @@ from knot.graph.knowledge import Record, entries
 from knot.graph.query import identity_bindings, load_store
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.presentation.library_folders import ThemeFolder, theme_folders
+from knot.presentation.library_review import pending_identities, resolved_names
 from knot.presentation.markup import render_markup
 from knot.presentation.note_records import _verified_notes
 from knot.presentation.relationship_labels import (
@@ -31,6 +32,7 @@ from knot.presentation.relationship_labels import (
 )
 from knot.retrieval_engine.context import _labels
 from knot.retrieval_engine.evidence import _Evidence
+from knot.reviewing.identities import history as identity_history
 from knot.reviewing.state import read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
@@ -112,6 +114,8 @@ class Snapshot(TypedDict):
     themes: list[Record]
     reviews: list[Record]
     historical_claims: dict[str, Record]
+    identity_proposals: NotRequired[dict[str, Record]]
+    identity_reviews: NotRequired[list[Record]]
     query_types: NotRequired[dict[str, list[str]]]
     graph_priorities: NotRequired[GraphPriorities]
     theme_folders: NotRequired[dict[str, list[ThemeFolder]]]
@@ -186,16 +190,34 @@ class _SourceIndex:
 
 
 def _review_history(
-    root: Path, bindings: dict[str, str], index: _SourceIndex, projection: bytes
+    root: Path,
+    bindings: dict[str, str],
+    index: _SourceIndex,
+    projection: bytes,
+    claims: dict[str, Record],
 ) -> tuple[list[Record], dict[str, Record]]:
     events: list[Record] = [
         {k: v for k, v in event.items() if k != 'store'} for event in read_events(root)
     ]
     historical: dict[str, Record] = {}
-    if events:
+    if events or bindings:
         history_store = load_store(
             root / 'graph', history=True, include_notes=False, allow_empty=True
         )
+        # Corrections must preserve source-scoped endpoints when the reviewer
+        # only changes the predicate, rationale or the other endpoint.
+        if bindings:
+            targets = set(bindings.values())
+            for key, claim in claims.items():
+                if not any(claim[end]['id'] in targets for end in ('subject', 'object')):
+                    continue
+                triple = next(history_store.quads_for_pattern(None, None, None, NamedNode(key)))
+                for end in ('subject', 'object'):
+                    value = term_value(getattr(triple, end))
+                    if value != claim[end]['id']:
+                        claim[end]['original_id'] = value
+        if not events:
+            return events, historical
         # The projection depends on accepted identities. Historical assertions
         # retain original endpoints, so compare the actual mappings before reuse.
         if {s.value: t.value for s, t in identity_bindings(history_store).items()} != bindings:
@@ -442,7 +464,8 @@ def build_snapshot(
                     {'origin': 'RecordedType', 'status': 'Unreviewed'},
                 )
 
-    events, historical = _review_history(root, bindings, index, projection)
+    events, historical = _review_history(root, bindings, index, projection, claims)
+    resolved_names(claims, entities, preferred, bindings)
 
     for item in entities.values():
         item['types'] = [t for t in item['types'] if t != 'Entity'] or ['Entity']
@@ -474,6 +497,8 @@ def build_snapshot(
         'themes': list(themes.values()),
         'reviews': events,
         'historical_claims': historical,
+        'identity_proposals': pending_identities(store, claims, historical),
+        'identity_reviews': identity_history(root, reader),
         'theme_folders': theme_folders(root, notes, entities, themes),
         'graph_priorities': graph_priorities(root, notes, entities),
     }

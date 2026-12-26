@@ -134,6 +134,7 @@ All paths below are relative to the selected dataset root.
 | `curation/` | Imported extraction inputs, identity bindings, preferred labels and evidence qualifications |
 | `reviews/events/` | Immutable assertion review events, maintained by the review writer |
 | `reviews/explanations/` | Immutable per-request approval/withdrawal chains, maintained by `knot explain` |
+| `reviews/identities/` | [Viewer identity decisions](reviews.md#review-identity), with the previous and updated binding and exact citations |
 | `reviews/` | Identity decisions and dataset-specific review records |
 | `migration/` | Archive inventory, conversion ledgers, retained extracted text and coverage reports |
 | `organisation/` | Theme/type catalogue, theme reviews and generated-output hashes |

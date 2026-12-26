@@ -435,7 +435,7 @@ class TestLibraryServer:
         assert result['current']['body'] == 'A concurrent update.'
         assert len(note_history(self.root, self.original['note'])) == 2
 
-    def test_existing_claims_reviews_and_pinned_evidence_survive_source_edit(self):
+    def pending_claim(self):
         source = create_note(self.root, 'A team proposed a garden trial.', author='Writer')
         claim = 'urn:knot:assertion:example-proposal'
         publish_candidate(
@@ -452,6 +452,56 @@ class TestLibraryServer:
                 'sources': [source_pin(self.root, source['revision'], source['body'], 0)],
             },
         )
+        return source, claim
+
+    def test_review_permission_is_separate_and_a_lost_response_cannot_duplicate_a_write(self):
+        _, claim = self.pending_claim()
+        before = self.files()
+        model = self.request('api/snapshot')[1]
+        body = {
+            'target': claim,
+            'kind': 'claim',
+            'action': 'accept',
+            'reviewer': 'Example reviewer',
+            'reason': 'Source checked.',
+            'expected': model['manifest']['fingerprint'],
+        }
+        assert self.request('api/review', payload=body)[0] == 403
+        assert 'const LibraryReviewEditor' not in self.request()[1]
+        self.server.allow_review = True
+        assert self.request('api/review')[0] == 404
+        assert self.request('api/review?all=true', payload=body)[0] == 404
+        for headers in (
+            {'Origin': 'null'},
+            {'X-Knot-Session': 'wrong'},
+            {'Sec-Fetch-Site': 'cross-site'},
+        ):
+            assert self.request('api/review', headers=headers, payload=body)[0] == 403
+        for bad in (
+            [],
+            {'action': 'accept'},
+            {**body, 'reason': ''},
+            {**body, 'agent': 'automatic'},
+        ):
+            assert self.request('api/review', payload=bad)[0] == 422
+        assert self.files() == before
+        with patch(
+            'knot.interfaces.library_server.build_snapshot',
+            side_effect=ValueError('Refresh failed'),
+        ):
+            status, receipt, headers = self.request('api/review', payload=body)
+            assert status == 200, receipt
+            assert headers['Cache-Control'] == 'no-store'
+            assert self.request('api/snapshot')[0] == 422
+        assert self.request('api/review', payload=body)[0] == 409
+        after = self.request('api/snapshot')[1]
+        assert self.request('api/review', payload=body)[0] == 409
+        assert [event['id'] for event in after['reviews']] == [receipt['id']]
+        assert after['claims'][claim]['status'] == 'Accepted'
+        assert after['claims'][claim]['evidence'] == model['claims'][claim]['evidence']
+
+    def test_existing_claims_reviews_and_pinned_evidence_survive_source_edit(self):
+        source, claim = self.pending_claim()
         decide(self.root, claim, 'accept', reviewer='Example reviewer', reason='Checked source.')
         before = self.files()
         status, _, _ = self.request(

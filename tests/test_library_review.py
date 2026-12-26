@@ -1,0 +1,337 @@
+"""Owner review should preserve the claims, identities and exact sources behind a decision."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pyoxigraph import NamedNode
+from support.migrate import Migration
+from support.review_provenance import ASSERTION
+
+from knot.graph.knowledge import rebuild
+from knot.graph.query import identity_bindings, load_store
+from knot.graph.rdf import VOCAB, write_bytes
+from knot.ingestion.migrate import migrate
+from knot.interfaces.library_review import ReviewConflict, review
+from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
+from knot.reviewing.state import fingerprint
+from knot.writing.notes import create_note, read_note
+
+pytestmark = pytest.mark.integration
+
+
+def snapshot(root: Path) -> Snapshot:
+    model = build_snapshot(root, render_html=False)
+    model['manifest']['fingerprint'] = input_signature(root)
+    return model
+
+
+def request(
+    model: Snapshot, kind: str = 'claim', action: str = 'accept', **fields: Any
+) -> dict[str, Any]:
+    return {
+        'kind': kind,
+        'action': action,
+        'target': next(iter(model['claims'] if kind == 'claim' else model['identity_proposals'])),
+        'reviewer': 'Example reviewer',
+        'reason': 'Checked against the source.',
+        'expected': model['manifest']['fingerprint'],
+        **fields,
+    }
+
+
+@pytest.fixture
+def imported(migration_data: Migration) -> Path:
+    root = migration_data.root
+    folder = root / 'curation'
+    folder.mkdir()
+    migration_data.claim_path.rename(folder / 'curated-test.json')
+    binding = {
+        'source_sha256': migration_data.claim['source_sha256'],
+        'label': 'Atlas',
+        'entity_id': 'urn:example:atlas',
+        'rationale': 'Possible match in the same project.',
+    }
+    (folder / 'entities.json').write_text(json.dumps({'bindings': [binding], 'version': 1}))
+    migrate(root)
+    return root
+
+
+class TestRelationshipReview:
+    def test_claim_can_change_both_ends_then_be_reviewed_separately(self, review_data):
+        root = review_data.root
+        review_data.write_source(native=True)
+        note = create_note(root, 'A separate reading note.', title='Reading')
+        before = snapshot(root)
+        claim = before['claims'][ASSERTION]
+        change = {
+            'subject': note['note'],
+            'predicate': VOCAB + 'relatedTo',
+            'object': claim['subject']['id'],
+            'rationale': 'Reading lists the author.',
+        }
+        receipt = review(root, before, request(before, action='correct', change=change))
+        after = snapshot(root)
+        revised = after['claims'][receipt['replacement_id']]
+        assert revised['subject']['label'] == 'Reading'
+        assert revised['object']['id'] == claim['subject']['id']
+        assert revised['predicate'] == change['predicate']
+        assert revised['rationale'] == change['rationale']
+        assert revised['evidence'] == claim['evidence']
+        assert (revised['status'], revised['origin']) == ('Unreviewed', 'Inferred')
+        assert after['historical_claims'][ASSERTION]['object'] == 'urn:project:example'
+        assert ASSERTION not in after['claims']
+        with pytest.raises(ReviewConflict):
+            review(root, before, request(before))
+        review(root, after, request(after))
+        accepted = snapshot(root)
+        assert accepted['claims'][revised['id']]['status'] == 'Accepted'
+        assert accepted['reviews'][-1]['previous'] == receipt['id']
+        with pytest.raises(ValueError, match='pending'):
+            review(root, accepted, request(accepted, action='reject'))
+
+    @pytest.mark.parametrize(
+        ('fields', 'message'),
+        [
+            ({'action': 'merge'}, 'Unknown review'),
+            ({'kind': 'record'}, 'Unknown review'),
+            ({'target': 'urn:example:missing'}, 'pending relationship'),
+            ({'action': 'correct'}, 'missing review fields'),
+            ({'reason': '  '}, 'reviewer and reason'),
+            ({'reviewer': False}, 'reviewer and reason'),
+            ({'expected': 42}, 'reviewer and reason'),
+            ({'accept_replacement': True}, 'Unexpected'),
+            ({'change': {'object': 'urn:project:example'}}, 'Unexpected'),
+            (
+                {'action': 'correct', 'change': {'object': 'urn:project:example'}},
+                'at least one field',
+            ),
+            (
+                {'action': 'correct', 'change': {'object': 'urn:example:injected'}},
+                'existing record',
+            ),
+            ({'action': 'correct', 'change': {'value': 'plain text'}}, 'Only the records'),
+            ({'action': 'correct', 'change': {'object_label': 'Changed'}}, 'Only the records'),
+            (
+                {'action': 'correct', 'change': {'predicate': VOCAB + 'reviewStatus'}},
+                'Unsupported assertion predicate',
+            ),
+            ({'action': 'correct', 'change': {'additional_sources': []}}, 'nonempty text'),
+        ],
+    )
+    def test_untrusted_fields_never_write_a_decision(self, review_data, fields, message):
+        review_data.write_source()
+        model = snapshot(review_data.root)
+        with pytest.raises(ValueError, match=message):
+            review(review_data.root, model, {**request(model), **fields})
+        assert input_signature(review_data.root) == model['manifest']['fingerprint']
+
+    def test_rechecks_inputs_inside_the_decision_lock(self, review_data, monkeypatch):
+        root = review_data.root
+        review_data.write_source()
+        model = snapshot(root)
+        versions = iter([model['manifest']['fingerprint'], 'changed'])
+        monkeypatch.setattr(
+            'knot.interfaces.library_review.input_signature', lambda _: next(versions)
+        )
+        with pytest.raises(ReviewConflict):
+            review(root, model, request(model))
+        assert not snapshot(root)['reviews']
+
+    @pytest.mark.parametrize(
+        ('suffix', 'value'),
+        [('@fr', 'prévu'), ('^^<http://www.w3.org/2001/XMLSchema#integer>', '13')],
+    )
+    def test_literal_correction_preserves_language_or_datatype(self, review_data, suffix, value):
+        root = review_data.root
+        review_data.write_source()
+        path = root / 'graph/additions.trig'
+        path.write_text(path.read_text().replace('<urn:project:example>', '"12"' + suffix))
+        model = snapshot(root)
+        original = model['claims'][ASSERTION]['object']
+        if original['datatype'].endswith('#integer'):
+            with pytest.raises(ValueError, match='lexical'):
+                review(root, model, request(model, action='correct', change={'value': 'invalid'}))
+        receipt = review(root, model, request(model, action='correct', change={'value': value}))
+        obj = snapshot(root)['claims'][receipt['replacement_id']]['object']
+        assert obj['value'] == value
+        assert (obj['language'], obj['datatype']) == (original['language'], original['datatype'])
+
+
+class TestIdentityReview:
+    def test_identity_approval_projects_without_changing_claims_or_native_associations(
+        self, imported
+    ):
+        model = snapshot(imported)
+        proposal = next(iter(model['identity_proposals'].values()))
+        note = create_note(imported, 'Trial notes.', entities=[proposal['source']])
+        before = snapshot(imported)
+        target = proposal['claims'][0]
+        original = fingerprint(load_store(imported / 'graph', history=True), target)
+        receipt = review(imported, before, request(before, 'identity'))
+        after = snapshot(imported)
+        assert not after['identity_proposals']
+        assert not after['reviews']
+        assert after['identity_reviews'][0]['id'] == receipt['id']
+        assert after['claims'][target]['status'] == 'Unreviewed'
+        assert after['claims'][target]['object']['id'] == proposal['entity']
+        assert after['claims'][target]['object']['original_id'] == proposal['source']
+        assert fingerprint(load_store(imported / 'graph', history=True), target) == original
+        assert read_note(imported, note['note'])['entities'] == [proposal['source']]
+        event = json.loads(next((imported / 'reviews/identities').glob('*.json')).read_bytes())
+        assert event['evidence'] == before['claims'][target]['evidence']
+        assert event['source'] == proposal['source']
+        assert event['before']['rationale'] == proposal['rationale']
+        assert event['after']['reviewer'] == event['reviewer'] == 'Example reviewer'
+        assert json.loads((imported / 'curation/entities.json').read_bytes())['version'] == 1
+        migrate(imported)
+        assert input_signature(imported) == after['manifest']['fingerprint']
+        # Correcting another field must not silently make the canonical IRI permanent.
+        change = {'predicate': VOCAB + 'relatedTo'}
+        result = review(imported, after, request(after, action='correct', change=change))
+        new_id = result['replacement_id']
+        raw = load_store(imported / 'graph', history=True)
+        assert (
+            next(raw.quads_for_pattern(None, None, None, NamedNode(new_id))).object.value
+            == proposal['source']
+        )
+        assert snapshot(imported)['claims'][new_id]['object']['id'] == proposal['entity']
+
+    def test_identity_retarget_requires_another_review_and_does_not_imply_approval(self, imported):
+        before = snapshot(imported)
+        current = next(iter(before['identity_proposals'].values()))
+        claim = next(iter(before['claims'].values()))
+        for key in ('urn:example:unknown', current['source'], current['entity']):
+            with pytest.raises(ValueError, match='entity|identity'):
+                review(
+                    imported, before, request(before, 'identity', 'correct', change={'entity': key})
+                )
+        destination = claim['subject']['id']
+        receipt = review(
+            imported, before, request(before, 'identity', 'correct', change={'entity': destination})
+        )
+        revised = snapshot(imported)
+        assert revised['identity_proposals'][receipt['proposal']]['entity'] == destination
+        assert revised['claims'] == before['claims']
+        assert not identity_bindings(load_store(imported / 'graph'))
+        review(imported, revised, request(revised, 'identity', 'reject'))
+        after = snapshot(imported)
+        assert not after['identity_proposals']
+        assert not identity_bindings(load_store(imported / 'graph'))
+        assert after['claims'] == before['claims']
+        assert [r['action'] for r in after['identity_reviews']] == ['correct', 'reject']
+
+    def test_organised_dataset_reclassifies_projected_endpoints_and_respects_local_edits(
+        self, imported
+    ):
+        folder = imported / 'organisation'
+        folder.mkdir()
+        catalogue = folder / 'catalogue.json'
+        catalogue.write_text(json.dumps({'themes': []}))
+        rebuild(imported)
+        previous = catalogue.read_bytes()
+        initial = snapshot(imported)
+        review(imported, initial, request(initial, 'identity'))
+        matched = snapshot(imported)
+        assert next(iter(matched['claims'].values()))['classification']['status'] == 'Unreviewed'
+        protected = imported / 'graph/organisation.trig'
+        changed = protected.read_bytes() + b'# Operator edit\n'
+        protected.write_bytes(changed)
+        current = snapshot(imported)
+        receipt = review(imported, current, request(current, action='reject'))
+        assert receipt['organisation'] == 'stale'
+        assert not snapshot(imported)['claims']
+        assert protected.read_bytes() == changed
+        assert catalogue.read_bytes() == previous
+
+    def test_relationship_rejection_leaves_identity_and_citation_reviewable(self, imported):
+        before = snapshot(imported)
+        review(imported, before, request(before, action='reject'))
+        after = snapshot(imported)
+        assert not after['claims']
+        assert after['identity_proposals'] == before['identity_proposals']
+        review(imported, after, request(after, 'identity', 'reject'))
+        assert not snapshot(imported)['identity_proposals']
+
+
+class TestIdentityIntegrity:
+    def test_remote_catalogue_edit_or_unreproducible_migration_stops_review(self, imported):
+        before = snapshot(imported)
+        path = imported / 'curation/entities.json'
+        data = json.loads(path.read_bytes())
+        data['bindings'].append({**data['bindings'][0], 'label': 'Another'})
+        path.write_text(json.dumps(data))
+        with pytest.raises(ReviewConflict):
+            review(imported, before, request(before, 'identity'))
+        refreshed = snapshot(imported)
+        with pytest.raises(ValueError, match='disagree'):
+            review(imported, refreshed, request(refreshed, 'identity'))
+        assert input_signature(imported) == refreshed['manifest']['fingerprint']
+
+    def test_identity_write_failure_rolls_back_each_owned_file(self, imported, monkeypatch):
+        before = snapshot(imported)
+
+        def fail_event(path: Path, data: bytes) -> None:
+            if path.parent.name == 'identities':
+                raise OSError('Test disk error')
+            write_bytes(path, data)
+
+        monkeypatch.setattr('knot.reviewing.identities.write_bytes', fail_event)
+        with pytest.raises(OSError, match='disk error'):
+            review(imported, before, request(before, 'identity'))
+        assert input_signature(imported) == before['manifest']['fingerprint']
+
+    @pytest.mark.parametrize(
+        ('file', 'content', 'error'),
+        [
+            ('migration/conversion.json', '{}', 'conversion ledger'),
+            ('migration/REPORT.md', 'Other changes', 'generated import'),
+            ('curation/entities.json', '{"bindings": [null]}', 'Invalid binding'),
+        ],
+    )
+    def test_incomplete_import_never_overwrites_the_catalogue(self, imported, file, content, error):
+        (imported / file).write_text(content)
+        model = snapshot(imported)
+        with pytest.raises(ValueError, match=error):
+            review(imported, model, request(model, 'identity'))
+        assert input_signature(imported) == model['manifest']['fingerprint']
+
+    def test_reviewer_cannot_accept_conflicting_matches_but_can_decline_the_other(self, imported):
+        path = imported / 'curation/entities.json'
+        data = json.loads(path.read_bytes())
+        data['bindings'].append({**data['bindings'][0], 'entity_id': 'urn:example:alternate'})
+        path.write_text(json.dumps(data))
+        migrate(imported)
+        before = snapshot(imported)
+        first = next(
+            item
+            for item in before['identity_proposals'].values()
+            if item['entity'] == 'urn:example:atlas'
+        )
+        review(imported, before, request(before, 'identity', target=first['id']))
+        after = snapshot(imported)
+        with pytest.raises(ValueError, match='conflicts'):
+            review(imported, after, request(after, 'identity'))
+        review(imported, after, request(after, 'identity', 'reject'))
+        migrate(imported)
+        assert not snapshot(imported)['identity_proposals']
+        assert identity_bindings(load_store(imported / 'graph')) == {
+            NamedNode(first['source']): NamedNode(first['entity'])
+        }
+
+    @pytest.mark.parametrize('changed', ['reason', 'quote'])
+    def test_changed_identity_review_does_not_display_false_evidence(self, imported, changed):
+        before = snapshot(imported)
+        review(imported, before, request(before, 'identity', 'reject'))
+        path = next((imported / 'reviews/identities').glob('viewer-*.json'))
+        record = json.loads(path.read_bytes())
+        if changed == 'reason':
+            record['reason'] = 'A different justification.'
+        else:
+            record['evidence'][0]['quote'] = 'A different quotation.'
+        path.write_text(json.dumps(record))
+        with pytest.raises(ValueError, match='Identity review no longer matches'):
+            snapshot(imported)

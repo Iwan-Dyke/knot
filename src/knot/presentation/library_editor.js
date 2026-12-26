@@ -10,7 +10,7 @@ const LibraryEditor = (() => {
     /**
      * @template ResponseBody
      * @param {string} route
-     * @param {NoteSubmission | PrioritySubmission | {body:string;format:string} | {query:string;expected:string}} [payload]
+     * @param {NoteSubmission | PrioritySubmission | ReviewSubmission | {body:string;format:string} | {query:string;expected:string}} [payload]
      * @returns {Promise<ResponseBody>}
      */
     async function request(route, payload) {
@@ -48,6 +48,8 @@ const LibraryEditor = (() => {
       snapshot: () => request('snapshot'),
       /** @param {{query:string;expected:string}} payload @returns {Promise<SelectResult>} */
       query: (payload) => request('query', payload),
+      /** @param {ReviewSubmission} payload @returns {Promise<ReviewReceipt>} */
+      review: (payload) => request('review', payload),
       /** @returns {Promise<{themes: LibraryTheme[]}>} */
       themes: () => request('themes'),
       /** @param {PrioritySubmission} payload @returns {Promise<{saved:PriorityChoice|boolean}>} */

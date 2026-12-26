@@ -43,35 +43,39 @@ class _Revisions:
     extracted_texts: dict[str, bytes]
 
 
-def _add_bindings(root: Path, curation: Path, dataset: Dataset) -> None:
+def proposal_id(binding: dict[str, Any]) -> str:
+    return identifier('identity-proposal', json.dumps(binding, sort_keys=True))
+
+
+def source_entity(binding: dict[str, Any]) -> str:
+    return identifier('entity', binding['source_sha256'] + '\0' + binding['label'])
+
+
+def _add_bindings(dataset: Dataset, proposals: list[dict[str, Any]]) -> None:
     bindings: dict[tuple[str, str], str] = {}
-    binding_path = managed_path(root, curation.relative_to(root) / 'entities.json')
-    if binding_path.exists():
-        for binding in json.loads(binding_path.read_text())['bindings']:
-            identity_key = (binding['source_sha256'], binding['label'])
+    for binding in proposals:
+        identity_key = (binding['source_sha256'], binding['label'])
+        status = binding.get('status', 'unreviewed').lower()
+        if status not in ('accepted', 'unreviewed', 'rejected'):
+            raise ValueError(f'Invalid identity review status: {status}')
+        if status == 'accepted':
+            # A declined alternative must not conflict with the approved match
+            # merely because it follows that match in the catalogue.
             if identity_key in bindings and bindings[identity_key] != binding['entity_id']:
                 raise ValueError(f'Conflicting entity binding: {identity_key}')
-            status = binding.get('status', 'unreviewed').lower()
-            if status not in ('accepted', 'unreviewed', 'rejected'):
-                raise ValueError(f'Invalid identity review status: {status}')
-            if status == 'accepted':
-                bindings[identity_key] = binding['entity_id']
-            identity = identifier('identity-proposal', json.dumps(binding, sort_keys=True))
-            dataset.add(identity, VOCAB + 'entity', binding['entity_id'])
-            dataset.add(
-                identity,
-                VOCAB + 'sourceEntity',
-                identifier('entity', binding['source_sha256'] + '\0' + binding['label']),
-            )
-            dataset.add(identity, VOCAB + 'sourceLabel', binding['label'], literal=True)
-            dataset.add(identity, VOCAB + 'revision', BASE + 'revision:' + binding['source_sha256'])
-            dataset.add(identity, VOCAB + 'rationale', binding['rationale'], literal=True)
-            dataset.add(identity, VOCAB + 'reviewStatus', VOCAB + status.capitalize())
-            for key in ('reviewer', 'time'):
-                if key in binding:
-                    if not isinstance(binding[key], str) or not binding[key].strip():
-                        raise ValueError(f'Invalid identity review {key}')
-                    dataset.add(identity, VOCAB + key, binding[key], literal=True)
+            bindings[identity_key] = binding['entity_id']
+        identity = proposal_id(binding)
+        dataset.add(identity, VOCAB + 'entity', binding['entity_id'])
+        dataset.add(identity, VOCAB + 'sourceEntity', source_entity(binding))
+        dataset.add(identity, VOCAB + 'sourceLabel', binding['label'], literal=True)
+        dataset.add(identity, VOCAB + 'revision', BASE + 'revision:' + binding['source_sha256'])
+        dataset.add(identity, VOCAB + 'rationale', binding['rationale'], literal=True)
+        dataset.add(identity, VOCAB + 'reviewStatus', VOCAB + status.capitalize())
+        for key in ('reviewer', 'time'):
+            if key in binding:
+                if not isinstance(binding[key], str) or not binding[key].strip():
+                    raise ValueError(f'Invalid identity review {key}')
+                dataset.add(identity, VOCAB + key, binding[key], literal=True)
 
 
 def _extract_revisions(root: Path, inventory: Inventory, dataset: Dataset) -> _Revisions:
@@ -249,7 +253,7 @@ def _add_claims(
     return count
 
 
-def _write_report(root: Path, summary: dict[str, int], records: dict[str, dict[str, Any]]) -> None:
+def _report(summary: dict[str, int], records: dict[str, dict[str, Any]]) -> bytes:
     report = (
         '# Migration coverage\n\nImport snapshot only; current decisions and conversation confirmations are reported by `just review summary`.\n\n'
         + '\n'.join(f'- {k}: {v}' for k, v in summary.items())
@@ -260,11 +264,10 @@ def _write_report(root: Path, summary: dict[str, int], records: dict[str, dict[s
         claims = sum(len(p['assertions']) for p in record['passages'])
         notes = record['warnings'] + record.get('curation_review', {}).get('limitations', [])
         report += f'| {", ".join(record["source_paths"])} | {record["semantic_status"]} | {claims} | {"; ".join(notes).replace("|", "/")} |\n'
-    write_bytes(managed_path(root, 'migration/REPORT.md'), report.encode())
+    return report.encode()
 
 
-def migrate(root: str | Path) -> dict[str, Any]:
-    root = Path(root).resolve()
+def curation_directory(root: Path) -> Path:
     curation = managed_path(root, 'curation')
     legacy = managed_path(root, 'migration')
     if curation.exists():
@@ -277,6 +280,12 @@ def migrate(root: str | Path) -> dict[str, Any]:
             raise ValueError('Curation inputs are split; move all inputs into curation/')
     else:
         curation = legacy
+    return curation
+
+
+def migrate(root: str | Path) -> dict[str, Any]:
+    root = Path(root).resolve()
+    curation = curation_directory(root)
     inventory = json.loads(managed_path(root, 'migration/inventory.json').read_text())
     if inventory['summary']['errors']:
         raise ValueError('Resolve inventory errors before migration')
@@ -305,7 +314,9 @@ def migrate(root: str | Path) -> dict[str, Any]:
             curation_files[term_value(quad.subject)] = term_value(quad.object)
 
     dataset = Dataset()
-    _add_bindings(root, curation, dataset)
+    binding_path = managed_path(root, curation.relative_to(root) / 'entities.json')
+    if binding_path.exists():
+        _add_bindings(dataset, json.loads(binding_path.read_text())['bindings'])
     revisions = _extract_revisions(root, inventory, dataset)
     count = _add_claims(root, curation, dataset, revisions, curation_files, generated_at)
     records = revisions.records
@@ -370,7 +381,7 @@ def migrate(root: str | Path) -> dict[str, Any]:
         'revisions': records,
     }
     atomic_json(previous_path, ledger)
-    _write_report(root, summary, records)
+    write_bytes(managed_path(root, 'migration/REPORT.md'), _report(summary, records))
     return ledger
 
 

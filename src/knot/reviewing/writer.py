@@ -6,6 +6,7 @@ import argparse
 import fcntl
 import json
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -90,6 +91,26 @@ def _verify_evidence(
                 raise ValueError('Evidence quotation does not match its source')
 
 
+def _replacement_object(replacement: dict[str, Any]) -> NamedNode | Literal:
+    literal = replacement.get('object_is_literal', False)
+    if type(literal) is not bool:
+        raise ValueError('Replacement object_is_literal must be a boolean')
+    value = replacement['object']
+    datatype = replacement.get('object_datatype')
+    language = replacement.get('object_language')
+    if datatype is not None or language is not None:
+        if not literal or (datatype is not None and language is not None):
+            raise ValueError('Choose one datatype or language for a literal replacement')
+        if not isinstance(datatype or language, str) or not (datatype or language):
+            raise ValueError('A literal datatype or language must be nonempty text')
+        return (
+            Literal(value, datatype=NamedNode(datatype))
+            if datatype
+            else Literal(value, language=language)
+        )
+    return Literal(value) if literal else NamedNode(value)
+
+
 def _add_correction(
     dataset: Dataset,
     store: Store,
@@ -103,11 +124,11 @@ def _add_correction(
     new_id = event_id + ':replacement'
     dataset.add(event_id, VOCAB + 'replacement', new_id, graph=EVENTS.value)
     dataset.add(new_id, VOCAB + 'supersedes', target)
+    obj = _replacement_object(replacement)
     dataset.add(
         replacement['subject'],
         replacement['predicate'],
-        replacement['object'],
-        literal=replacement.get('object_is_literal', False),
+        obj if isinstance(obj, Literal) else obj.value,
         graph=new_id,
     )
     for key, value in [
@@ -155,6 +176,7 @@ def decide(
     replacement: dict[str, Any] | None = None,
     accept_replacement: bool = False,
     expected: str | None = None,
+    check_current: Callable[[], None] | None = None,
 ) -> dict[str, str]:
     from knot.graph.query import load_store
 
@@ -168,13 +190,10 @@ def decide(
             for key in required
         ):
             raise ValueError(f'Replacement requires: {", ".join(required)}')
-        literal = replacement.get('object_is_literal', False)
-        if type(literal) is not bool:
-            raise ValueError('Replacement object_is_literal must be a boolean')
         validate_relationship(
             NamedNode(replacement['subject']),
             NamedNode(replacement['predicate']),
-            Literal(replacement['object']) if literal else NamedNode(replacement['object']),
+            _replacement_object(replacement),
         )
     directory = managed_path(root, 'reviews/events')
     directory.mkdir(parents=True, exist_ok=True)
@@ -233,6 +252,9 @@ def decide(
         validation = Store()
         validation.load(input=serialised, format=RdfFormat.TRIG)
         path = managed_path(root, 'reviews/events/' + event_id.rsplit(':', 1)[-1] + '.trig')
+        if check_current is not None:
+            # A viewer also guards changes to the dataset outside the event chain.
+            check_current()
         write_bytes(path, serialised)
         return {'id': event_id, **data}
 

@@ -73,6 +73,7 @@ type Neighbourhood = {
 type LibraryRoute = {
   view: string;
   question?: QuestionSpec;
+  review?: ReviewRoute;
   id?: string | null;
   revision?: string | null;
   pin?: string;

@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { create, route, hash } = require('../src/knot/presentation/library_model.js');
 const Navigation = require('../src/knot/presentation/library_navigation.js');
+const Review = require('../src/knot/presentation/library_review_model.js');
 const Directory = require('../src/knot/presentation/library_directory.js');
 const { create: layout, scalePositions } = require('../src/knot/presentation/library_layout.js');
 
@@ -104,6 +105,81 @@ function example() {
     bodies: { empty: { text: '', html: {} }, body: { text: 'A body-only needle', html: {} } },
   };
 }
+test('Only pending, active, cited relationships enter review, independent of the Graph filters', () => {
+  const model = example();
+  const pin = { id: 'citation', revision: 'first', quote: 'Garden note' };
+  model.claims.ab.evidence = [pin];
+  model.claims.ac.evidence = [pin];
+  model.claims.ac.status = 'Accepted';
+  model.claims.bd.evidence = [pin];
+  model.claims.bd.lifecycle = 'Superseded';
+  model.entities.a.aliases = ['Other name'];
+  const index = create(model);
+  index.eligible({ status: 'Accepted' });
+  const queues = Review.queues(index);
+  assert.deepEqual(
+    queues.claims.map((item) => item.id),
+    ['ab'],
+  );
+  assert.deepEqual(queues.identities, [], 'Matching names alone never propose identity');
+  assert.equal(Review.filtered(queues.claims, 'OTHER relatedTo name')[0].id, 'ab');
+  assert.deepEqual(
+    Review.byEntity(index, queues.claims).map((group) => group.record.id),
+    ['a', 'b'],
+  );
+  assert.equal(
+    Review.initial(queues.claims, { view: 'review', review: { queue: 'claims', target: 'ac' } }),
+    undefined,
+    'An unavailable deep link must never substitute a different pending item',
+  );
+});
+
+test('Review retains the exact pending item across navigation without putting a draft in the hash', () => {
+  const manual = {
+    view: 'review',
+    id: 'record',
+    revision: 'version',
+    review: { queue: 'identities', target: 'urn:proposal:a+b&c' },
+  };
+  assert.deepEqual(route(hash(manual)), manual);
+  const entered = Navigation.transition(manual, { view: 'idle' });
+  const returned = Navigation.transition(
+    entered.selection,
+    { view: 'review', revision: manual.revision },
+    manual,
+  );
+  assert.deepEqual(returned.selection, manual);
+  assert.deepEqual(Navigation.transition(manual, { view: 'graph', id: 'record' }).selection, {
+    view: 'graph',
+    id: 'record',
+    revision: null,
+  });
+});
+
+test('Entity review references only the matching revision and deduplicates shared citations', () => {
+  const model = example();
+  const pin = { id: 'first', revision: 'one', quote: 'The group met.' };
+  model.claims.ab.evidence = [pin, { id: 'other', revision: 'two', quote: 'Unrelated context.' }];
+  model.claims.ac.evidence = [pin];
+  const match = {
+    id: 'proposal',
+    source: 'a',
+    label: 'Group',
+    entity: 'd',
+    rationale: 'Compare names.',
+    revision: 'one',
+    claims: ['ab', 'ac'],
+  };
+  model.identity_proposals = { proposal: match };
+  const queues = Review.queues(create(model));
+  assert.deepEqual(
+    queues.identities.map((item) => item.id),
+    ['proposal'],
+  );
+  assert.deepEqual(Review.mentions(model, match), [pin]);
+  assert.equal(Review.initial(queues.claims, { view: 'review', id: 'c' }).id, 'ac');
+});
+
 test('An unfiled note and overlapping theme folders share the original records', () => {
   const index = create(example());
   const manualRoute = { view: 'library', id: 'note', revision: 'old-revision' };

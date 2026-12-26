@@ -176,6 +176,7 @@ async function checkQuestions(session) {
     'Library',
     'Graph',
     'Questions',
+    'Review',
     'Idle',
   ]);
   await page.locator('.graph-filters > summary').click();

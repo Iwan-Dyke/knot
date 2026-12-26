@@ -44,6 +44,9 @@ in the same sync. The [development setup](#development) includes both.
 5. Choose **Decision paths → Edit in builder**. Follow the decision from
    the volunteers to the tank, or [build your own query](docs/viewer.md#build-a-query)
    by adding a condition to any step.
+6. Select an unreviewed claim and open [**Review**](docs/viewer.md#review-relationships-and-entities).
+   Inspect the source and the reason for the claim. **History** shows the
+   earlier correction. The example is read-only.
 
 ![KNOT showing the accepted garden claim, its quotation, caveat and pinned source](docs/graph-evidence.png)
 
@@ -87,7 +90,8 @@ Git synchronisation is optional. See [datasets and backups](docs/datasets.md) be
 sharing a dataset or setting up a remote.
 
 For [editing in Library](docs/viewer.md#write-notes-in-the-local-library), run
-`./knot serve`. Keep the localhost session URL private and stop the server with
+`./knot serve`. Use `./knot serve --allow-review` to also save [relationship
+and entity decisions](docs/reviews.md#review-in-the-viewer). Keep the localhost session URL private and stop the server with
 Ctrl+C. Use `./install.sh` if you want the `knot` launcher outside the checkout.
 
 ## Customise themes

@@ -17,6 +17,8 @@ flowchart LR
     V --> G[Graph with continuous zoom]
     V --> L[Knowledge Library]
     V --> A[Guided questions and evidence]
+    V --> P[Review queue and history]
+    P -->|Owner review enabled| W
     Q --> S[Owner-local SELECT preview]
     V --> I[Ambient Idle exploration]
 ```
@@ -32,13 +34,13 @@ All implementation paths are under `src/knot/`.
 | --- | --- |
 | `writing/` | Dataset setup, note revisions, draft validation/publication, navigation, source projection and Git sync |
 | `curating/` | Source pins, candidate validation/publication, preferred labels and evidence accounts |
-| `reviewing/` | Assertion review events and their replay |
+| `reviewing/` | Assertion review events and replay, imported entity decisions and their history |
 | `ingestion/` | Archive inventory, conversion and framework extraction |
 | `graph/` | RDF vocabulary/helpers, query loading, organisation and theme review |
 | `retrieval_engine/` | Retrieval coordination, graph/text search, discovery, selection and response budgets |
 | `evaluation/` | Typed coverage rule, scoped views, input manifests, deterministic receipts and CLI |
 | `interfaces/` | CLI adapters, terminal authoring/curation workflows, MCP and source access grants |
-| `presentation/` | Verified offline snapshots, Library, Graph, Questions, Idle and the legacy viewer |
+| `presentation/` | Verified offline snapshots, Library, Graph, Questions, Review, Idle and the legacy viewer |
 | `diagnostics/` | Integrity/quality diagnostics and benchmark interfaces |
 | `shared/` | Dataset/configuration resolution, hashing, atomic JSON writes, text extraction and vocabulary values |
 | `_compat/` | Historical import and module-command aliases |
@@ -149,12 +151,19 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 answers use the same claims and pins as the reader. A separate, explicitly
 requested SELECT preview in `knot serve` uses the CLI's read projection.
 
+[ADR 0071](../design_decisions/0071-viewer-review.md) adds Review. Only the
+owner session with `--allow-review` loads the decision form and accepts
+decisions. Correcting one claim and matching a source identity use separate
+writers. Both check the displayed inputs before publication.
+
 ### Library and Graph module boundaries
 
 | Module | Responsibility |
 | --- | --- |
 | `interfaces/view_cli.py` | Shared launch entry point for `knot view` and `just visualise`, with explicit legacy selection |
 | `interfaces/library_server.py` | Owner-local loopback session, fixed authenticated routes, ordinary-note create/save, map preferences, SELECT previews and verified snapshot refresh |
+| `interfaces/library_review.py` | Validate owner decisions against the served snapshot and dispatch to the appropriate writer |
+| `reviewing/identities.py` and `ingestion/identity.py` | Verify source-scoped identity evidence, regenerate imported binding metadata and retain decisions |
 | `writing/graph_priorities.py` | Dataset map preferences, per-choice conflict checks, atomic writes and projection onto included records |
 | `writing/examples.py` | Disposable synthetic datasets through the existing authoring APIs; shared by the CLI demo and tests |
 | `presentation/library_snapshot.py` | Read projection through existing note, label, provenance and review owners; current/cited bodies, history metadata and input signatures |
@@ -174,6 +183,9 @@ requested SELECT preview in `knot serve` uses the CLI's read projection.
 | `presentation/library_questions.js` and `library_question_picker.js` | Question navigation, term choices, results and inline evidence |
 | `presentation/library_question_editor.js` and `library_question_files.js` | Explicit query execution, saved questions and local answer downloads |
 | `presentation/library_query.py` | Time and size limits for owner-local read-only SELECT previews |
+| `presentation/library_review.py` and `library_review_model.js` | Match imported proposals to verified citations and derive the pending queues |
+| `presentation/library_review.js` and `library_review_details.js` | Search, queue navigation, source evidence and decision history |
+| `presentation/library_review_editor.js` | Opt-in local review form, endpoint picker, confirmation and read-only refresh after uncertain writes |
 | `presentation/library_search.js` | Search results, filters and collection selection |
 | `presentation/library_directory.js` | Virtual paths and shared note identities for the [Library tree](../design_decisions/0067-library-folder-tree.md) |
 | `presentation/library_tree.js` | Paged branches, keyboard navigation and revealing the current record |

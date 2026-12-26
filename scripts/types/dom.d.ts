@@ -9,6 +9,7 @@ type ViewerControls = Record<
   | 'editor-title'
   | 'entity-search'
   | 'knowledge-search'
+  | 'review-search'
   | 'node-spacing'
   | 'note-links'
   | 'theme-links',
@@ -60,6 +61,7 @@ type ViewerControls = Record<
     'question-file': HTMLInputElement;
     'question-query': HTMLDialogElement;
     'question-picker': HTMLDialogElement;
+    'review-dialog': HTMLDialogElement;
     'query-text': HTMLTextAreaElement;
     'query-run': HTMLButtonElement;
     'editor-organisation-fields': HTMLFieldSetElement;

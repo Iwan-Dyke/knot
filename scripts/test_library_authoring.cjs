@@ -4,6 +4,7 @@ const path = require('node:path');
 const { editor, fixture, withServer } = require('./browser/fixtures.cjs');
 const { checkPriorities } = require('./browser/priorities.cjs');
 const { checkQueryEditor } = require('./browser/questions.cjs');
+const { checkReviewEditing } = require('./browser/review_authoring.cjs');
 const { artifacts, fail, nextPaint, snapshot, withBrowser } = require('./browser/support.cjs');
 
 /** @param {BrowserPage} tab @param {string} id @param {string | null} [revision] */
@@ -449,6 +450,7 @@ async function checkOfflineExport({ page, folder, ids }) {
 async function checkEditor(session, url) {
   const { page, context } = session;
   await page.goto(url);
+  assert.equal(await page.evaluate(() => typeof LibraryReviewEditor), 'undefined');
   await checkQueryEditor(session);
   await checkOriginalBytes(session);
   const note = await createLinkedNote(session);
@@ -473,6 +475,8 @@ async function checkEditor(session, url) {
 }
 
 async function main() {
+  await checkReviewEditing(process.argv[2] || 'chromium');
+  if (process.argv.includes('--review-only')) return;
   const folder = await artifacts('knot-library-authoring-');
   const data = editor(folder);
   const options = { viewport: { width: 1450, height: 1000 } };

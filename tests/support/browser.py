@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from zipfile import ZipFile
 
 from knot.curating.provenance import source_pin
+from knot.graph.knowledge import rebuild
+from knot.ingestion.inventory import build_inventory
+from knot.ingestion.migrate import migrate
 from knot.presentation.library import export_library
+from knot.shared.storage import atomic_json, digest
 from knot.writing.examples import build_examples
 from knot.writing.notes import create_note, list_notes, note_history
 from knot.writing.themes import add_themes
@@ -19,6 +24,40 @@ def library(folder: Path) -> dict[str, str]:
     export_library(root, folder / 'library.html', visual_theme='paper')
     export_library(root, folder / 'demo.html', visual_theme='paper', initial_record=ids['project'])
     return ids
+
+
+def review(root: Path) -> None:
+    """One disposable source with two proposed matches and an independent claim."""
+    ids = build_examples(root)
+    quote = 'The garden group worked on the rainwater experiment.'
+    body = '# Field visit\n\n' + quote + '\n'
+    sha = digest(body.encode())
+    with ZipFile(root / 'sources/field.zip', 'w') as archive:
+        archive.writestr('field/visit.md', body)
+    build_inventory(root)
+    claim = {
+        'quote': quote,
+        'source_sha256': sha,
+        'subject': 'Garden group',
+        'predicate': 'workedOn',
+        'object': 'Rainwater experiment',
+        'origin': 'explicit',
+        'rationale': 'A visit report describes the work.',
+    }
+    bindings = [
+        {
+            'source_sha256': sha,
+            'label': label,
+            'entity_id': ids[target],
+            'status': 'unreviewed',
+            'rationale': 'Compare the description in the visit report with the project records.',
+        }
+        for label, target in [('Garden group', 'volunteers'), ('Rainwater experiment', 'project')]
+    ]
+    atomic_json(root / 'curation/curated-visit.json', [claim])
+    atomic_json(root / 'curation/entities.json', {'bindings': bindings})
+    migrate(root)
+    rebuild(root)
 
 
 def legacy(folder: Path) -> None:
@@ -95,6 +134,7 @@ def main() -> None:
         'folders',
         'legacy',
         'editor',
+        'review',
         'notes',
         'remove-theme',
         'external-note',
@@ -113,6 +153,8 @@ def main() -> None:
     match args.action:
         case 'library':
             print(json.dumps(library(folder)))
+        case 'review':
+            review(root)
         case 'folders':
             from support.library_folders import folder_views
 

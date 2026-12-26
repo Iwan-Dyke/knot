@@ -47,12 +47,19 @@ class Dataset:
         self,
         subject: str,
         predicate: str,
-        obj: str | int | float | bool,
+        obj: str | int | float | bool | Literal,
         *,
         literal: bool = False,
         graph: str = BASE + 'metadata',
     ) -> None:
-        term = Literal(obj) if literal else NamedNode(cast(str, obj))
+        # A pre-built literal carries its language or datatype through serialisation.
+        term = (
+            obj
+            if isinstance(obj, Literal)
+            else Literal(obj)
+            if literal
+            else NamedNode(cast(str, obj))
+        )
         self.graphs[graph].add(f'{NamedNode(subject)} {NamedNode(predicate)} {term} .')
 
     def text(self) -> str:

@@ -5,6 +5,40 @@ Examples use the selected dataset; see
 [dataset selection](datasets.md#select-a-dataset) for external folders. Replace
 uppercase identifiers with values returned by your own dataset.
 
+## Review in the viewer
+
+Run `knot dataset show` to check the selected folder, then `knot serve --allow-review`
+to open an owner session with note editing and review. Select the [Review tab](viewer.md#review-relationships-and-entities).
+`knot view` files and the default `knot serve` keep decisions read-only. The
+viewer does not change MCP permissions.
+
+Each confirmation covers one pending item. Use your own name and explain the
+evidence. The viewer remembers the reviewer in that page only. Each decision
+records the reviewer, time and reason in the dataset.
+
+- **Approve** records acceptance of a claim as a representation of its source,
+  or accepts one source-scoped entity match.
+- **Reject** removes a claim from ordinary results while preserving history,
+  or declines the proposed identity and leaves the source mention intact.
+- **Correct** can change either record, the predicate, a literal value or the
+  rationale of a claim. Typed and language-tagged literals retain those
+  qualifiers. An identity correction redirects the proposal to an existing
+  entity. Both kinds of correction need a fresh review.
+
+If the dataset changes before confirmation, copy any text you need, refresh
+and inspect the evidence again. If the response is lost, **Refresh queue**
+only reads the current snapshot. Check **History** before making another
+decision. For corrections to decided claims, added evidence or a new record
+identifier, use the existing CLI workflow below.
+
+When the dataset already has generated organisation files, an identity approval,
+claim rejection or claim correction refreshes inferred types and themes using
+the existing organiser. If the organiser detects a conflict, the review stays
+saved. Check the protected outputs and catalogue, run `just organise` after
+reconciliation and refresh the viewer. The viewer never edits theme decisions.
+
+## Review claims at the command line
+
 ```sh
 just review list --status Unreviewed
 just review show ASSERTION_IRI
@@ -17,8 +51,8 @@ Replace `ASSERTION_IRI` with an identifier from `list`. `show` includes the doma
 triple, quotation, snapshot hash, origin, rationale and review history. Acceptance
 approves the representation of a claim; it does not independently verify an event
 or accept an entity identity proposal. Use the actual reviewer in place of the example
-name: an agent's review must not be attributed to the owner. Identity review remains
-a separate [file-based workflow](#review-identity), retaining
+name. An agent's review must not be attributed to the owner. Identity review remains
+a [separate decision](#review-identity), retaining
 source-scoped identities and rebuilding the canonical query projection.
 
 A correction file uses explicit RDF identifiers and labels:
@@ -37,7 +71,8 @@ A correction file uses explicit RDF identifiers and labels:
 Corrections preserve the original assertion and evidence, supersede its active
 triple and create an Inferred, Unreviewed replacement. Framework classification and
 scope are retained. Use `--accept-replacement` only when acceptance is separately
-authorised, or `"object_is_literal": true` for a literal object. Correcting an Accepted
+authorised, or `"object_is_literal": true` for a literal object. A literal can
+also specify one of `object_language` or `object_datatype`. Correcting an Accepted
 assertion does not transfer its acceptance to the new interpretation.
 
 Every correction verifies the original citations. To add necessary source context,
@@ -66,7 +101,15 @@ Compare original passages, dates, context and identifiers. Classify candidates a
 the same referent, distinct but related, a compound referent requiring separation,
 or insufficient evidence. A shared label, count or type alone is insufficient.
 
-For supported imported identities, update the matching `source_sha256` and `label`
+For a pending imported match, **Review → Entities** shows the exact source
+revision, linked claims and proposed identifier. The viewer updates the
+binding in `curation/entities.json` (or a legacy `migration/entities.json`), checks
+that the original import can be reproduced and regenerates the binding metadata,
+conversion ledger and report. It retains both binding versions, the reasoning
+and exact citations in `reviews/identities/viewer-*.json`. If the import and
+catalogue disagree, reconcile their changes before running `just migrate`.
+
+To manage identities by hand, update the matching `source_sha256` and `label`
 binding in `curation/entities.json`, preserving source identity and using the
 supported canonical `entity_id`, review `status`, rationale, actual `reviewer` and
 `time`. Retain the previous state, exact source evidence and reasoning in an identity

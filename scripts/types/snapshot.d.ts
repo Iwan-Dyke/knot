@@ -58,8 +58,12 @@ type LibraryNote = LibraryItem &
     history: NoteRevision[];
   };
 type Classification = { origin?: string; status: string; rationale?: string; note?: string };
-type LibraryEntity = LibraryItem & { types: string[]; typing: Classification[] };
-type ClaimEndpoint = { id: string; label: string };
+type LibraryEntity = LibraryItem & {
+  types: string[];
+  typing: Classification[];
+  declaration?: { id: string; type: string; note: string; revision: string };
+};
+type ClaimEndpoint = { id: string; label: string; original_id?: string; original_label?: string };
 type ClaimDetails = {
   id: string;
   predicate: string;
@@ -97,6 +101,7 @@ type HistoricalClaim = ClaimDetails & {
   display_object?: string;
 };
 type LibraryReview = {
+  id: string;
   action: string;
   target: string;
   replacement_id?: string;
@@ -140,8 +145,10 @@ interface LibrarySnapshot {
   bodies: Record<string, { text: string; html: Record<string, string> }>;
   themes: LibraryTheme[];
   reviews: LibraryReview[];
+  identity_proposals?: Record<string, IdentityProposal>;
+  identity_reviews?: IdentityReview[];
   historical_claims: Record<string, HistoricalClaim>;
   initial_search?: string;
   initial_record?: string;
-  authoring?: { base: string; token: string };
+  authoring?: { base: string; token: string; review?: { predicates: string[] } };
 }

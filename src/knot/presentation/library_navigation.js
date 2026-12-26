@@ -8,6 +8,8 @@ const LibraryNavigation = (() => {
    * @param {LibraryRoute | null} [manual]
    */
   function transition(current, route, manual = null) {
+    const review =
+      route.view === 'review' && (route.review || (current.view === 'idle' && manual?.review));
     const question =
       route.view === 'questions' &&
       (route.question || (current.view === 'idle' && manual?.question));
@@ -22,6 +24,7 @@ const LibraryNavigation = (() => {
           id: route.id ?? manual?.id ?? null,
           revision: route.revision ?? (route.view === 'library' ? manual?.revision : null) ?? null,
           ...(question ? { question } : {}),
+          ...(review ? { review } : {}),
           ...(route.view === 'graph' && (route.map || (!route.id && manual?.map))
             ? { map: route.map || manual.map }
             : {}),
@@ -39,6 +42,7 @@ const LibraryNavigation = (() => {
         revision: route.revision || null,
         ...(route.view === 'library' && route.revision && route.pin ? { pin: route.pin } : {}),
         ...(question ? { question } : {}),
+        ...(review ? { review } : {}),
         ...(route.view === 'graph' && route.map ? { map: route.map } : {}),
         ...modelRoutes.folderPath(route),
       },
@@ -117,14 +121,17 @@ const LibraryNavigation = (() => {
           selection.view === 'graph' ||
           selection.revision ||
           previous.view === 'graph' ||
-          previous.view === 'questions'
+          previous.view === 'questions' ||
+          previous.view === 'review'
         );
       $('back-selection').textContent =
-        previous?.view === 'questions'
-          ? '← Questions'
-          : previous?.view === 'graph' && selection.view === 'library'
-            ? '← Graph'
-            : '← Back';
+        previous?.view === 'review'
+          ? '← Review'
+          : previous?.view === 'questions'
+            ? '← Questions'
+            : previous?.view === 'graph' && selection.view === 'library'
+              ? '← Graph'
+              : '← Back';
       const trail = $('graph-trail');
       trail.replaceChildren();
       if (selection.view === 'graph') {
@@ -145,7 +152,7 @@ const LibraryNavigation = (() => {
         }
       }
       trail.hidden = !trail.childElementCount;
-      if (selection.view !== 'idle' && selection.view !== 'questions') visit(selection.id);
+      if (selection.view === 'library' || selection.view === 'graph') visit(selection.id);
       render();
       if (selection.view !== 'idle' || idle().active) return;
       let filters = idleReturn?.graph.filters || {};
@@ -248,6 +255,7 @@ const LibraryNavigation = (() => {
       prepareGraph(previous, focus);
       if (
         selection.view === 'questions' ||
+        selection.view === 'review' ||
         previous.revision !== selection.revision ||
         previous.pin !== selection.pin ||
         previous.map !== selection.map ||
@@ -261,6 +269,7 @@ const LibraryNavigation = (() => {
       save();
       if (selection.view === 'library') return focusLibrary();
       if (selection.view === 'questions') return focusQuestion(!!resume);
+      if (selection.view === 'review') return $('review-title').focus({ preventScroll: true });
       const target = /** @type {HTMLElement} */ (
         selection.view === 'idle'
           ? $('idle-toggle')
@@ -328,6 +337,8 @@ const LibraryNavigation = (() => {
       save();
       if (leavingIdle) restoreFocus();
       else if (saved && selection.view === 'questions') focusQuestion(true);
+      else if (saved && selection.view === 'review')
+        $('review-title').focus({ preventScroll: true });
       else if (saved && selection.view === 'library') focusLibrary();
       else if (previous.revision && selection.view === 'graph' && !$('active-relationship').hidden)
         $('active-relationship').focus({ preventScroll: true });
@@ -357,19 +368,32 @@ const LibraryNavigation = (() => {
       switchView(view) {
         if (selection.view === view) return;
         const previous = previousSession();
+        const inspected =
+          view !== 'review'
+            ? null
+            : selection.view === 'questions'
+              ? document
+                  .querySelector('.question-row[aria-expanded="true"]')
+                  ?.getAttribute('data-claim')
+              : selection.view === 'graph'
+                ? graph.getState().inspected
+                : null;
+        const pending = model.claims[inspected]?.status === 'Unreviewed';
         // Switching back on the same record resumes its investigation. A new
         // record or revision always starts with its own contextual question.
         if (
-          view === 'questions' &&
+          (view === 'questions' || view === 'review') &&
           selection.view !== 'idle' &&
-          previous?.selection.view === 'questions' &&
-          previous.selection.id === selection.id &&
-          previous.selection.revision === selection.revision
+          previous?.selection.view === view &&
+          (!pending || previous.review?.selected === inspected) &&
+          ((view === 'review' && selection.pin) ||
+            (previous.selection.id === selection.id &&
+              previous.selection.revision === selection.revision))
         ) {
           navigate(previous.selection, { resume: previous });
           return;
         }
-        if (view === 'library' && (selection.view === 'graph' || selection.view === 'questions')) {
+        if (view === 'library' && ['graph', 'questions', 'review'].includes(selection.view)) {
           const reading = sessions.get(history.state?.readingKey);
           if (reading && reading.selection.id === selection.id) {
             navigate(reading.selection, { resume: reading });
@@ -380,7 +404,8 @@ const LibraryNavigation = (() => {
         navigate({
           view,
           id: manual?.id,
-          revision: view === 'library' || view === 'questions' ? manual?.revision : null,
+          revision: ['library', 'questions', 'review'].includes(view) ? manual?.revision : null,
+          ...(pending ? { review: { queue: 'claims', target: inspected } } : {}),
           ...(view === 'library' ? modelRoutes.folderPath(manual) : {}),
           ...(view === 'graph' && manual?.map ? { map: manual.map } : {}),
         });

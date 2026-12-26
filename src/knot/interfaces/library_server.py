@@ -1,4 +1,4 @@
-"""Serve the owner-local viewer with note editing, map preferences and SELECT previews."""
+"""Serve the local viewer with note editing, SELECT previews and optional review."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
+from knot.curating.rules import RELATIONSHIP_IRIS
+from knot.interfaces.library_review import ReviewConflict, review
 from knot.presentation.browser import open_url
 from knot.presentation.library import render_snapshot
 from knot.presentation.library_query import preview
@@ -107,11 +109,14 @@ class LibraryServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, root: Path, *, port: int = 0, visual_theme: str = 'matrix') -> None:
+    def __init__(
+        self, root: Path, *, port: int = 0, visual_theme: str = 'matrix', allow_review: bool = False
+    ) -> None:
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError('Select a dataset directory')
         self.visual_theme = visual_theme
+        self.allow_review = allow_review is True
         self.token = secrets.token_urlsafe(32)
         self.base = '/' + self.token + '/'
         self.lock = threading.Lock()
@@ -123,7 +128,9 @@ class LibraryServer(ThreadingHTTPServer):
         before = input_signature(self.root)
         if self.cached is not None and self.cached['manifest']['fingerprint'] == before:
             return self.cached
-        model = build_snapshot(self.root)
+        model = build_snapshot(
+            self.root, previous_bodies=self.cached['bodies'] if self.cached else None
+        )
         if input_signature(self.root) != before:
             raise RequestError(409, 'Knowledge changed while refreshing. Refresh again.')
         model['manifest']['fingerprint'] = before
@@ -149,6 +156,14 @@ class LibraryServer(ThreadingHTTPServer):
         except PriorityConflict as error:
             raise RequestError(409, str(error)) from error
         return {'saved': value}
+
+    def review(self, data: dict[str, Any]) -> dict[str, str]:
+        if not self.allow_review:
+            raise RequestError(403, 'Saving decisions requires knot serve --allow-review')
+        try:
+            return review(self.root, self.cached or self.snapshot(), data)
+        except ReviewConflict as error:
+            raise RequestError(409, str(error)) from error
 
     def query(self, data: dict[str, Any]) -> dict[str, Any]:
         """Read the same local RDF projection as just query, against the displayed version."""
@@ -317,6 +332,11 @@ class LibraryHandler(BaseHTTPRequestHandler):
                         'authoring': {
                             'base': self.server.base + 'api/',
                             'token': self.server.token,
+                            **(
+                                {'review': {'predicates': sorted(RELATIONSHIP_IRIS)}}
+                                if self.server.allow_review
+                                else {}
+                            ),
                         },
                     }
                     self.respond(
@@ -344,6 +364,8 @@ class LibraryHandler(BaseHTTPRequestHandler):
                     result = self.server.priority(data)
                 elif self.command == 'POST' and route == 'api/query' and not query:
                     result = self.server.query(data)
+                elif self.command == 'POST' and route == 'api/review' and not query:
+                    result = self.server.review(data)
                 elif self.command == 'POST' and route == 'api/preview' and not query:
                     _fields(data, {'body', 'format'})
                     result = {'html': render_markup(data['body'], data['format'])}
@@ -382,6 +404,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument('--visual-theme')
     parser.add_argument(
+        '--allow-review',
+        action='store_true',
+        help='Enable owner decisions on pending relationships and imported entity matches',
+    )
+    parser.add_argument(
         '--no-open', action='store_true', help='Print the private URL without opening a browser'
     )
     args = parser.parse_args(argv)
@@ -390,10 +417,15 @@ def main(argv: list[str] | None = None) -> None:
     root = cli_data_root(parser, args.data_root)
     try:
         with LibraryServer(
-            root, port=args.port, visual_theme=args.visual_theme or selected_theme()
+            root,
+            port=args.port,
+            visual_theme=args.visual_theme or selected_theme(),
+            allow_review=args.allow_review,
         ) as server:
             server.snapshot()
             url = server.origin + server.base + '#view=library'
+            if args.allow_review:
+                print('Review enabled for relationships and entity matches.', flush=True)
             print(
                 f'Library editing for {root}. Keep this session URL private. Stop with Ctrl+C.',
                 flush=True,

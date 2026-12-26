@@ -41,7 +41,8 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
         '/* KNOT_STYLES */': stylesheet(theme)
         + (ASSETS / 'library.css').read_text()
         + (ASSETS / 'library_browse.css').read_text()
-        + (ASSETS / 'library_questions.css').read_text(),
+        + (ASSETS / 'library_questions.css').read_text()
+        + (ASSETS / 'library_review.css').read_text(),
         '/* VIS_STYLES */': assets[VIS_STYLE],
         '/* VIS_SCRIPT */': assets[VIS_SCRIPT],
         '/* GRAPH_FILTERS */': (ASSETS / 'graph_filters.js').read_text(),
@@ -90,6 +91,9 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 'library_question_builder.js',
                 'library_question_editor.js',
                 'library_questions.js',
+                'library_review_model.js',
+                'library_review_details.js',
+                'library_review.js',
                 'library_idle.js',
                 'library_navigation.js',
             )
@@ -103,6 +107,7 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                 if model.get('authoring')
                 else ()
             )
+            + (('library_review_editor.js',) if model.get('authoring', {}).get('review') else ())
             + ('library.js',)
         ),
         'KNOT_CONNECT': "'self'" if model.get('authoring') else "'none'",

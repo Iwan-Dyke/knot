@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src KNOT_CONNECT; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <title>KNOT · Library, Graph, Questions &amp; Idle</title>
+    <title>KNOT · Library, Graph, Questions, Review &amp; Idle</title>
     <style>
       /* VIS_STYLES */
     </style>
@@ -23,6 +23,7 @@
         <button id="view-library" aria-pressed="false">Library</button>
         <button id="view-graph" aria-pressed="true">Graph</button>
         <button id="view-questions" aria-pressed="false">Questions</button>
+        <button id="view-review" aria-pressed="false">Review</button>
         <button id="view-idle" aria-pressed="false">Idle</button>
       </nav>
       <div id="authoring-controls" class="button-row" hidden>
@@ -117,6 +118,20 @@
         <p>Find claims and check the passages behind them.</p>
         <nav id="question-starters" aria-label="Choose a question"></nav>
         <button id="open-question">Open a saved question</button>
+      </aside>
+      <aside id="review-nav" aria-label="Review queue" hidden>
+        <div class="review-heading">
+          <h2>Review</h2>
+          <button id="review-history">History</button>
+          <button id="review-close-list" class="review-compact">Done</button>
+        </div>
+        <nav id="review-kinds" aria-label="Pending reviews">
+          <button id="review-claims">Relationships <span></span></button>
+          <button id="review-identities">Entities <span></span></button>
+        </nav>
+        <input id="review-search" type="search" aria-label="Search this queue" placeholder="Search this queue…" autocomplete="off" />
+        <p id="review-count" role="status"></p>
+        <div id="review-list" role="group" aria-label="Review items"></div>
       </aside>
       <section id="main-panel" tabindex="-1" aria-label="Selected knowledge">
         <div id="library-trail" hidden>
@@ -308,6 +323,17 @@
           <div id="question-fields" class="question-grid" role="group" aria-label="Refine the question"></div>
           <div id="question-results" aria-label="Matching claims" role="region"></div>
         </section>
+        <section id="review-panel" aria-labelledby="review-title" hidden>
+          <div class="review-heading">
+            <button id="review-browse" class="review-compact" aria-controls="review-nav" aria-expanded="false">Browse queue</button>
+            <span id="review-kind"></span>
+            <div id="review-steps" class="button-row"></div>
+          </div>
+          <div id="review-notice" role="status"></div>
+          <h1 id="review-title" tabindex="-1"></h1>
+          <div id="review-details"></div>
+          <div id="review-actions"></div>
+        </section>
       </section>
       <aside id="context-panel" aria-label="Context and evidence">
         <div id="investigation">
@@ -387,6 +413,7 @@
       <p id="idle-snapshot" class="metadata"></p>
     </section>
     <input id="question-file" type="file" accept=".rq,.sparql" hidden />
+    <dialog id="review-dialog" class="question-dialog" aria-labelledby="review-prompt"></dialog>
     <dialog id="question-picker" class="question-dialog" aria-labelledby="picker-title">
       <div class="question-dialog-title">
         <h2 id="picker-title"></h2>

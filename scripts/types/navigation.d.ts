@@ -32,6 +32,7 @@ type IndexState = { query: string; order: string; page: number; open: boolean };
 type LibrarySessionState = SearchState & {
   selection: LibraryRoute;
   questions?: QuestionState;
+  review?: ReviewState;
   folders?: FolderState;
   listing: IndexState;
   graph: GraphState;

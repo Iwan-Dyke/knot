@@ -17,7 +17,7 @@ knot view --data-root /path/to/dataset --output /tmp/knowledge.html --visual-the
 ```
 
 `knot view` and `just visualise` generate and open one browser tab. The **Library**,
-**Graph**, **Questions** and **Idle** buttons switch within that tab. Use `--no-open`
+**Graph**, **Questions**, **Review** and **Idle** buttons switch within that tab. Use `--no-open`
 to generate without launching a browser. `knot browse` and `just browse` retain
 export-only defaults, with `--open` available explicitly.
 
@@ -151,7 +151,8 @@ restores your folder path, reading options and position. Use Back to retrace
 other records or an open source. Graph filters stay in place between views and
 do not limit Library evidence or grant access.
 Offline exports are read-only. Use the optional local Library below to edit ordinary
-notes; source-backed curation and claim review use the CLI or authorised MCP workflows.
+notes or enable [Review](#review-relationships-and-entities) to save decisions.
+Source-backed curation remains available through the CLI or authorised MCP workflows.
 
 ## Ask questions
 
@@ -249,6 +250,40 @@ The preview blocks updates, Unicode escape sequences and any occurrence of
 `SERVICE`, even in comments or identifiers, to prevent remote queries.
 If the dataset has changed, refresh the viewer first.
 
+## Review relationships and entities
+
+Choose **Review** to check an interpretation against its source. Selecting a
+pending edge in Graph or opening an unreviewed answer in Questions before
+switching takes you to that claim. Graph filters do not restrict the queue.
+On narrow screens, use **Browse queue**. The arrows move between items without
+recording a decision.
+
+- **Relationships** includes active unreviewed claims with evidence. Search by
+  record, relationship, source title or identifier. Follow either linked record
+  or choose **Open pinned source** to see the exact revision and passage. Use
+  **← Review** or browser Back to restore the selection and reading position.
+- **Entities** compares a source name with its proposed identity. Follow the
+  declaring note when available and expand **Record identifiers** to distinguish
+  similar names. The count refers to explicit imported matches.
+  When none are pending, expand a record
+  under **Pending relationships by entity** to inspect its claims. A common
+  name, declaration or suggested type alone never creates a match.
+- **History** opens previous relationship decisions and entity decisions saved
+  from the viewer, including the reviewer, time, reason and original evidence.
+  Follow the replacement link to review a pending correction.
+
+The exported snapshot and ordinary `knot serve` sessions let you inspect the
+queue. To **save** decisions in the selected dataset, start the local owner session
+with `knot serve --allow-review` and choose **Review**. The URL grants editing and
+review access for this session. Keep it private and stop the server with Ctrl+C.
+
+Choose **Approve**, **Correct** or **Reject**. Check the item in the dialog, give
+your name and a reason, then confirm. To change which records a claim connects,
+use **Correct** and choose its subject or object. Search the picker by name,
+alias or identifier. For an entity match, choose the intended entity instead.
+Corrections stay pending until separately approved. A [decision on a claim](reviews.md#review-in-the-viewer)
+never decides an identity, and an identity decision never approves claims.
+
 ## Write notes in the local Library
 
 ```sh
@@ -306,9 +341,9 @@ background polling; editing opens the current verified version before you write.
 Curated notes, imported documents and pinned historical sources are read-only in
 this editor. Ordinary notes with entity declarations still require their quoted
 evidence to remain valid; edits that invalidate it must use the existing authoring
-workflow. The editor changes titles, bodies, note links and theme memberships;
-claim, grant, theme-definition, identity, deletion and review actions use their
-existing workflows. JSON requests are limited to 1 MiB; use the
+workflow. The note editor changes titles, bodies, note links and theme memberships.
+Review has a separate startup permission. Grant, theme-definition and deletion
+actions retain their existing workflows. JSON requests are limited to 1 MiB. Use the
 CLI for larger edits. Snapshot rebuilding may take longer for large datasets.
 
 This session can also [save map priorities](#choose-which-names-appear-first)

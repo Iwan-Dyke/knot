@@ -181,7 +181,9 @@ const LibraryAuthoring = (() => {
         route.view !== 'library' || Boolean(route.revision) || !note || Boolean(note.method);
     }
     $('authoring-controls').hidden = false;
-    $('interface-mode').textContent = 'LOCAL LIBRARY · NOTE EDITING ENABLED';
+    $('interface-mode').textContent = index.model.authoring.review
+      ? 'LOCAL LIBRARY · EDITING & REVIEW ENABLED'
+      : 'LOCAL LIBRARY · NOTE EDITING ENABLED';
     $('snapshot-help').textContent =
       'Saves refresh this Library. Use Refresh for changes made elsewhere. Keep the local session URL private.';
     $('new-note').addEventListener('click', () => {
