@@ -45,9 +45,7 @@ const LibraryReviewQueue = (() => {
       };
     }
     const showDetails = LibraryReviewDetails.create(index, reader, navigate, route);
-    const editor = index.model.authoring?.review
-      ? LibraryReviewEditor.create(index, complete)
-      : null;
+    const editor = index.model.authoring ? LibraryReviewEditor.create(index, complete) : null;
 
     /** @type {ReviewComplete} */
     function complete(snapshot, item, result) {
@@ -216,10 +214,9 @@ const LibraryReviewQueue = (() => {
       if (!editor) {
         const note = element('p', undefined, 'review-readonly');
         note.append(
-          element('strong', 'Read-only. '),
-          'To save decisions, start ',
-          element('code', 'knot serve --allow-review'),
-          '.',
+          'This is an offline copy. Open the original dataset with ',
+          element('code', 'knot serve'),
+          ' to save decisions.',
         );
         actions.append(note);
         return;

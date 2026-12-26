@@ -377,35 +377,52 @@ async function leaveDuringSave(page) {
   );
 }
 
+/** @param {BrowserPage} page */
+async function checkDemoReview(page) {
+  const target = await current(page);
+  await start(page, 'Approve');
+  await page.locator('#review-dialog').getByLabel('Reviewer').fill('Example reviewer');
+  await confirm(page, 'Checked the example source.');
+  await saved(page, /Approved/);
+  await page.reload();
+  assert.equal(
+    await page.evaluate((key) => knotLibrary.index.model.claims[key].status, target),
+    'Accepted',
+  );
+}
+
 /** @param {string} engine */
 async function checkReviewEditing(engine) {
   const folder = await artifacts('knot-review-');
   fixture(folder, 'review');
-  await withServer(
-    folder,
-    (url) =>
-      withBrowser(
-        engine,
-        { reducedMotion: 'reduce', viewport: { width: 1400, height: 900 } },
-        async (session) => {
-          const { page } = session;
-          await page.goto(url);
-          await page.locator('#view-review').click();
-          await page.screenshot({ path: path.join(folder, 'review.png') });
-          await correctRelationship(page, folder);
-          await identityDecisions(page, folder);
-          await conflictingTabs(session);
-          await consecutiveApprovals(page);
-          await failedRefresh(page);
-          await lostReceipt(page);
-          await leaveDuringSave(page);
-        },
-        new URL(url).origin,
-      ),
-    { allowReview: true },
+  await withServer(folder, (url) =>
+    withBrowser(
+      engine,
+      { reducedMotion: 'reduce', viewport: { width: 1400, height: 900 } },
+      async (session) => {
+        const { page } = session;
+        await page.goto(url);
+        assert.equal(await page.locator('#new-note').isVisible(), true);
+        await page.locator('#view-review').click();
+        assert.deepEqual(await page.locator('#review-actions button').allTextContents(), [
+          'Approve',
+          'Correct',
+          'Reject',
+        ]);
+        await page.screenshot({ path: path.join(folder, 'review.png') });
+        await correctRelationship(page, folder);
+        await identityDecisions(page, folder);
+        await conflictingTabs(session);
+        await consecutiveApprovals(page);
+        await failedRefresh(page);
+        await lostReceipt(page);
+        await leaveDuringSave(page);
+      },
+      new URL(url).origin,
+    ),
   );
   console.log(
     'Owner relationship and entity reviews, conflicts and retries passed. Artifacts: ' + folder,
   );
 }
-module.exports = { checkReviewEditing };
+module.exports = { checkDemoReview, checkReviewEditing };

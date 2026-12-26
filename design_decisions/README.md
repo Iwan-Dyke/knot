@@ -54,7 +54,7 @@ Important relationships:
   applies that zoom behaviour to the moving Live network layout. 0065 proposes
   using connections to guide how groups settle in that layout. 0069 updates
   theme navigation with automatic and owner-arranged subfolders.
-  0071 adds a viewer queue with a separate permission for owner review.
+  0071 adds a review queue and confirmed decisions in the local app.
   0072 separates launching the app from creating a read-only HTML file.
 - 0051 proposes reviewed ontology changes, drawing on COA. 0052 accepts a
   STRIDE-inspired bounded evaluator and initial coverage rule, with later
@@ -151,7 +151,7 @@ not current command references; use the linked guides for today's behaviour.
 | [0068](0068-graph-selection.md) | Follow a neighbourhood without losing the map | Proposed | Implemented in Graph |
 | [0069](0069-library-theme-folders.md) | Find related notes within each Library theme | Proposed | Implemented in Library |
 | [0070](0070-viewer-questions.md) | Ask precise questions in the viewer | Proposed | Implemented offline and in the owner-local session |
-| [0071](0071-viewer-review.md) | Review one relationship or entity match against its source | Proposed | Implemented with opt-in owner decisions |
+| [0071](0071-viewer-review.md) | Review one relationship or entity match against its source | Proposed | Implemented in the local app with offline inspection |
 | [0072](0072-app-and-export.md) | Separate opening KNOT from exporting a file | Proposed | Implemented in the checkout |
 
 ## Add or revise a decision

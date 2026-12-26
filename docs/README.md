@@ -65,7 +65,7 @@ launcher or package. The command families are intentionally distinct:
 | Open the app and edit notes | `knot serve` or `just serve`. Add `--no-open` to print the private URL instead of opening a tab |
 | Try the same app with temporary notes | `knot serve example` |
 | Build a query and export the evidence | Use [Questions](viewer.md#build-a-query) in the viewer |
-| Decide a pending relationship or entity match | `knot serve --allow-review` and open [Review](viewer.md#review-relationships-and-entities) |
+| Decide a pending relationship or entity match | `knot serve` and open [Review](viewer.md#review-relationships-and-entities) |
 | Save a read-only HTML file | `knot export` or `just export`. Add `--output FILE.html` to choose a location |
 | Select colours/fonts | `knot theme list`, `knot theme use NAME` |
 | Define knowledge topics | `knot themes list`, `knot themes add ...`, `knot themes import FILE` |

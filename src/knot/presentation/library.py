@@ -101,11 +101,11 @@ def render_snapshot(model: Mapping[str, Any], *, visual_theme: str | Path = 'mat
                     'library_organisation.js',
                     'library_authoring.js',
                     'library_priority_editor.js',
+                    'library_review_editor.js',
                 )
                 if model.get('authoring')
                 else ()
             )
-            + (('library_review_editor.js',) if model.get('authoring', {}).get('review') else ())
             + ('library.js',)
         ),
         'KNOT_CONNECT': "'self'" if model.get('authoring') else "'none'",

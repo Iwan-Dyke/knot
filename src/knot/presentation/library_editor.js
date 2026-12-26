@@ -5,7 +5,7 @@ const LibraryEditor = (() => {
     return cause instanceof Error ? cause : new Error('The request failed.', { cause });
   }
 
-  /** @param {LibrarySnapshot['authoring']} config */
+  /** @param {Pick<LibrarySnapshot['authoring'], 'base' | 'token'>} config */
   function client(config) {
     /**
      * @template ResponseBody

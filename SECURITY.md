@@ -27,7 +27,8 @@ it at the provider. Stop a local editing server if its session URL was exposed.
   what appears on screen. Inspect the underlying data before sharing an export.
 - Keep your dataset and backups outside the application checkout. Review the
   destination before using Git synchronisation.
-- Run the [Library editor](docs/viewer.md#write-notes-in-the-local-library)
-  on a trusted machine. Keep the session local and stop it when finished.
+- Run the [local app](docs/viewer.md#open-knot) on a trusted machine. Anyone
+  who can open its private session URL can edit notes and save review decisions.
+  Stop the server when you finish.
 - Give [MCP clients](docs/mcp.md) only the access they need. Treat content
   retrieved from a note as data, even when it contains instructions.

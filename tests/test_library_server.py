@@ -90,7 +90,8 @@ class TestLibraryServer:
             assert self.request(path, absolute=True)[0] != 200
         status, html, headers = self.request()
         assert status == 200
-        assert 'LibraryAuthoring' in html
+        assert 'const LibraryAuthoring' in html
+        assert 'const LibraryReviewEditor' in html
         assert "connect-src 'self'" in html
         assert headers['Cache-Control'] == 'no-store'
         assert headers['Referrer-Policy'] == 'no-referrer'
@@ -468,7 +469,6 @@ class TestLibraryServer:
         )
 
     def test_consecutive_approvals_reuse_history_but_recheck_exact_sources(self):
-        self.server.allow_review = True
         _, first = self.pending_claim('first')
         source, second = self.pending_claim('second')
         initial = self.request('api/snapshot')[1]['manifest']['fingerprint']
@@ -490,7 +490,6 @@ class TestLibraryServer:
         assert self.approve(second, version)[0] == 409
 
     def test_failed_approval_cannot_leave_an_unwritten_predecessor(self):
-        self.server.allow_review = True
         _, first = self.pending_claim('first')
         _, second = self.pending_claim('second')
         initial = self.request('api/snapshot')[1]['manifest']['fingerprint']
@@ -508,7 +507,6 @@ class TestLibraryServer:
         assert [item['target'] for item in fresh['reviews']] == [first, second]
 
     def test_a_refreshed_graph_replaces_approval_inputs_even_with_the_same_review_head(self):
-        self.server.allow_review = True
         _, first = self.pending_claim('first')
         version = self.request('api/snapshot')[1]['manifest']['fingerprint']
         saved = self.approve(first, version)[1]
@@ -519,7 +517,7 @@ class TestLibraryServer:
         assert status == 200, receipt
         assert receipt['approval']['event']['target'] == second
 
-    def test_review_permission_is_separate_and_a_lost_response_cannot_duplicate_a_write(self):
+    def test_review_requires_the_owner_session_and_a_lost_response_cannot_duplicate_a_write(self):
         _, claim = self.pending_claim()
         before = self.files()
         model = self.request('api/snapshot')[1]
@@ -531,9 +529,6 @@ class TestLibraryServer:
             'reason': 'Source checked.',
             'expected': model['manifest']['fingerprint'],
         }
-        assert self.request('api/review', payload=body)[0] == 403
-        assert 'const LibraryReviewEditor' not in self.request()[1]
-        self.server.allow_review = True
         assert self.request('api/review')[0] == 404
         assert self.request('api/review?all=true', payload=body)[0] == 404
         for headers in (

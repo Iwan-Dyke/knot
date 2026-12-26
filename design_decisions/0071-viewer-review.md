@@ -2,7 +2,7 @@
 
 - **Status** Proposed
 - **Date** 2026-12-26
-- **Implementation** Implemented in the viewer and opt-in owner session
+- **Implementation** Implemented in the local app with read-only inspection in exports
 - **Related** [0010](0010-persistent-assertion-review.md), [0011](0011-resolve-confirmed-identities-in-query-view.md), [0029](0029-semantic-integrity-and-explicit-identity-resolution.md), [0050](0050-owner-local-library-authoring.md), [0070](0070-viewer-questions.md)
 - **Supersedes** None
 
@@ -21,9 +21,10 @@ match beside its exact citations. Keep previous decisions inspectable. Enter
 from a specific edge or answer, preserve the queue while reading the source,
 and return to it without recording a decision.
 
-Keep exported snapshots and ordinary editing sessions read-only for review.
-Extend the owner session in ADR 0050 with a separate startup permission,
-`knot serve --allow-review`. A fixed, authenticated, same-origin POST accepts
+Use the same owner session as note editing in ADR 0050. Every `knot serve`
+session can save a decision after the owner confirms it. Exported snapshots
+remain read-only. MCP permissions stay independent under [0033](0033-owner-mcp-authoring-and-runtime-diagnostics.md).
+A fixed, authenticated, same-origin POST accepts
 one target, an action, a reviewer, a reason, the displayed dataset fingerprint
 and, for corrections, the changed fields. The server resolves records and
 labels from the verified snapshot and rechecks the inputs under the review lock.
@@ -44,6 +45,10 @@ reported separately from the committed decision. The reviewer can reconcile
 protected files without repeating the write.
 
 ## Alternatives
+
+A separate startup flag required owners who were already editing notes to
+restart the app to review a claim. Confirming each decision keeps the action
+explicit while the owner is looking at the evidence.
 
 A decision on every occurrence of a label could combine distinct records and
 unrelated assertions. A browser-only status would disappear on re-export or

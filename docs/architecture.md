@@ -18,7 +18,7 @@ flowchart LR
     V --> L[Knowledge Library]
     V --> A[Guided questions and evidence]
     V --> P[Review queue and history]
-    P -->|Owner review enabled| W
+    P -->|Confirmed in local app| W
     Q --> S[Owner-local SELECT preview]
     V --> I[Ambient Idle exploration]
 ```
@@ -143,8 +143,9 @@ uses one map for record selection and overview.
 [ADR 0062](../design_decisions/0062-whole-graph-zoom.md) fits every record on
 entry and reveals details continuously. [ADR 0072](../design_decisions/0072-app-and-export.md)
 separates launching the app (`knot serve`) from saving a file (`knot export`).
-Both use `render_snapshot`. Only the loopback session supplies the editing
-capability. `knot export --legacy` retains the older graph-only file format.
+Both use `render_snapshot`. Only the loopback session supplies the controls
+to edit notes and save decisions. `knot export --legacy` retains the older
+graph-only file format.
 The snapshot builder checks input signatures before and after verification and
 publishes the completed HTML atomically; this is not a whole-dataset transaction.
 
@@ -152,10 +153,10 @@ publishes the completed HTML atomically; this is not a whole-dataset transaction
 answers use the same claims and pins as the reader. A separate, explicitly
 requested SELECT preview in `knot serve` uses the CLI's read projection.
 
-[ADR 0071](../design_decisions/0071-viewer-review.md) adds Review. Only the
-owner session with `--allow-review` loads the decision form and accepts
-decisions. Correcting one claim and matching a source identity use separate
-writers. Both check the displayed inputs before publication.
+[ADR 0071](../design_decisions/0071-viewer-review.md) adds Review. Every
+`knot serve` session accepts confirmed decisions through its authenticated
+local endpoint. Correcting one claim and matching a source identity use
+separate writers. Both check the displayed inputs before publication.
 
 ### Library and Graph module boundaries
 
@@ -186,7 +187,7 @@ writers. Both check the displayed inputs before publication.
 | `presentation/library_query.py` | Time and size limits for owner-local read-only SELECT previews |
 | `presentation/library_review.py` and `library_review_model.js` | Match imported proposals to verified citations and derive the pending queues |
 | `presentation/library_review.js` and `library_review_details.js` | Search, queue navigation, source evidence and decision history |
-| `presentation/library_review_editor.js` | Opt-in local review form, endpoint picker, confirmation and read-only refresh after uncertain writes |
+| `presentation/library_review_editor.js` | Local review form, endpoint picker, confirmation and read-only refresh after uncertain writes |
 | `presentation/library_search.js` | Search results, filters and collection selection |
 | `presentation/library_directory.js` | Virtual paths and shared note identities for the [Library tree](../design_decisions/0067-library-folder-tree.md) |
 | `presentation/library_tree.js` | Paged branches, keyboard navigation and revealing the current record |
@@ -230,7 +231,7 @@ knowledge model.
 
 Offline browser modules consume the immutable exported model and never write
 authoritative files. [ADR 0050](../design_decisions/0050-owner-local-library-authoring.md)
-adds an explicitly enabled loopback editor using the existing note APIs. Its
+adds a loopback editor using the existing note APIs. Its
 session-only snapshot cache is rebuilt when inputs change; a successful save
 refreshes the browser's model/indexes while retaining the selected canonical identity.
 Exports contain no authoring capability. No database, framework, ontology or parallel

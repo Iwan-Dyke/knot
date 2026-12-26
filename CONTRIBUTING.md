@@ -115,7 +115,7 @@ small functions with shared Playwright setup in `scripts/browser/` and
 synthetic data builders in `tests/support/`.
 
 Both browser commands exercise offline reading, graph navigation, Idle, local editing
-and opt-in review with synthetic data. Chromium also covers the legacy viewer. The scripts print
+and review with synthetic data. Chromium also covers the legacy viewer. The scripts print
 their artifact directories. Use `just test-library-authoring firefox` or
 `just test-idle chromium` for a focused run. See [Library performance](docs/library-performance.md)
 for measurement conditions and limits. To check just the review journeys, run

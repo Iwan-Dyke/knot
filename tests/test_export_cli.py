@@ -47,6 +47,8 @@ class TestExportCli:
         html = output.read_text()
         for marker in ('id="view-graph"', 'id="view-library"', 'Saved thought'):
             assert marker in html
+        assert 'const LibraryReviewEditor' not in html
+        assert '--allow-review' not in html
 
     def test_repeat_export_only_converts_new_bodies_after_an_edit(self):
         args = ('export', '--data-root', str(self.root))
@@ -178,6 +180,16 @@ class TestExportCli:
         assert 'omit --data-root' in capsys.readouterr().err
         create.assert_not_called()
 
+    def test_serve_has_no_separate_review_mode(self, capsys):
+        with (
+            patch('knot.interfaces.library_server.LibraryServer') as create,
+            pytest.raises(SystemExit) as error,
+        ):
+            self.call('serve', '--data-root', str(self.root), '--allow-review')
+        assert error.value.code == 2
+        assert '--allow-review' in capsys.readouterr().err
+        create.assert_not_called()
+
     def test_demo_search_and_capabilities_are_session_only(self):
         from knot.interfaces.library_server import LibraryServer
 
@@ -190,7 +202,8 @@ class TestExportCli:
             html = server.page()
             assert 'Community garden plan' in html and 'Saved thought' not in html
             assert '"initial_search":"rainwater"' in html and '"initial_record":' not in html
-            assert 'const LibraryReviewEditor' not in html
+            assert 'const LibraryReviewEditor' in html
+            assert '--allow-review' not in html
             assert not {'authoring', 'initial_record', 'initial_search'} & server.snapshot().keys()
             raise KeyboardInterrupt
 

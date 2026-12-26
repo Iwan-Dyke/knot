@@ -1,4 +1,4 @@
-/* Included only in a loopback session started with --allow-review. */
+/* Loaded with the other editing controls in the local app. */
 const LibraryReviewEditor = (() => {
   const { element, byId: $, button } = LibraryDOM;
   const labels = {

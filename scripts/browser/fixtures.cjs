@@ -79,9 +79,9 @@ function serverURL(server) {
 /**
  * @param {string} folder
  * @param {(url:string) => Promise<void>} run
- * @param {{allowReview?:boolean, example?:boolean}} [options]
+ * @param {{example?:boolean}} [options]
  */
-async function withServer(folder, run, { allowReview, example } = {}) {
+async function withServer(folder, run, { example } = {}) {
   const env = environment(folder);
   const server = spawn(
     python,
@@ -91,7 +91,6 @@ async function withServer(folder, run, { allowReview, example } = {}) {
       'serve',
       ...(example ? ['example'] : ['--data-root', env.KNOT_DATA_ROOT]),
       '--no-open',
-      ...(allowReview ? ['--allow-review'] : []),
     ],
     { cwd: root, env },
   );

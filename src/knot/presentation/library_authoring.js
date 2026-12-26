@@ -181,9 +181,7 @@ const LibraryAuthoring = (() => {
         route.view !== 'library' || Boolean(route.revision) || !note || Boolean(note.method);
     }
     $('authoring-controls').hidden = false;
-    $('interface-mode').textContent = index.model.authoring.review
-      ? 'LOCAL LIBRARY · EDITING & REVIEW ENABLED'
-      : 'LOCAL LIBRARY · NOTE EDITING ENABLED';
+    $('interface-mode').textContent = 'LOCAL LIBRARY · EDITING & REVIEW ENABLED';
     $('session-kind').textContent = index.model.authoring.demo ? 'Temporary demo' : 'Local session';
     $('snapshot-help').textContent = index.model.authoring.demo
       ? 'These example notes and your changes disappear when you stop the demo. Your selected dataset stays untouched.'

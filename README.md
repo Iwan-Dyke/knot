@@ -50,7 +50,8 @@ in the same sync. The [development setup](#development) includes both.
    by adding a condition to any step.
 6. Select an unreviewed claim and open [**Review**](docs/viewer.md#review-relationships-and-entities).
    Inspect the source and the reason for the claim. **History** shows the
-   earlier correction. Saving review decisions requires `--allow-review`.
+   earlier correction. Try saving a decision in the demo. It disappears when
+   you stop the server.
 
 ![KNOT showing the accepted garden claim, its quotation, caveat and pinned source](docs/graph-evidence.png)
 
@@ -93,10 +94,10 @@ Check the selection with `./knot dataset show`. Use `./knot add` to write a note
 Git synchronisation is optional. See [datasets and backups](docs/datasets.md) before
 sharing a dataset or setting up a remote.
 
-[Editing in Library](docs/viewer.md#write-notes-in-the-local-library) is available
-by default. Start with `./knot serve --allow-review` to also save [relationship
-and entity decisions](docs/reviews.md#review-in-the-viewer). Keep the session URL
-private. Use `./install.sh` if you want the `knot` launcher outside the checkout.
+The same session lets you [edit notes in Library](docs/viewer.md#write-notes-in-the-local-library)
+and [review relationships and entity matches](docs/reviews.md#review-in-the-viewer).
+Keep the session URL private. Use `./install.sh` if you want the `knot` launcher
+outside the checkout.
 
 For a [read-only copy](docs/viewer.md#graph-and-library-snapshot), run
 `./knot export --output library.html`. Keep it private. Anyone with the file

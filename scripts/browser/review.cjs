@@ -69,7 +69,7 @@ async function checkReview({ page, folder }) {
   assert.equal(await page.locator('#review-claims span').innerText(), '8');
   assert.equal(await page.locator('#review-identities span').innerText(), '0');
   assert.equal(await page.locator('#review-actions button').count(), 0);
-  assert.match(await page.locator('#review-actions').innerText(), /knot serve --allow-review/);
+  assert.match(await page.locator('#review-actions').innerText(), /offline copy.*knot serve/);
   assert.equal(await page.evaluate(() => typeof LibraryReviewEditor), 'undefined');
   await page.screenshot({ path: path.join(folder, 'review.png') });
   await page.locator('#review-identities').click();

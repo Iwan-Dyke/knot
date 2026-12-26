@@ -19,8 +19,8 @@ Give the local app one launcher, `knot serve`. Use that server for the example
 with temporary data. After a CLI save, suggest refreshing the running app
 first. Keep `knot export` as a file operation. The standard export and the
 session use the same verified projection, HTML template and navigation.
-Only the session receives authoring capabilities. Saving review decisions
-still requires explicit startup permission under [0071](0071-viewer-review.md).
+Every local session supports note editing and [review decisions](0071-viewer-review.md).
+The exported file has no session credentials or write access to the dataset.
 
 ## Alternatives
 

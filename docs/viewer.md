@@ -21,21 +21,22 @@ from another tool. Stop the local session with Ctrl+C.
 | Save an offline copy without starting a session | `knot export --output knowledge.html` |
 
 The header identifies a **Local session**, **Temporary demo** or **Read-only export**.
-A local session lets you [write ordinary notes](#write-notes-in-the-local-library).
-Keep its URL private. [Saving review decisions](#review-relationships-and-entities)
-requires a separate `--allow-review` flag.
+Keep the session URL private. It lets you [write notes](#write-notes-in-the-local-library)
+and [save review decisions](#review-relationships-and-entities) in the same tab.
 
 The [example tour](../data-examples/README.md#explore-the-connected-example)
 starts on the garden project in Graph. Try following its evidence and saving
-a note in Library. The demo uses a fresh dataset, ignores the current selection
-and discards edits when stopped with Ctrl+C. Add `--focus SEARCH` to start with
-a search instead. Both example commands reject an explicit `--data-root`.
+a decision in Review. The demo uses a fresh dataset and leaves your selection
+alone. Stop it with Ctrl+C to discard the demo notes and decisions. Add
+`--focus SEARCH` to start with a search instead. Both example commands reject
+an explicit `--data-root`.
 
 ## Graph and Library snapshot
 
 `knot export` saves the same interface as a self-contained, read-only HTML file.
 It prints the path and exits. Open that file manually for offline reading.
-An export has no editing session, review permission or connection to a server.
+You can inspect the queue and history offline. The file has no server connection
+and cannot save changes to the dataset.
 **Keep it private.** Anyone with the file can read all the embedded content,
 including records hidden by filters.
 
@@ -74,7 +75,8 @@ The old commands have been removed. Replace `knot view`, `knot browse`,
 | Replace `just visualise-frameworks` | `knot export --legacy --frameworks` |
 
 Remove `--open` and `--no-open` from export scripts. Only `knot serve` accepts
-`--no-open`. Use `--focus TEXT` to pass a search to the app.
+`--no-open`. Use `--focus TEXT` to pass a search to the app. Remove `--allow-review`
+from older `knot serve` commands. Review is available in every local session.
 
 ## Read in Library
 
@@ -170,8 +172,8 @@ record on the graph. **Read in Library** on that record
 restores your folder path, reading options and position. Use Back to retrace
 other records or an open source. Graph filters stay in place between views and
 do not limit Library evidence or grant access.
-Offline exports are read-only. Use the optional local Library below to edit ordinary
-notes or enable [Review](#review-relationships-and-entities) to save decisions.
+In the local app, [edit notes](#write-notes-in-the-local-library) in Library
+and save decisions in [Review](#review-relationships-and-entities).
 Source-backed curation remains available through the CLI or authorised MCP workflows.
 
 ## Ask questions
@@ -292,10 +294,8 @@ recording a decision.
   from the viewer, including the reviewer, time, reason and original evidence.
   Follow the replacement link to review a pending correction.
 
-The exported snapshot and ordinary `knot serve` sessions let you inspect the
-queue. To **save** decisions in the selected dataset, start the local owner session
-with `knot serve --allow-review` and choose **Review**. The URL grants editing and
-review access for this session. Keep it private and stop the server with Ctrl+C.
+You can inspect evidence and history in an offline export. To save a decision,
+open the original dataset with `knot serve` and select **Review**.
 
 Choose **Approve**, **Correct** or **Reject**. Check the item in the dialog, give
 your name and a reason, then confirm. To change which records a claim connects,
@@ -362,9 +362,10 @@ Curated notes, imported documents and pinned historical sources are read-only in
 this editor. Ordinary notes with entity declarations still require their quoted
 evidence to remain valid; edits that invalidate it must use the existing authoring
 workflow. The note editor changes titles, bodies, note links and theme memberships.
-Review has a separate startup permission. Grant, theme-definition and deletion
-actions retain their existing workflows. JSON requests are limited to 1 MiB. Use the
-CLI for larger edits. Snapshot rebuilding may take longer for large datasets.
+Use **Review** for relationship and entity decisions. Grant, theme-definition
+and deletion actions retain their existing workflows. JSON requests are limited
+to 1 MiB. Use the CLI for larger edits. Snapshot rebuilding may take longer for
+large datasets.
 
 This session can also [save map priorities](#choose-which-names-appear-first)
 for the selected dataset. Files created by `knot export` carry no editing

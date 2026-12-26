@@ -1,4 +1,4 @@
-"""Open the local KNOT web app for reading, editing and exploring one dataset."""
+"""Open the local KNOT app to read and edit notes, explore the graph and save review decisions."""
 
 from __future__ import annotations
 
@@ -118,7 +118,6 @@ class LibraryServer(ThreadingHTTPServer):
         *,
         port: int = 0,
         visual_theme: str = 'matrix',
-        allow_review: bool = False,
         demo_project: str | None = None,
         initial_search: str = '',
     ) -> None:
@@ -126,7 +125,6 @@ class LibraryServer(ThreadingHTTPServer):
         if not self.root.is_dir():
             raise ValueError('Select a dataset directory')
         self.visual_theme = visual_theme
-        self.allow_review = allow_review is True
         self.demo_project = demo_project
         self.initial_search = initial_search
         self.token = secrets.token_urlsafe(32)
@@ -153,9 +151,11 @@ class LibraryServer(ThreadingHTTPServer):
 
     def page(self) -> str:
         """Attach session capabilities only to the page, never to the cached snapshot."""
-        authoring: dict[str, Any] = {'base': self.base + 'api/', 'token': self.token}
-        if self.allow_review:
-            authoring['review'] = {'predicates': sorted(RELATIONSHIP_IRIS)}
+        authoring: dict[str, Any] = {
+            'base': self.base + 'api/',
+            'token': self.token,
+            'review': {'predicates': sorted(RELATIONSHIP_IRIS)},
+        }
         if self.demo_project:
             authoring['demo'] = True
         model: dict[str, Any] = {**self.snapshot(), 'authoring': authoring}
@@ -186,8 +186,6 @@ class LibraryServer(ThreadingHTTPServer):
         return {'saved': value}
 
     def review(self, data: dict[str, Any]) -> dict[str, Any]:
-        if not self.allow_review:
-            raise RequestError(403, 'Saving decisions requires knot serve --allow-review')
         try:
             model = self.cached or self.snapshot()
             session = self.approvals or ApprovalSession(self.root, model['manifest']['fingerprint'])
@@ -440,11 +438,6 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument('--visual-theme')
     parser.add_argument(
-        '--allow-review',
-        action='store_true',
-        help='Enable owner decisions on pending relationships and imported entity matches',
-    )
-    parser.add_argument(
         '--no-open', action='store_true', help='Print the private URL without opening a browser'
     )
     args = parser.parse_args(argv)
@@ -469,7 +462,6 @@ def main(argv: list[str] | None = None) -> None:
                     root,
                     port=args.port,
                     visual_theme=theme,
-                    allow_review=args.allow_review,
                     initial_search=args.focus,
                     demo_project=demo_project,
                 )
@@ -480,10 +472,11 @@ def main(argv: list[str] | None = None) -> None:
             if demo_project:
                 print('KNOT demo. Changes are temporary and disappear when you stop.', flush=True)
             else:
-                print(f'KNOT editing session for {root}.', flush=True)
-            if args.allow_review:
-                print('Review enabled for relationships and entity matches.', flush=True)
-            print('Keep this session URL private. Stop with Ctrl+C.', flush=True)
+                print(f'KNOT local session for {root}.', flush=True)
+            print(
+                'Keep this URL private. It allows note edits and review decisions. Stop with Ctrl+C.',
+                flush=True,
+            )
             print(url, flush=True)
             if not args.no_open:
                 try:

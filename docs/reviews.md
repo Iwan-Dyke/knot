@@ -7,10 +7,10 @@ uppercase identifiers with values returned by your own dataset.
 
 ## Review in the viewer
 
-Run `knot dataset show` to check the selected folder, then `knot serve --allow-review`
-to open an owner session with note editing and review. Select the [Review tab](viewer.md#review-relationships-and-entities).
-Files saved by `knot export` and the default `knot serve` keep decisions read-only. The
-viewer does not change MCP permissions.
+Open the [Review tab](viewer.md#review-relationships-and-entities) in the local app.
+If the app is closed, check the selected folder with `knot dataset show` and
+run `knot serve`. Decisions in `knot serve example` last only for the demo.
+Files saved by `knot export` are read-only. MCP permissions are independent.
 
 Each confirmation covers one pending item. Use your own name and explain the
 evidence. The viewer remembers the reviewer in that page only. Each decision
