@@ -184,8 +184,10 @@ const LibraryAuthoring = (() => {
     $('interface-mode').textContent = index.model.authoring.review
       ? 'LOCAL LIBRARY · EDITING & REVIEW ENABLED'
       : 'LOCAL LIBRARY · NOTE EDITING ENABLED';
-    $('snapshot-help').textContent =
-      'Saves refresh this Library. Use Refresh for changes made elsewhere. Keep the local session URL private.';
+    $('session-kind').textContent = index.model.authoring.demo ? 'Temporary demo' : 'Local session';
+    $('snapshot-help').textContent = index.model.authoring.demo
+      ? 'These example notes and your changes disappear when you stop the demo. Your selected dataset stays untouched.'
+      : 'Saves refresh this Library. Use Refresh for changes made elsewhere. Keep the local session URL private.';
     $('new-note').addEventListener('click', () => {
       lock(false);
       populate(

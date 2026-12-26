@@ -56,9 +56,9 @@ class TestVisualThemeCommand:
             assert config['data_root'] == str(self.base / name)
         create_note(self.base / 'two', 'A synthetic thought.')
         output = self.base / 'view.html'
-        self.cli('view', '--no-open', '--output', output)
+        self.cli('export', '--output', output)
         assert '--background: #faf8f3;' in output.read_text()
-        self.cli('view', '--no-open', '--visual-theme', 'midnight', '--output', output)
+        self.cli('export', '--visual-theme', 'midnight', '--output', output)
         assert '--background: #111827;' in output.read_text()
         assert json.loads(self.config.read_text())['visual_theme'] == 'paper'
         self.cli('theme', 'use', 'matrix')

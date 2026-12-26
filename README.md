@@ -18,13 +18,17 @@ renders notes when you generate the viewer.
 git clone https://github.com/Iwan-Dyke/knot.git
 cd knot
 uv sync --locked --no-dev --extra visualisation
-./knot view example
+./knot serve example
 ```
 
-This opens a disposable community garden project in your browser. It leaves your
-dataset selection alone. On a machine without a desktop, run
-`./knot view example --no-open` and open the printed HTML file in a browser.
-The finished page works offline.
+This opens KNOT with a temporary community garden project. Try editing a note in
+Library, then follow its connections in Graph in the same tab. The demo leaves
+your selected dataset alone. Stop it with Ctrl+C to discard the demo changes.
+
+**`knot serve` opens the app.** Add `--no-open` to print the private session
+URL without launching a browser. **`knot export` saves a read-only HTML file**
+you can open offline. For example, `./knot export example --output garden.html`
+creates a fresh copy of the original garden example.
 
 For the notes CLI alone, use `uv sync --locked --no-dev`. To use the viewer and
 [MCP](docs/mcp.md) together, include both `--extra visualisation` and `--extra mcp`
@@ -46,7 +50,7 @@ in the same sync. The [development setup](#development) includes both.
    by adding a condition to any step.
 6. Select an unreviewed claim and open [**Review**](docs/viewer.md#review-relationships-and-entities).
    Inspect the source and the reason for the claim. **History** shows the
-   earlier correction. The example is read-only.
+   earlier correction. Saving review decisions requires `--allow-review`.
 
 ![KNOT showing the accepted garden claim, its quotation, caveat and pinned source](docs/graph-evidence.png)
 
@@ -66,12 +70,12 @@ knot_demo="$(mktemp -d)"
 printf '%s\n' 'The garden has a new rainwater tank.' |
   ./knot --data-root "$knot_demo/store" add - --title 'First note'
 ./knot --data-root "$knot_demo/store" list
-./knot view --data-root "$knot_demo/store" --output "$knot_demo/library.html"
+./knot serve --data-root "$knot_demo/store"
 ```
 
-The save receipt identifies both the note and its immutable revision. Open
-**Library** to read it. Regenerate the snapshot after edits. **Keep personal
-snapshots private.** The HTML includes the exported data even when a filter hides it.
+The save receipt identifies the note and its immutable revision. Read or edit it
+in **Library**. Use **Refresh** after changes from another tool. Stop the server
+with Ctrl+C when you finish.
 
 ## Choose your dataset
 
@@ -85,18 +89,22 @@ commands to save a default dataset for the CLI and local tools.
 ```
 
 Check the selection with `./knot dataset show`. Use `./knot add` to write a note,
-`./knot curate` to connect it to exact passages or `./knot view` to browse a snapshot.
+`./knot curate` to connect it to exact passages or `./knot serve` to open the app.
 Git synchronisation is optional. See [datasets and backups](docs/datasets.md) before
 sharing a dataset or setting up a remote.
 
-For [editing in Library](docs/viewer.md#write-notes-in-the-local-library), run
-`./knot serve`. Use `./knot serve --allow-review` to also save [relationship
-and entity decisions](docs/reviews.md#review-in-the-viewer). Keep the localhost session URL private and stop the server with
-Ctrl+C. Use `./install.sh` if you want the `knot` launcher outside the checkout.
+[Editing in Library](docs/viewer.md#write-notes-in-the-local-library) is available
+by default. Start with `./knot serve --allow-review` to also save [relationship
+and entity decisions](docs/reviews.md#review-in-the-viewer). Keep the session URL
+private. Use `./install.sh` if you want the `knot` launcher outside the checkout.
+
+For a [read-only copy](docs/viewer.md#graph-and-library-snapshot), run
+`./knot export --output library.html`. Keep it private. Anyone with the file
+can read the embedded data, including records hidden by filters.
 
 ## Customise themes
 
-Try `./knot view example --visual-theme paper` for a light palette or
+Try `./knot serve example --visual-theme paper` for a light palette or
 `./knot theme use midnight` to remember a dark blue one. [Visual themes](docs/viewer.md#visual-themes)
 control appearance. [Knowledge themes](docs/organisation.md#add-your-own-knowledge-themes)
 group notes by topic. Library builds subfolders from shared subjects.

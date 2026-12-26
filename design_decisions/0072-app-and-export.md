@@ -1,0 +1,45 @@
+# ADR 0072: Separate opening KNOT from exporting a file
+
+- Status: Proposed
+- Date: 2026-12-26
+- Implementation: Implemented in the checkout
+- Supersedes the launch defaults in [0047](0047-unified-knowledge-library-and-graph-exploration.md)
+  and command names for offline exports in [0050](0050-owner-local-library-authoring.md).
+
+## Context
+
+The offline reader predated the local editor. Both launched a browser with
+the same navigation. A note saved from the CLI suggested opening the static
+copy, even if the app was already running. This made it easy to end up in a
+second tab with older data and no editing controls.
+
+## Decision
+
+Give the local app one launcher, `knot serve`. Use that server for the example
+with temporary data. After a CLI save, suggest refreshing the running app
+first. Keep `knot export` as a file operation. The standard export and the
+session use the same verified projection, HTML template and navigation.
+Only the session receives authoring capabilities. Saving review decisions
+still requires explicit startup permission under [0071](0071-viewer-review.md).
+
+## Alternatives
+
+Redirecting old commands to the server would turn a read-only script into
+a long-running editor. Removing exports would break offline reading and
+the specialised graph filters. Maintaining separate front ends would duplicate
+the work of keeping navigation and evidence consistent.
+
+## Consequences
+
+Older export commands print migration guidance and remain file-only.
+Explicit requests to launch the old snapshot stop before creating a file.
+The header identifies the session or export. The change leaves note history,
+dataset selection, access grants and the text client API intact.
+
+## Validation and implementation
+
+The [command tests](../tests/test_view_cli.py) check browser launch, aliases,
+cache reuse and dataset selection. The [browser journeys](../scripts/test_library_authoring.cjs)
+exercise the same app on temporary data, verify that demo edits stay isolated
+and check that exports carry no editing capability.
+See the [migration guide](../docs/viewer.md#moving-from-earlier-commands).

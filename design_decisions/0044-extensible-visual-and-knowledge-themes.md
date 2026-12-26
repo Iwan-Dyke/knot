@@ -9,8 +9,8 @@
 This record describes the original legacy-viewer integration. The same palette
 contract now also styles the Graph/Library interface in
 [ADR 0047](0047-unified-knowledge-library-and-graph-exploration.md), which is the
-default `knot view` output. Topic export flags below apply to `knot view --legacy`;
-the current interface exposes topic navigation and filters within the page.
+default `knot export` output. Topic export flags below apply to `knot export --legacy`.
+The current interface exposes topic navigation and filters within the page.
 
 ## Context
 

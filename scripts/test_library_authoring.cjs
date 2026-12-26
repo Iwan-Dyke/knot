@@ -429,6 +429,8 @@ async function checkDraftCancellation({ page, folder, notes }) {
 async function checkOfflineExport({ page, folder, ids }) {
   fixture(folder, 'offline');
   await page.goto(snapshot(folder, 'offline'));
+  assert.equal(await page.locator('#session-kind').textContent(), 'Read-only export');
+  assert.match(await page.locator('#snapshot-help').textContent(), /knot export/);
   assert.equal(await page.locator('#new-note').isVisible(), false);
   assert.equal(await page.evaluate(() => knotLibrary.index.model.authoring), undefined);
   assert.equal(await page.evaluate(() => typeof LibraryOrganisation), 'undefined');
@@ -450,6 +452,8 @@ async function checkOfflineExport({ page, folder, ids }) {
 async function checkEditor(session, url) {
   const { page, context } = session;
   await page.goto(url);
+  assert.equal(await page.locator('#session-kind').textContent(), 'Local session');
+  assert.equal(await page.evaluate(() => knotLibrary.selection.view), 'library');
   assert.equal(await page.evaluate(() => typeof LibraryReviewEditor), 'undefined');
   await checkQueryEditor(session);
   await checkOriginalBytes(session);
@@ -474,11 +478,48 @@ async function checkEditor(session, url) {
   await checkOfflineExport(session);
 }
 
+/** @param {string} engine @param {string} folder */
+async function checkDemo(engine, folder) {
+  await withServer(
+    folder,
+    (url) =>
+      withBrowser(
+        engine,
+        { reducedMotion: 'reduce', viewport: { width: 1400, height: 900 } },
+        async ({ page, context }) => {
+          await page.goto(url);
+          assert.equal(await page.locator('#session-kind').textContent(), 'Temporary demo');
+          assert.equal(await page.evaluate(() => knotLibrary.selection.view), 'graph');
+          assert.equal(
+            await page.evaluate(() => knotLibrary.index.byId.get(knotLibrary.selection.id)?.title),
+            'Community garden project',
+          );
+          await page.locator('#view-library').click();
+          await page.locator('#new-note').click();
+          await page.locator('#editor-title').fill('A disposable garden note');
+          await page.locator('#editor-body').fill('Check the rain gauge.');
+          await saved(page);
+          for (const view of ['graph', 'questions', 'review', 'library']) {
+            await page.locator('#view-' + view).click();
+            assert.equal(await page.evaluate(() => knotLibrary.selection.view), view);
+          }
+          assert.equal(context.pages().length, 1);
+          assert.equal(await page.evaluate(() => typeof LibraryReviewEditor), 'undefined');
+        },
+        new URL(url).origin,
+      ),
+    { example: true },
+  );
+}
+
 async function main() {
   await checkReviewEditing(process.argv[2] || 'chromium');
   if (process.argv.includes('--review-only')) return;
   const folder = await artifacts('knot-library-authoring-');
   const data = editor(folder);
+  const beforeDemo = data.notes();
+  await checkDemo(process.argv[2] || 'chromium', folder);
+  assert.deepEqual(data.notes(), beforeDemo, 'Demo saves leave the selected notes unchanged');
   const options = { viewport: { width: 1450, height: 1000 } };
   await withServer(folder, (url) =>
     withBrowser(

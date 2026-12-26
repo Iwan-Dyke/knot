@@ -44,7 +44,7 @@ Start from the reviewed export.
 cd ../knot-code
 uv sync --locked
 uv run --locked just check
-uv run --locked just run view example --no-open
+uv run --locked just export example
 ```
 
 Run the [browser checks](../CONTRIBUTING.md#viewer-and-browser-checks)

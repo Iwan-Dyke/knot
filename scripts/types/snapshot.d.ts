@@ -150,5 +150,5 @@ interface LibrarySnapshot {
   historical_claims: Record<string, HistoricalClaim>;
   initial_search?: string;
   initial_record?: string;
-  authoring?: { base: string; token: string; review?: { predicates: string[] } };
+  authoring?: { base: string; token: string; demo?: boolean; review?: { predicates: string[] } };
 }

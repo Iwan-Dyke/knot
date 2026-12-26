@@ -24,7 +24,7 @@ For all integration checks, install Node.js and Pandoc. Run from the repository 
 
 ```sh
 uv sync --locked
-uv run --locked just run view example --no-open
+uv run --locked just export example
 uv run --locked just check
 ```
 

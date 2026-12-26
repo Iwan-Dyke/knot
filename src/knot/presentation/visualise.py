@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from html import escape
@@ -19,7 +18,7 @@ from pyvis.network import Network
 from knot.curating.entity_labels import apply_entity_labels
 from knot.graph.knowledge import Record, entries
 from knot.graph.query import load_store
-from knot.presentation.browser import open_view
+from knot.presentation.browser import open_view as open_view  # Compatibility for Python callers.
 from knot.presentation.note_records import NoteRecords, curated_notes
 from knot.presentation.relationship_labels import (
     association_labels,
@@ -354,8 +353,8 @@ def write_view(
     path.write_text(html, encoding='utf-8')
 
 
-def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog='knot export --legacy', description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--graph', type=Path)
     group.add_argument('--data-root', type=Path)
@@ -373,14 +372,7 @@ def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
         action='store_true',
         help='Limit the unified view to framework definitions',
     )
-    opening = parser.add_mutually_exclusive_group()
-    opening.add_argument(
-        '--open', action='store_true', help='Open the generated view in your default browser'
-    )
-    opening.add_argument(
-        '--no-open', dest='open', action='store_false', help='Generate without opening'
-    )
-    parser.set_defaults(open=open_browser)
+    parser.add_argument('--no-open', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         if args.visual_theme is None:
@@ -522,11 +514,6 @@ def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(f'{args.output.resolve()} ({len(network.nodes)} nodes, {len(displayed)} claims)')
-    if args.open:
-        try:
-            open_view(args.output)
-        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
-            parser.exit(1, f'Graph generated, but browser launch failed: {error}\n')
 
 
 if __name__ == '__main__':

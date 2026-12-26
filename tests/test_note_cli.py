@@ -28,7 +28,8 @@ class TestNoteCli:
         help_result = subprocess.run([*command, '--help'], capture_output=True, text=True)
         assert result.stdout == help_result.stdout
         assert 'usage: knot ' in result.stdout
-        for name in ('add', 'save', 'show', 'history', 'dataset'):
+        assert not re.search(r'(?m)^  +(view|browse) +', result.stdout)
+        for name in ('add', 'save', 'show', 'history', 'dataset', 'serve', 'export'):
             assert re.search(rf'(?m)^  +{name} +\S', result.stdout)
 
     def test_delegated_commands_preserve_arguments_and_dataset_prefix(self, subtests):
@@ -37,8 +38,7 @@ class TestNoteCli:
         for command, module, rooted in (
             ('evaluate', 'knot.evaluation.cli', True),
             ('serve', 'knot.interfaces.library_server', True),
-            ('view', 'knot.interfaces.view_cli', True),
-            ('browse', 'knot.presentation.library', True),
+            ('export', 'knot.interfaces.view_cli', True),
             ('themes', 'knot.interfaces.theme_cli', True),
             ('theme', 'knot.interfaces.visual_theme_cli', False),
             ('dataset', 'knot.interfaces.dataset_cli', False),
@@ -76,10 +76,10 @@ class TestNoteCli:
     def add(self, body=b'A thought.\n', *arguments):
         return json.loads(self.cli('add', '-', *arguments, body=body).stdout)
 
-    def test_saved_note_hint_refreshes_existing_graph_for_the_same_dataset(self):
+    def test_saved_note_hint_starts_same_dataset_without_changing_exports(self):
         self.root = self.directory / "writer's notes"
         self.add(b'Earlier practice.', '--title', 'Earlier note')
-        self.cli('view', '--legacy', '--no-open', '--visual-theme', 'matrix')
+        self.cli('export', '--legacy', '--visual-theme', 'matrix')
         graph = self.root / 'views/graph.html'
         before = graph.read_bytes()
         result = self.cli('add', '-', '--title', 'Learning scales', body=b'Practice helps.')
@@ -87,18 +87,18 @@ class TestNoteCli:
         assert read_note(self.root, saved['note'])['body'] == 'Practice helps.'
         assert graph.read_bytes() == before
         assert saved['note'].encode() not in before
-        assert b'The graph is a snapshot' in result.stderr
+        assert b'Choose Refresh' in result.stderr
+        assert b'knot view' not in result.stderr
         command = shlex.split(result.stderr.decode().splitlines()[-1])
-        assert command == ['knot', 'view', '--data-root', str(self.root), '--open']
-        command.remove('--open')
+        assert command == ['knot', 'serve', '--data-root', str(self.root)]
         refreshed = subprocess.run(
             [
                 sys.executable,
                 '-m',
                 'knot.note_cli',
-                *command[1:],
+                'export',
+                *command[2:],
                 '--legacy',
-                '--no-open',
                 '--visual-theme',
                 'matrix',
             ],
@@ -213,7 +213,7 @@ class TestNoteCli:
         assert (self.root / 'notes/registry.json').read_bytes() == before
         result = self.cli('save', first['note'], '-', '--expected', first['revision'], body=b'Next')
         second = json.loads(result.stdout)
-        assert b'knot view' in result.stderr
+        assert b'knot serve' in result.stderr
         assert second['title'] == 'Keep me'
         assert second['format'] == 'org'
         before = (self.root / 'notes/registry.json').read_bytes()
@@ -227,7 +227,7 @@ class TestNoteCli:
             success=False,
         )
         assert b'head changed' in stale.stderr
-        assert b'knot view' not in stale.stderr
+        assert b'knot serve' not in stale.stderr
         assert (self.root / 'notes/registry.json').read_bytes() == before
         raw = self.cli(
             'show',
@@ -340,7 +340,7 @@ class TestNoteCli:
             current['body'] == 'An offline afternoon.\n\nI value control.\nMaybe λ matters too.\n'
         )
         assert current['body'].encode() in result.stderr
-        assert b'knot view' in result.stderr
+        assert b'knot serve' in result.stderr
         assert len(note_history(self.root, saved['note'])) == 1
 
     def test_wizard_cancel_eof_and_empty_capture_do_not_write(self, subtests):
@@ -355,7 +355,7 @@ class TestNoteCli:
                 assert not (self.root / 'notes/registry.json').exists()
                 assert result.stdout == b''
                 assert message in result.stderr
-                assert b'knot view' not in result.stderr
+                assert b'knot serve' not in result.stderr
 
     def test_wizard_metadata_flags_skip_prompts_and_validate_kind(self):
         result = self.cli(

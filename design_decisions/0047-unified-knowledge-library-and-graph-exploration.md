@@ -9,6 +9,7 @@
 - Superseded in part by [0062](0062-whole-graph-zoom.md) for the initial Graph view.
 - Superseded in part by [0063](0063-live-network-physics.md) for Live network rendering and physics.
 - [0069](0069-library-theme-folders.md) updates theme subfolders and owner arrangement in Library.
+- [0072](0072-app-and-export.md) changes the launch and export commands.
 
 ## Context
 

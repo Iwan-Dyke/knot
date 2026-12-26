@@ -88,7 +88,7 @@ class TestGuidedCuration:
         assert validate_sources(self.root, [pin]) == [source['body_sha256']]
         assert 'Source writer' in result.stderr
         assert 'A proposal, without an established outcome.' in result.stderr
-        assert 'knot view' in result.stderr
+        assert 'knot serve' in result.stderr
         assert saved['assertions'] == []
 
     def test_interrupted_source_selection_resumes_with_pinned_old_revision(self):
@@ -226,7 +226,7 @@ class TestGuidedCuration:
         assert not json.loads(result.stdout)['published']
         assert 'Choose an existing line' in result.stderr
         assert 'That passage is not in the source' in result.stderr
-        assert 'knot view' not in result.stderr
+        assert 'knot serve' not in result.stderr
         assert list_notes(self.root) == [source]
 
     def test_sources_and_qualification_can_be_changed_before_save(self):

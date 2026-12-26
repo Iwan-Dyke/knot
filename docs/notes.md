@@ -69,19 +69,14 @@ Skipping the initial organisation choice opens the menu. Review shows your prose
 theme labels, linked note titles and reasons, and any relationship candidates.
 Save receipts remain JSON for use with scripts and CLI agents.
 
-The graph is an exported HTML snapshot. Adding or editing a note does not update
-an already exported file. After saving, regenerate it and open the current graph:
+After a CLI save, choose **Refresh** in the open app. To start a session, use the
+`knot serve` command printed on stderr with the saved note's dataset path. The JSON
+receipt stays on stdout. A previously exported file stays unchanged until you run
+`knot export` again and reload the file.
 
-```sh
-knot view
-```
-
-Successful saves also print this command with the saved note's dataset path to
-stderr, leaving the JSON receipt on stdout. Reload an existing browser tab after
-regenerating. Every saved note is available in Library and search. Graph initially
-waits for a selection; selecting a standalone note shows it without requiring an
-entity or relationship. **Associated notes** and relationship filters can hide
-other note nodes. See [graph exploration](viewer.md#follow-a-connection-on-the-graph).
+Find the note in Library or search. Selecting a standalone note shows it on the
+graph even without an entity or relationship. **Associated notes** and relationship
+filters can hide other notes. See [graph exploration](viewer.md#follow-a-connection-on-the-graph).
 
 Once content entry finishes, a draft is saved under `data/drafts/`. Each
 completed menu step is retained. EOF or Ctrl-C retains that draft; content entry interrupted

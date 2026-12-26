@@ -141,9 +141,10 @@ adds one offline snapshot opening in Graph View, with a Library button
 for reading and browsing. [ADR 0061](../design_decisions/0061-continuous-graph-exploration.md)
 uses one map for record selection and overview.
 [ADR 0062](../design_decisions/0062-whole-graph-zoom.md) fits every record on
-entry and reveals details continuously. `knot view` and `just visualise` open that single page;
-`knot browse` keeps an export-only default. The old viewer remains available through
-`knot view --legacy`.
+entry and reveals details continuously. [ADR 0072](../design_decisions/0072-app-and-export.md)
+separates launching the app (`knot serve`) from saving a file (`knot export`).
+Both use `render_snapshot`. Only the loopback session supplies the editing
+capability. `knot export --legacy` retains the older graph-only file format.
 The snapshot builder checks input signatures before and after verification and
 publishes the completed HTML atomically; this is not a whole-dataset transaction.
 
@@ -160,8 +161,8 @@ writers. Both check the displayed inputs before publication.
 
 | Module | Responsibility |
 | --- | --- |
-| `interfaces/view_cli.py` | Shared launch entry point for `knot view` and `just visualise`, with explicit legacy selection |
-| `interfaces/library_server.py` | Owner-local loopback session, fixed authenticated routes, ordinary-note create/save, map preferences, SELECT previews and verified snapshot refresh |
+| `interfaces/view_cli.py` | Dispatch `knot export` to the read-only HTML or legacy graph exporter |
+| `interfaces/library_server.py` | Launch the app and its disposable demo, own the authenticated loopback session, ordinary-note create/save, map preferences, SELECT previews and verified snapshot refresh |
 | `interfaces/library_review.py` | Validate owner decisions against the served snapshot and dispatch to the appropriate writer |
 | `reviewing/identities.py` and `ingestion/identity.py` | Verify source-scoped identity evidence, regenerate imported binding metadata and retain decisions |
 | `writing/graph_priorities.py` | Dataset map preferences, per-choice conflict checks, atomic writes and projection onto included records |

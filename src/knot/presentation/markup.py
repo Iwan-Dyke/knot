@@ -77,7 +77,7 @@ class _SafeHTML(HTMLParser):
 def render_markup(body: str, format: str) -> str:
     executable = shutil.which('pandoc')
     if not executable:
-        raise ValueError('Install Pandoc separately to generate Library snapshots (knot browse).')
+        raise ValueError('Install Pandoc separately to render notes for knot serve or knot export.')
     if format not in {'markdown', 'org'}:
         raise ValueError('Unsupported note format')
     source = 'commonmark_x-raw_html' if format == 'markdown' else 'org'

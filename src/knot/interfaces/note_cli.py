@@ -18,11 +18,12 @@ from knot.shared.vocabulary import KINDS
 from knot.writing.notes import Note, create_note, list_notes, note_history, read_note, save_note
 
 
-def _view_hint(result: Mapping[str, Any], data_root: str | Path) -> None:
+def _app_hint(result: Mapping[str, Any], data_root: str | Path) -> None:
     if result.get('note') and result.get('revision'):
-        command = shlex.join(['knot', 'view', '--data-root', str(data_root), '--open'])
+        command = shlex.join(['knot', 'serve', '--data-root', str(data_root)])
         print(
-            f'The graph is a snapshot. Refresh it to see this note:\n  {command}', file=sys.stderr
+            f'Choose Refresh in KNOT or start the app for this dataset:\n  {command}',
+            file=sys.stderr,
         )
 
 
@@ -38,14 +39,17 @@ DELEGATES = {
         'Prepare, review and reuse decision explanations',
     ),
     'evaluate': ('knot.evaluation.cli', True, 'Evaluate reviewed framework coverage'),
-    'serve': ('knot.interfaces.library_server', True, 'Open the local Library with note editing'),
-    'theme': ('knot.interfaces.visual_theme_cli', False, 'Choose or create a visual theme'),
-    'view': (
+    'serve': (
+        'knot.interfaces.library_server',
+        True,
+        'Start the local web app. Try knot serve example for a demo',
+    ),
+    'export': (
         'knot.interfaces.view_cli',
         True,
-        'Open Graph and Library; use knot view example for a demo',
+        'Save a read-only HTML snapshot without opening a browser',
     ),
-    'browse': ('knot.presentation.library', True, 'Export the offline Graph and Library'),
+    'theme': ('knot.interfaces.visual_theme_cli', False, 'Choose or create a visual theme'),
     'themes': (
         'knot.interfaces.theme_cli',
         True,
@@ -66,8 +70,19 @@ def _delegated_command(arguments: list[str]) -> tuple[str, list[str]] | None:
         prefix, routed = arguments[:2], arguments[2:]
     elif arguments and arguments[0].startswith('--data-root='):
         prefix, routed = arguments[:1], arguments[1:]
-    if routed and routed[0] in DELEGATES:
-        module, accepts_prefix, _ = DELEGATES[routed[0]]
+    if not routed:
+        return None
+    command = routed[0]
+    # Old export scripts must never start an editing session or launch a browser.
+    if command in {'view', 'browse'}:
+        if '--open' not in routed[1:]:
+            print(
+                f'knot {command} is now knot export. Use knot serve to open the app.',
+                file=sys.stderr,
+            )
+        command = 'export'
+    if command in DELEGATES:
+        module, accepts_prefix, _ = DELEGATES[command]
         if not prefix or accepts_prefix:
             return module, [*prefix, *routed[1:]]
     return None
@@ -85,7 +100,7 @@ def _push(args: argparse.Namespace) -> None:
     push(args.data_root)
 
 
-def _serve(args: argparse.Namespace) -> None:
+def _serve_mcp(args: argparse.Namespace) -> None:
     from knot.interfaces.mcp_server import main
 
     main(['--data-root', str(args.data_root)])
@@ -175,7 +190,7 @@ def _list(args: argparse.Namespace) -> list[Note]:
 HANDLERS = {
     'refresh': _refresh,
     'push': _push,
-    'mcp': _serve,
+    'mcp': _serve_mcp,
     'agent-task': _agent_task,
     'curate': _curate,
     'resume': _resume,
@@ -302,7 +317,7 @@ def main(argv: list[str] | None = None) -> None:
             )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         if args.action in ('add', 'save', 'resume', 'curate'):
-            _view_hint(result, args.data_root)
+            _app_hint(result, args.data_root)
     except (ValueError, OSError, TypeError, KeyError) as error:
         parser.exit(1, f'Notes failed: {error}\n')
     except KeyboardInterrupt:

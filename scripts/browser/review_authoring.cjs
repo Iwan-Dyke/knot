@@ -348,7 +348,7 @@ async function checkReviewEditing(engine) {
         },
         new URL(url).origin,
       ),
-    true,
+    { allowReview: true },
   );
   console.log(
     'Owner relationship and entity reviews, conflicts and retries passed. Artifacts: ' + folder,

@@ -52,8 +52,8 @@ not move an existing pin to its new revision. Sources are verified again before
 publication, and retries reuse the same note and relationship IDs. Once published,
 use `knot save` for revisions; resuming a saved draft only completes publication.
 
-Successful saves print a JSON receipt and a graph refresh command. Run
-`knot view --open` to see the updated snapshot. The existing `just curate check FILE`
+Successful saves print a JSON receipt. Choose **Refresh** in KNOT or run
+`knot serve` to open the app. The existing `just curate check FILE`
 and `just curate publish FILE` commands below still operate on assertion candidates.
 The design and boundaries are recorded in
 [ADR 0046](../design_decisions/0046-guided-source-backed-curation.md).

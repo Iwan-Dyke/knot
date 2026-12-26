@@ -62,11 +62,11 @@ launcher or package. The command families are intentionally distinct:
 | Capture, revise or resume notes | `knot add`, `knot save`, `knot resume`; `just notes` exposes the same CLI |
 | Write a curated note interactively | `knot curate` |
 | Validate/publish an assertion candidate JSON file | `just curate check FILE`, `just curate publish FILE` |
-| Open Graph and Library together | `knot view` or `just visualise`; add `example` for synthetic data |
+| Open the app and edit notes | `knot serve` or `just serve`. Add `--no-open` to print the private URL instead of opening a tab |
+| Try the same app with temporary notes | `knot serve example` |
 | Build a query and export the evidence | Use [Questions](viewer.md#build-a-query) in the viewer |
 | Decide a pending relationship or entity match | `knot serve --allow-review` and open [Review](viewer.md#review-relationships-and-entities) |
-| Create/edit ordinary notes in Library | `knot serve`; add `--no-open` to print the local session URL |
-| Export that interface without opening it | `knot browse` or `just browse` |
+| Save a read-only HTML file | `knot export` or `just export`. Add `--output FILE.html` to choose a location |
 | Select colours/fonts | `knot theme list`, `knot theme use NAME` |
 | Define knowledge topics | `knot themes list`, `knot themes add ...`, `knot themes import FILE` |
 | Rebuild organisation or summarise memberships | `just organise`, `just themes` |

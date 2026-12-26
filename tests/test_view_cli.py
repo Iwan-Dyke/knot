@@ -39,17 +39,17 @@ class TestViewCli:
         with contextlib.redirect_stdout(io.StringIO()):
             main(list(arguments))
 
-    def test_view_opens_one_file_containing_both_graph_and_library(self):
-        with patch('knot.presentation.library.open_view') as opened:
-            self.call('--data-root', str(self.root), 'view')
+    def test_export_writes_one_file_containing_both_graph_and_library(self):
+        with patch('knot.presentation.browser.open_url') as opened:
+            self.call('--data-root', str(self.root), 'export')
         output = self.root / 'views/library.html'
-        opened.assert_called_once_with(output)
+        opened.assert_not_called()
         html = output.read_text()
         for marker in ('id="view-graph"', 'id="view-library"', 'Saved thought'):
             assert marker in html
 
     def test_repeat_view_reuses_export_and_only_converts_new_bodies_after_an_edit(self):
-        args = ('view', '--data-root', str(self.root), '--no-open')
+        args = ('export', '--data-root', str(self.root))
         create_note(self.root, 'Another thought.')
         self.call(*args)
         output = self.root / 'views/library.html'
@@ -70,7 +70,7 @@ class TestViewCli:
     def test_custom_theme_and_converter_changes_invalidate_their_cached_output(self):
         theme = self.directory / 'custom.css'
         theme.write_text(':root { --accent: #123456; }')
-        args = ('view', '--data-root', str(self.root), '--no-open', '--visual-theme', str(theme))
+        args = ('export', '--data-root', str(self.root), '--visual-theme', str(theme))
         self.call(*args)
         self.renderer.reset_mock()
         theme.write_text(':root { --accent: #654321; }')
@@ -82,7 +82,7 @@ class TestViewCli:
         self.renderer.assert_called_once()
 
     def test_corrupt_source_blocks_reopen_and_preserves_the_previous_export(self):
-        args = ('view', '--data-root', str(self.root), '--no-open')
+        args = ('export', '--data-root', str(self.root))
         self.call(*args)
         output = self.root / 'views/library.html'
         original = output.read_bytes()
@@ -98,7 +98,7 @@ class TestViewCli:
             '<urn:knot:metadata> { <urn:example:revision> <urn:knot:vocab:snapshotPath> '
             '"archives/original.txt" . }'
         )
-        args = ('view', '--data-root', str(self.root), '--no-open')
+        args = ('export', '--data-root', str(self.root))
         self.call(*args)
         self.renderer.reset_mock()
         from knot.presentation.library import build_snapshot
@@ -109,7 +109,7 @@ class TestViewCli:
         self.renderer.assert_not_called()
 
     def test_conversion_failure_keeps_previous_export(self):
-        args = ('view', '--data-root', str(self.root), '--no-open')
+        args = ('export', '--data-root', str(self.root))
         self.call(*args)
         output = self.root / 'views/library.html'
         original = output.read_bytes()
@@ -120,7 +120,7 @@ class TestViewCli:
         assert output.read_bytes() == original
 
     def test_changed_options_and_damaged_html_invalidate_cached_view(self):
-        args = ('view', '--data-root', str(self.root), '--no-open')
+        args = ('export', '--data-root', str(self.root))
         self.call(*args)
         self.call(*args, '--focus', 'Different focus', '--visual-theme', 'paper')
         output = self.root / 'views/library.html'
@@ -131,14 +131,83 @@ class TestViewCli:
         self.renderer.assert_called_once()
         assert 'Saved thought' in output.read_text()
 
-    def test_export_only_and_explicit_open_are_supported(self):
-        output = self.directory / 'export.html'
-        with patch('knot.presentation.library.open_view') as opened:
-            self.call('view', '--data-root', str(self.root), '--output', str(output), '--no-open')
+    @pytest.mark.parametrize('alias', ['view', 'browse'])
+    def test_old_commands_only_export_and_explain_the_change(self, alias, capsys):
+        with patch('knot.presentation.browser.open_url') as opened:
+            self.call(alias, '--data-root', str(self.root))
+            self.call('--data-root=' + str(self.root), alias, '--no-open')
             opened.assert_not_called()
-            assert output.exists()
-            self.call('view', '--data-root', str(self.root), '--open')
-            opened.assert_called_once()
+        assert (self.root / 'views/library.html').exists()
+        help_text = capsys.readouterr().err
+        assert 'knot serve' in help_text and 'knot export' in help_text
+
+    @pytest.mark.parametrize('command', ['export', 'view', 'browse'])
+    @pytest.mark.parametrize('mode', [[], ['--legacy']])
+    def test_open_is_rejected_before_export(self, command, mode, capsys):
+        with (
+            patch('knot.presentation.browser.open_url') as opened,
+            pytest.raises(SystemExit) as error,
+        ):
+            self.call(command, *mode, '--data-root', str(self.root), '--open')
+        assert error.value.code == 2
+        guidance = capsys.readouterr().err
+        assert 'knot serve' in guidance and 'knot export' in guidance
+        assert '[--open]' not in guidance
+        opened.assert_not_called()
+        assert not (self.root / 'views').exists()
+
+    def test_serve_opens_only_the_owner_session_and_no_file(self):
+        with (
+            patch('knot.interfaces.library_server.LibraryServer') as create,
+            patch('knot.interfaces.library_server.open_url') as launch,
+        ):
+            server = create.return_value.__enter__.return_value
+            server.origin, server.base = 'http://127.0.0.1:8888', '/session/'
+            self.call('--data-root', str(self.root), 'serve')
+            launch.assert_called_once_with(server.origin + server.base + '#view=library')
+            server.serve_forever.assert_called_once()
+            launch.reset_mock()
+            self.call('serve', '--data-root', str(self.root), '--no-open')
+            launch.assert_not_called()
+            assert server.serve_forever.call_count == 2
+        assert not (self.root / 'views').exists()
+
+    def test_serve_example_rejects_explicit_dataset(self, capsys):
+        with (
+            patch('knot.interfaces.library_server.LibraryServer') as create,
+            pytest.raises(SystemExit),
+        ):
+            self.call('--data-root', str(self.root), 'serve', 'example')
+        assert 'omit --data-root' in capsys.readouterr().err
+        create.assert_not_called()
+
+    def test_demo_search_and_capabilities_are_session_only(self):
+        from knot.interfaces.library_server import LibraryServer
+
+        config = self.directory / 'config.json'
+        selected = json.dumps({'schema_version': 1, 'data_root': str(self.root)})
+        config.write_text(selected)
+
+        def check_demo(server):
+            assert server.root != self.root and server.root.is_dir()
+            html = server.page()
+            assert 'Community garden plan' in html and 'Saved thought' not in html
+            assert '"initial_search":"rainwater"' in html and '"initial_record":' not in html
+            assert 'const LibraryReviewEditor' not in html
+            assert not {'authoring', 'initial_record', 'initial_search'} & server.snapshot().keys()
+            raise KeyboardInterrupt
+
+        with (
+            patch.dict(os.environ, {'KNOT_DATA_ROOT': str(self.root), 'KNOT_CONFIG': str(config)}),
+            patch.object(
+                LibraryServer, 'serve_forever', autospec=True, side_effect=check_demo
+            ) as run,
+            patch('knot.interfaces.library_server.open_url') as launch,
+        ):
+            self.call('serve', 'example', '--focus', 'rainwater', '--no-open')
+            launch.assert_not_called()
+            assert not run.call_args.args[0].root.exists()
+        assert config.read_text() == selected
 
     def test_example_ignores_selected_dataset_and_preserves_its_files_and_config(self):
         config = self.directory / 'config.json'
@@ -151,10 +220,10 @@ class TestViewCli:
         with (
             patch.dict(os.environ, {'KNOT_DATA_ROOT': str(self.root), 'KNOT_CONFIG': str(config)}),
             patch('knot.presentation.library.tempfile.mkdtemp', return_value=str(demo)),
-            patch('knot.presentation.library.open_view') as opened,
+            patch('knot.presentation.browser.open_url') as opened,
         ):
-            self.call('view', 'example', '--output', str(output))
-        opened.assert_called_once_with(output)
+            self.call('export', 'example', '--output', str(output))
+        opened.assert_not_called()
         html = output.read_text()
         assert 'Community garden plan' in html
         payload = html.split('<script id="library-data" type="application/json">')[1].split(
@@ -173,7 +242,7 @@ class TestViewCli:
             contextlib.redirect_stderr(io.StringIO()),
             pytest.raises(SystemExit) as error,
         ):
-            self.call('view', 'example', '--data-root', str(self.root))
+            self.call('export', 'example', '--data-root', str(self.root))
         assert error.value.code == 2
         temporary.assert_not_called()
 
@@ -182,9 +251,7 @@ class TestViewCli:
         demo.mkdir()
         output = self.directory / 'search.html'
         with patch('knot.presentation.library.tempfile.mkdtemp', return_value=str(demo)):
-            self.call(
-                'view', 'example', '--focus', 'readiness', '--output', str(output), '--no-open'
-            )
+            self.call('export', 'example', '--focus', 'readiness', '--output', str(output))
         model = json.loads(
             output.read_text()
             .split('<script id="library-data" type="application/json">')[1]
@@ -194,13 +261,15 @@ class TestViewCli:
         assert 'initial_record' not in model
 
     def test_legacy_view_remains_an_explicit_option(self):
-        with patch('knot.presentation.visualise.open_view') as opened:
-            self.call('view', '--legacy', '--data-root', str(self.root), '--visual-theme', 'matrix')
-        opened.assert_called_once_with(self.root / 'views/graph.html')
+        with patch('knot.presentation.browser.open_url') as opened:
+            self.call(
+                'export', '--legacy', '--data-root', str(self.root), '--visual-theme', 'matrix'
+            )
+        opened.assert_not_called()
+        assert (self.root / 'views/graph.html').is_file()
 
     def test_initial_focus_is_search_metadata_without_removing_knowledge(self):
-        with patch('knot.presentation.library.open_view'):
-            self.call('view', 'different search', '--data-root', str(self.root))
+        self.call('export', 'different search', '--data-root', str(self.root))
         html = (self.root / 'views/library.html').read_text()
         payload = html.split('<script id="library-data" type="application/json">')[1].split(
             '</script>'
@@ -209,12 +278,17 @@ class TestViewCli:
         assert model['initial_search'] == 'different search'
         assert len(model['notes']) == 1
 
-    def test_just_visualise_routes_to_the_same_command(self):
+    @pytest.mark.parametrize(
+        'recipe,command',
+        [('serve', 'serve'), ('export', 'export'), ('visualise', 'view'), ('browse', 'browse')],
+    )
+    def test_just_recipes_use_the_same_cli(self, recipe, command):
         result = subprocess.run(
-            ['just', '--dry-run', 'visualise', 'example', '--no-open'],
+            ['just', '--dry-run', recipe, 'example'],
             cwd=Path(__file__).resolve().parents[1],
             capture_output=True,
             text=True,
             check=True,
         )
-        assert 'knot.interfaces.view_cli' in result.stderr
+        assert f'./knot {command} ' in result.stderr
+        assert '--open' not in result.stderr

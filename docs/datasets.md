@@ -102,17 +102,17 @@ selection never changes source grants, write permissions or review permissions.
 | Knowledge | `just knowledge --data-root /path/to/store show` |
 | Quality | `just quality --data-root /path/to/store` |
 | MCP | `just mcp --data-root /path/to/store --scope /path/to/scope.json` |
-| Graph and Library | `knot view --data-root /path/to/store` |
-| Export without opening | `knot browse --data-root /path/to/store` |
-| Legacy viewer | `knot view --legacy --data-root /path/to/store` |
+| Local app | `knot serve --data-root /path/to/store` |
+| Read-only HTML file | `knot export --data-root /path/to/store` |
+| Legacy graph export | `knot export --legacy --data-root /path/to/store` |
 | SPARQL | `PYTHONPATH=src .venv/bin/python -m knot.graph.query /tmp/query.rq --data-root /path/to/store` |
 
 Organisation, inventory and migration recipes use the same selection. Their
-module commands also accept `--data-root`. `knot view`, `knot browse` and
-`just visualise` default to the selected dataset's `views/library.html`.
+module commands also accept `--data-root`. `knot serve` reads the dataset directly.
+`knot export` defaults to the selected dataset's `views/library.html`.
 The legacy viewer uses `views/graph.html` (or `views/frameworks.html` with
-`--frameworks`). `--output` overrides these paths. `knot view example` builds a
-temporary synthetic dataset without selecting it; see the [viewer guide](viewer.md).
+`--frameworks`). `--output` overrides these paths. `knot serve example` builds a
+temporary synthetic dataset without selecting it. See the [viewer guide](viewer.md).
 
 ## Start with notes
 
@@ -210,8 +210,8 @@ Use a lowercase letter followed by lowercase letters, digits or hyphens.
 Keep the ID when renaming or moving a folder so bookmarks still work.
 List each note ID and each subject ID at most once per theme.
 
-Run `knot view` again for an offline snapshot or reload the owner-local
-Library. No graph rebuild is needed. Invalid settings stop the refresh with
+Choose **Refresh** in the local app or run `knot export` again for an offline
+snapshot. No graph rebuild is needed. Invalid settings stop the refresh with
 an error. Exported HTML includes the names of occupied folders along with
 the underlying notes. Folder choices provide no access restrictions.
 

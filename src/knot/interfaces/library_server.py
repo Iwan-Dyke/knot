@@ -1,4 +1,4 @@
-"""Serve the local viewer with note editing, SELECT previews and optional review."""
+"""Open the local KNOT web app for reading, editing and exploring one dataset."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ import subprocess
 import sys
 import threading
 from collections.abc import Mapping
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -22,7 +24,7 @@ from knot.presentation.library import render_snapshot
 from knot.presentation.library_query import preview
 from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
 from knot.presentation.markup import render_markup
-from knot.presentation.styles import selected_theme
+from knot.presentation.styles import load_theme, selected_theme
 from knot.shared.datasets import cli_data_root
 from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
@@ -110,13 +112,22 @@ class LibraryServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, root: Path, *, port: int = 0, visual_theme: str = 'matrix', allow_review: bool = False
+        self,
+        root: Path,
+        *,
+        port: int = 0,
+        visual_theme: str = 'matrix',
+        allow_review: bool = False,
+        demo_project: str | None = None,
+        initial_search: str = '',
     ) -> None:
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError('Select a dataset directory')
         self.visual_theme = visual_theme
         self.allow_review = allow_review is True
+        self.demo_project = demo_project
+        self.initial_search = initial_search
         self.token = secrets.token_urlsafe(32)
         self.base = '/' + self.token + '/'
         self.lock = threading.Lock()
@@ -136,6 +147,20 @@ class LibraryServer(ThreadingHTTPServer):
         model['manifest']['fingerprint'] = before
         self.cached = model
         return model
+
+    def page(self) -> str:
+        """Attach session capabilities only to the page, never to the cached snapshot."""
+        authoring: dict[str, Any] = {'base': self.base + 'api/', 'token': self.token}
+        if self.allow_review:
+            authoring['review'] = {'predicates': sorted(RELATIONSHIP_IRIS)}
+        if self.demo_project:
+            authoring['demo'] = True
+        model: dict[str, Any] = {**self.snapshot(), 'authoring': authoring}
+        if self.initial_search:
+            model['initial_search'] = self.initial_search
+        elif self.demo_project:
+            model['initial_record'] = self.demo_project
+        return render_snapshot(model, visual_theme=self.visual_theme)
 
     def priority(self, data: dict[str, Any]) -> dict[str, Any]:
         """Only a record in the served snapshot can receive a saved label preference."""
@@ -327,23 +352,7 @@ class LibraryHandler(BaseHTTPRequestHandler):
             result: Mapping[str, Any]
             with self.server.lock:
                 if self.command == 'GET' and route == '' and not query:
-                    model = {
-                        **self.server.snapshot(),
-                        'authoring': {
-                            'base': self.server.base + 'api/',
-                            'token': self.server.token,
-                            **(
-                                {'review': {'predicates': sorted(RELATIONSHIP_IRIS)}}
-                                if self.server.allow_review
-                                else {}
-                            ),
-                        },
-                    }
-                    self.respond(
-                        200,
-                        render_snapshot(model, visual_theme=self.server.visual_theme),
-                        html=True,
-                    )
+                    self.respond(200, self.server.page(), html=True)
                     return
                 if self.command == 'GET' and route == 'api/snapshot' and not query:
                     result = self.server.snapshot()
@@ -397,8 +406,18 @@ class LibraryHandler(BaseHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data-root', type=Path)
+    parser = argparse.ArgumentParser(
+        prog='knot serve',
+        description=__doc__,
+        epilog='Stop with Ctrl+C. Use knot export for a read-only HTML file.',
+    )
+    parser.add_argument(
+        'target', nargs='?', choices=['example'], help='Try disposable example notes'
+    )
+    parser.add_argument(
+        '--data-root', type=Path, help='Use this dataset instead of the selected one'
+    )
+    parser.add_argument('--focus', default='', help='Start with this search text')
     parser.add_argument(
         '--port', type=int, default=0, help='Loopback port; default selects a free port'
     )
@@ -414,22 +433,40 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error('Port must be between 0 and 65535')
-    root = cli_data_root(parser, args.data_root)
+    if args.target == 'example' and args.data_root is not None:
+        parser.error('example uses its own disposable dataset; omit --data-root')
     try:
-        with LibraryServer(
-            root,
-            port=args.port,
-            visual_theme=args.visual_theme or selected_theme(),
-            allow_review=args.allow_review,
-        ) as server:
+        with ExitStack() as stack:
+            demo_project = None
+            if args.target == 'example':
+                from knot.writing.examples import build_examples
+
+                root = Path(stack.enter_context(TemporaryDirectory(prefix='knot-demo-')))
+                demo_project = build_examples(root)['project']
+            else:
+                root = cli_data_root(parser, args.data_root)
+            theme = args.visual_theme or selected_theme()
+            load_theme(theme)
+            server = stack.enter_context(
+                LibraryServer(
+                    root,
+                    port=args.port,
+                    visual_theme=theme,
+                    allow_review=args.allow_review,
+                    initial_search=args.focus,
+                    demo_project=demo_project,
+                )
+            )
             server.snapshot()
-            url = server.origin + server.base + '#view=library'
+            # With no fragment, the shared graph route selects the demo project.
+            url = server.origin + server.base + ('' if demo_project else '#view=library')
+            if demo_project:
+                print('KNOT demo. Changes are temporary and disappear when you stop.', flush=True)
+            else:
+                print(f'KNOT editing session for {root}.', flush=True)
             if args.allow_review:
                 print('Review enabled for relationships and entity matches.', flush=True)
-            print(
-                f'Library editing for {root}. Keep this session URL private. Stop with Ctrl+C.',
-                flush=True,
-            )
+            print('Keep this session URL private. Stop with Ctrl+C.', flush=True)
             print(url, flush=True)
             if not args.no_open:
                 try:
@@ -442,7 +479,7 @@ def main(argv: list[str] | None = None) -> None:
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
-                print('\nLibrary session stopped.')
+                print('\nKNOT session stopped.')
     except (ValueError, OSError, RuntimeError) as error:
         parser.error(str(error))
 

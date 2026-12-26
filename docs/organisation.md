@@ -52,12 +52,12 @@ To share several definitions, put a JSON array in a file and import it:
 ```sh
 knot themes import /path/to/themes.json
 just organise
-knot view --visual-theme paper
+knot serve --visual-theme paper
 ```
 
 Open **Library → Themes** or use Graph's **Relationship filters → Theme** to
 explore Concepts. For a legacy export restricted to that topic, use
-`knot view --legacy --theme concepts --visual-theme paper`.
+`knot export --legacy --theme concepts --visual-theme paper`.
 
 Import validates the complete array before updating `organisation/catalogue.json`.
 Identical definitions are safe to import again; a conflicting existing ID fails
@@ -159,7 +159,7 @@ just themes
 just knowledge show --theme learning-and-development
 just knowledge show --theme learning-and-development --theme systems-and-flow
 just knowledge show --kind Observation
-just visualise-theme leadership-and-collaboration
+knot export --legacy --theme leadership-and-collaboration
 ```
 
 Repeated themes select their union. The JSON output includes review/origin,
@@ -168,8 +168,8 @@ and source quotations. Rebuild after identity or source changes; stale annotatio
 are withheld, while the assertion remains visible as Unspecified. Theme summaries
 count assertions, not independent evidence or distinct entities. Theme totals overlap.
 
-`just visualise-theme` launches the legacy graph-only viewer. Use `knot view` for
-the shared Graph/Library page and choose the topic in its navigation or filters.
+The final command saves a graph-only file. In the app (`knot serve`),
+choose the topic in Library or use Graph's filters.
 
 The rationale and limits are recorded in
 [ADR 0016](../design_decisions/0016-basic-ontology-and-overlapping-themes.md) and

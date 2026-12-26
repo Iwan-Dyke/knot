@@ -6,7 +6,7 @@
 - Documentation reviewed: 2026-11-07
 - Extends: ADRs 0016 and 0017
 
-This describes the viewer now launched with `knot view --legacy`.
+This describes the graph-only file now saved with `knot export --legacy`.
 [ADR 0047](0047-unified-knowledge-library-and-graph-exploration.md) adds the default
 Graph/Library interface and shares its filtering semantics. Control labels and
 layout behaviour differ; see the [current viewer guide](../docs/viewer.md).

@@ -6,6 +6,7 @@
 - Connections and themes increment: 2026-11-10
 - Extends: ADRs 0022, 0032, 0047 and 0049
 - Preserves: ADRs 0027–0030 and 0048
+- [0072](0072-app-and-export.md) consolidates the offline command names and keeps the session boundary.
 
 ## Context
 

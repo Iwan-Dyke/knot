@@ -179,7 +179,7 @@ class TestAuthoring:
         assert result.returncode == 0, result.stderr
         assert 'Find a related note by title or text:' not in result.stderr
         assert not json.loads(result.stdout)['published']
-        assert 'knot view' not in result.stderr
+        assert 'knot serve' not in result.stderr
 
     def test_skipping_themes_preserves_selection_and_review_is_readable(self):
         (self.root / 'organisation').mkdir()
@@ -212,7 +212,7 @@ class TestAuthoring:
             capture_output=True,
         )
         assert result.returncode == 0, result.stderr
-        assert 'knot view' in result.stderr
+        assert 'knot serve' in result.stderr
         saved = json.loads(result.stdout)
         assert len(list_notes(self.root)) == 1
         result = subprocess.run(
@@ -231,7 +231,7 @@ class TestAuthoring:
         )
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)['note'] == saved['note']
-        assert 'knot view' in result.stderr
+        assert 'knot serve' in result.stderr
 
     def test_guided_cli_selects_theme_link_and_creates_entity(self):
         from knot.knowledge import TYPES

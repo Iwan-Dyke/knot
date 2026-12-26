@@ -5,56 +5,69 @@ Examples use the selected dataset; see
 [dataset selection](datasets.md#select-a-dataset) for external folders. Replace
 uppercase identifiers with values returned by your own dataset.
 
+## Open KNOT
+
+After installing Pandoc and the `visualisation` or `dev` extra, run `knot serve`.
+This opens **Library**. Switch between **Library**, **Graph**, **Questions**,
+**Review** and **Idle** in the same tab. Use **Refresh** after changes made
+from another tool. Stop the local session with Ctrl+C.
+
+| Goal | Command |
+| --- | --- |
+| Open the selected dataset | `knot serve` |
+| Try the app on temporary data | `knot serve example` |
+| Start with a search | `knot serve --focus "Example project"` |
+| Print the private session URL without launching a browser | `knot serve --no-open` |
+| Save an offline copy without starting a session | `knot export --output knowledge.html` |
+
+The header identifies a **Local session**, **Temporary demo** or **Read-only export**.
+A local session lets you [write ordinary notes](#write-notes-in-the-local-library).
+Keep its URL private. [Saving review decisions](#review-relationships-and-entities)
+requires a separate `--allow-review` flag.
+
+The [example tour](../data-examples/README.md#explore-the-connected-example)
+starts on the garden project in Graph. Try following its evidence and saving
+a note in Library. The demo uses a fresh dataset, ignores the current selection
+and discards edits when stopped with Ctrl+C. Add `--focus SEARCH` to start with
+a search instead. Both example commands reject an explicit `--data-root`.
+
 ## Graph and Library snapshot
 
-Install Pandoc separately and the `visualisation` (or `dev`) extra, then run:
+`knot export` saves the same interface as a self-contained, read-only HTML file.
+It prints the path and exits. Open that file manually for offline reading.
+An export has no editing session, review permission or connection to a server.
+**Keep it private.** Anyone with the file can read all the embedded content,
+including records hidden by filters.
 
 ```sh
-knot view
-just visualise
-knot view example
-knot view --data-root /path/to/dataset --output /tmp/knowledge.html --visual-theme paper
+knot export
+knot export example --output garden.html
+knot export --data-root /path/to/dataset --output knowledge.html --visual-theme paper
 ```
 
-`knot view` and `just visualise` generate and open one browser tab. The **Library**,
-**Graph**, **Questions**, **Review** and **Idle** buttons switch within that tab. Use `--no-open`
-to generate without launching a browser. `knot browse` and `just browse` retain
-export-only defaults, with `--open` available explicitly.
+The default output is `views/library.html` under the dataset. `knot export example`
+builds fresh synthetic data. With no `--output` its file stays in the printed
+temporary directory. It does not capture changes made in a running demo.
+Use `--focus SEARCH` or a search phrase as the export argument to prefill search.
+The search leaves all records in the export. Graph shows the whole network,
+including isolated records. Browser Back and Forward restore the selection,
+filters, branches and view state.
 
-The first export formats up to four notes at a time. Opening the same export
-again checks its contents, the dataset, the viewer and the selected settings.
-When they match, KNOT opens the existing HTML. After a note edit, KNOT rebuilds
-the snapshot and runs Pandoc only for new or changed text and formats. Datasets
-with source paths outside the standard data directories get a fresh verification
-on every open. Updating Pandoc or KNOT's markup renderer triggers fresh conversion.
-A small verification receipt lives in `$XDG_CACHE_HOME/knot/library`
-(by default `~/.cache/knot/library`). Deleting the receipt or the HTML causes a
-full export on the next open.
+The first export formats up to four notes at a time. A repeat export verifies the
+file, dataset, renderer and settings before reusing a matching file. After an edit,
+KNOT runs Pandoc only for new or changed text and formats. Source paths outside
+the standard data directories require fresh verification on each export.
+Updating Pandoc or the markup renderer triggers fresh conversion. Deleting the HTML
+or its verification receipt in `$XDG_CACHE_HOME/knot/library` (normally
+`~/.cache/knot/library`) forces a full export.
 
-The default output is `views/library.html` under the selected dataset.
-**Graph** opens with the whole network in view, including isolated records.
-You can search or open Library while the map is being laid out. The synthetic
-demo selects the garden project on this map. **Library** opens the same record
-with search beside the reader and context below the text. An explicit Library
-URL fragment opens the reader directly. Browser Back and Forward restore
-selection, filters, branches and view state within the session.
+### Moving from earlier commands
 
-`knot view example` builds a fresh synthetic dataset in the system temporary
-directory, ignoring the selected dataset without changing its configuration.
-Its generated HTML stays there after the command exits so the browser can read it;
-the printed path identifies the disposable folder. The example inputs are bundled
-with package installations too. An explicit `--data-root` cannot be combined with
-`example`. Use `--focus "Example project"` or `just visualise "Example project"`
-to prefill search; this does not exclude records from the export.
-An explicit `--focus` also replaces the demo's automatic starting selection with
-search. The [example tour](../data-examples/README.md#explore-the-connected-example)
-shows dependencies, decisions, note links, evidence and the deliberately isolated note.
-
-The default viewer accepts `--data-root`, `--output`, `--visual-theme`, `--focus`,
-`--open` and `--no-open`, plus the optional example/search argument. Use the page's
-filters for review status, origin, kind, type and topic. Export-time `--graph`,
-`--accepted-only`, `--theme`, `--kind`, `--no-themes` and `--frameworks` belong to
-`knot view --legacy`; they are not options on the Graph/Library exporter.
+Use `knot serve` (or `just serve`) to open the app. Use `knot export` (or
+`just export`) to make a file. Older `knot view`, `knot browse`, `just visualise`
+and `just browse` calls still export with a migration notice. They never start
+an editing session or open a browser. Remove `--no-open` from export scripts.
+An old `--open` request stops with guidance before writing anything.
 
 ## Read in Library
 
@@ -157,7 +170,7 @@ Source-backed curation remains available through the CLI or authorised MCP workf
 ## Ask questions
 
 Use **Questions** to find exactly which claims match a question and read the
-passages behind them. Try `knot view example`, then choose **Questions → Shared
+passages behind them. Try `knot serve example`, then choose **Questions → Shared
 passages**. Two claims cite one sentence in an earlier revision. Select each row
 to compare its rationale, review status and origin. **Open pinned source** opens
 that revision in Library and highlights the quotation when its recorded location
@@ -347,9 +360,8 @@ actions retain their existing workflows. JSON requests are limited to 1 MiB. Use
 CLI for larger edits. Snapshot rebuilding may take longer for large datasets.
 
 This session can also [save map priorities](#choose-which-names-appear-first)
-for the selected dataset. `knot view` and `knot browse` continue to generate
-independent read-only files. They carry no editing session or permission to
-write back to a dataset.
+for the selected dataset. Files created by `knot export` carry no editing
+session or permission to write back to the dataset.
 
 ## Follow a connection on the graph
 
@@ -602,14 +614,14 @@ denial leaves the ordinary window usable; keeping the operating system awake is
 outside this feature. Coordinates are released on Exit; a new session can have a
 different geography.
 
-Idle uses the loaded snapshot until you regenerate and reload it. Full screen and
-filters do not redact embedded knowledge or add access controls. Run `knot view`
-again after updating the application to generate a page with the current Idle controls.
+Idle uses the loaded data. Full screen and filters leave embedded knowledge
+readable. After upgrading KNOT, restart the app or rerun `knot export` and
+reload the file to get the current Idle controls.
 
 ## Snapshot freshness and troubleshooting
 
-Regenerate and reload after changing knowledge. The displayed timestamp identifies
-the snapshot; it cannot detect later edits. Export checks input signatures before
+In the app, choose **Refresh** after external edits. For an offline file, export
+again and reload. The displayed time identifies when the snapshot was made. Export checks input signatures before
 and after reading and atomically replaces the HTML only when verification succeeds.
 This is an owner-local export containing all included data. Browser filters are not
 access controls, and this command does not implement an MCP-scoped export.
@@ -619,28 +631,28 @@ inputs. Generate it in an empty directory without changing your selected dataset
 
 ```sh
 just example-data /tmp/knot-example-data
-knot browse --data-root /tmp/knot-example-data --output /tmp/knot-example.html --open
+knot export --data-root /tmp/knot-example-data --output /tmp/knot-example.html
 ```
 
 | Symptom | Check |
 | --- | --- |
-| New note or correction is missing | Rerun `knot view`, check the printed dataset/output path and select the record. An already open snapshot does not refresh itself. Use `--no-open` and reload if you want to reuse a tab. |
+| New note or correction is missing | Check the selected dataset with `knot dataset show`. Choose **Refresh** in the app or regenerate the offline file with the same `--output` path. |
 | A note is readable in Library but absent from the graph | Check Filters and Associated notes. Zoom towards the points for names or open Connections for the full list. |
 | Browser reports `ERR_FILE_NOT_FOUND` | Open the exact path printed by the latest export. Regenerate if the file or temporary example directory was removed; use `--output` for a stable location. |
-| Export succeeds but browser launch fails | Open the printed HTML path manually. WSL uses `wslpath` and Windows PowerShell when available; a Windows browser needs the Windows/WSL path rather than a Linux-only file URL. |
+| The app starts but the browser stays closed | Open the printed private URL while `knot serve` is still running. On WSL, KNOT can use Windows PowerShell to launch the host browser. |
 | Pandoc or PyVis is missing | Install Pandoc separately and the `visualisation`/`dev` extra in KNOT's Python environment. The legacy literal-text viewer needs PyVis but does not require Pandoc. |
 
-Run `knot view --help` or `knot view --legacy --help` for the respective options.
+Run `knot serve --help`, `knot export --help` or `knot export --legacy --help` for options.
 
 ## Visual themes
 
-Choose a theme and regenerate the viewer:
+Choose a theme before starting the app.
 
 ```sh
 knot theme list
 knot theme use midnight
 knot theme show
-knot view --open
+knot serve
 ```
 
 Use `./knot` from an uninstalled source checkout. Three palettes are included:
@@ -651,16 +663,14 @@ Use `./knot` from an uninstalled source checkout. Three palettes are included:
 | `paper` | Light background with blue accents |
 | `midnight` | Dark navy background with blue and teal accents |
 
-`knot theme use` saves the choice in user configuration. `knot browse`, `knot view`, `just visualise`
-and the Python viewer command use it for subsequent exports. It can be chosen
-before setting up a dataset and remains selected when switching datasets. Existing
-HTML files stay as exported; run `knot view --open` to generate an updated snapshot.
+`knot theme use` saves the choice in user configuration for future sessions and
+exports. It applies across datasets. Start a new session or regenerate an
+offline file to see a change. For a one-off override, pass `--visual-theme paper`
+or a CSS/JSON path to `knot serve` or `knot export`.
 
-For one export, use `knot view --visual-theme paper` or pass a CSS/JSON path. This
-overrides the saved preference without changing it. `--theme concepts` on
-`knot view --legacy` filters knowledge by topic and can be combined with any visual
-theme. In the current interface, use Library theme groups or Graph's theme filter
-after exporting.
+Visual themes control appearance. For topics, use Library theme groups or
+Graph's theme filter. The legacy export accepts `--theme concepts` for filtering
+and `--visual-theme` for appearance in the same command.
 
 ### Make or drop in a CSS theme
 
@@ -668,7 +678,7 @@ after exporting.
 knot theme create ocean --from midnight
 # Edit the CSS file at the reported path.
 knot theme use ocean
-knot view --open
+knot serve
 ```
 
 `create` copies the complete palette, ready to edit. It never overwrites an existing
@@ -747,27 +757,21 @@ accessibility. The default Matrix colours are described below.
 
 ## Existing full-network viewer
 
-Use `--legacy` for the previous full-network viewer and its export-time filters:
+The previous graph-only format remains available as a file export for its
+specialised filters. It writes `views/graph.html` or `views/frameworks.html`
+under the selected dataset unless you supply `--output`. The app's **Live
+network** layout is available directly in Graph.
 
 ```sh
-knot view --legacy                         # Unified graph with overlapping theme hubs
-knot view --legacy --focus "Example project"
-just visualise-theme systems-and-flow
-just visualise-frameworks          # Competencies, mastery criteria and requirements
-just visualise-frameworks Mentoring
+knot export --legacy
+knot export --legacy --focus "Example project"
+knot export --legacy --theme systems-and-flow
+knot export --legacy --frameworks --output frameworks.html
+knot export --legacy --frameworks --focus Mentoring
 ```
 
-These commands open the default browser, including the Windows browser when running
-in WSL. Outputs default to `views/graph.html` or `views/frameworks.html` under the
-selected dataset. They open the legacy graph-only page; the **Live network** button
-in the current interface is a different presentation of the shared Graph/Library data.
-To export without opening a browser:
-
-```sh
-knot view --legacy --frameworks --output /tmp/frameworks.html --no-open
-# Direct module invocation is also export-only by default:
-PYTHONPATH=src .venv/bin/python -m knot.presentation.visualise
-```
+The legacy flags `--graph`, `--accepted-only`, `--theme`, `--kind`,
+`--no-themes` and `--frameworks` apply only to this graph-only format.
 
 Legacy exports require at least one matching note or claim. `--frameworks` needs
 imported framework claims; a note-only dataset has none. Topic examples also need

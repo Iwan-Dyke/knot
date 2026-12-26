@@ -1,11 +1,10 @@
-"""Export a verified offline snapshot for Library, Graph, Questions and Idle."""
+"""Save a read-only HTML file with Library, Graph, Questions, Review and Idle."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import re
-import subprocess
 import tempfile
 from collections.abc import Mapping
 from html import escape
@@ -14,7 +13,6 @@ from typing import Any, cast
 
 from knot.graph.rdf import write_bytes
 from knot.presentation import library_cache
-from knot.presentation.browser import open_view
 from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
 from knot.presentation.styles import load_theme, selected_theme, stylesheet
 from knot.presentation.viewer_assets import (
@@ -171,26 +169,24 @@ def export_library(
     return model
 
 
-def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
+        prog='knot export',
         description=__doc__,
-        epilog='Use knot view --legacy for the previous full-network viewer and its filters.',
+        epilog='Use knot serve to open the app. Use knot export --legacy for graph-only filters.',
     )
     parser.add_argument(
         'target', nargs='?', help="'example' for synthetic data, or initial search text"
     )
     parser.add_argument('--data-root', type=Path)
-    parser.add_argument('--output', type=Path)
+    parser.add_argument(
+        '--output', type=Path, help='HTML path (default: views/library.html in the dataset)'
+    )
     parser.add_argument('--visual-theme')
     parser.add_argument(
         '--focus', help='Start with this search text; all knowledge stays available'
     )
-    opening = parser.add_mutually_exclusive_group()
-    opening.add_argument('--open', action='store_true', help='Open the generated file in a browser')
-    opening.add_argument(
-        '--no-open', dest='open', action='store_false', help='Generate without opening'
-    )
-    parser.set_defaults(open=open_browser)
+    parser.add_argument('--no-open', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.target == 'example' and args.data_root is not None:
         parser.error('example uses its own disposable dataset; omit --data-root')
@@ -199,7 +195,7 @@ def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
         if args.target == 'example':
             from knot.writing.examples import build_examples
 
-            # Keep the generated file after launch: browsers read it asynchronously.
+            # The default export lives under this directory after the command exits.
             root = Path(tempfile.mkdtemp(prefix='knot-example-'))
             ids = build_examples(root)
             if not args.focus:
@@ -220,11 +216,6 @@ def main(argv: list[str] | None = None, *, open_browser: bool = False) -> None:
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(f'{output.resolve()} ({snapshot["manifest"]["counts"]["notes"]} notes; offline snapshot)')
-    if args.open:
-        try:
-            open_view(output)
-        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
-            parser.exit(1, f'Snapshot generated, but browser launch failed: {error}\n')
 
 
 if __name__ == '__main__':

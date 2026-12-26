@@ -29,7 +29,7 @@ test-package:
     (cd source && uv run --locked just test -q)
     wheel=(dist/*.whl)
     uv pip install --python venv/bin/python "${wheel[0]}[visualisation]"
-    XDG_CACHE_HOME="$PWD/cache" venv/bin/knot view example --no-open --output example.html
+    XDG_CACHE_HOME="$PWD/cache" venv/bin/knot export example --output example.html
     test -s example.html
 
 inventory:
@@ -117,20 +117,32 @@ mcp *args:
 review +args:
     PYTHONPATH=src .venv/bin/python -m knot.reviewing.writer "$@"
 
-visualise *args:
-    PYTHONPATH=src .venv/bin/python -m knot.interfaces.view_cli "$@"
+# Start the local app. Use "just serve example" for a disposable demo.
+serve *args:
+    ./knot serve "$@"
 
+# Save a read-only HTML file without launching a browser.
+export *args:
+    ./knot export "$@"
+
+[private]
+visualise *args:
+    ./knot view "$@"
+
+[private]
 browse *args:
-    PYTHONPATH=src .venv/bin/python -m knot.presentation.library "$@"
+    ./knot browse "$@"
 
 example-data destination:
     PYTHONPATH=src .venv/bin/python scripts/example_data.py {{quote(destination)}}
 
+[private]
 visualise-theme theme focus="":
-    PYTHONPATH=src .venv/bin/python -m knot.presentation.visualise --open --theme {{quote(theme)}} --focus {{quote(focus)}}
+    ./knot export --legacy --theme {{quote(theme)}} --focus {{quote(focus)}}
 
+[private]
 visualise-frameworks focus="":
-    PYTHONPATH=src .venv/bin/python -m knot.presentation.visualise --frameworks --open --focus {{quote(focus)}}
+    ./knot export --legacy --frameworks --focus {{quote(focus)}}
 
 export-code destination:
     .venv/bin/python scripts/export_code.py {{quote(destination)}}
