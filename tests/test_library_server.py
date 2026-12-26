@@ -435,9 +435,9 @@ class TestLibraryServer:
         assert result['current']['body'] == 'A concurrent update.'
         assert len(note_history(self.root, self.original['note'])) == 2
 
-    def pending_claim(self):
+    def pending_claim(self, name='example-proposal'):
         source = create_note(self.root, 'A team proposed a garden trial.', author='Writer')
-        claim = 'urn:knot:assertion:example-proposal'
+        claim = 'urn:knot:assertion:' + name
         publish_candidate(
             self.root,
             {
@@ -453,6 +453,71 @@ class TestLibraryServer:
             },
         )
         return source, claim
+
+    def approve(self, target, version):
+        return self.request(
+            'api/review',
+            payload={
+                'target': target,
+                'kind': 'claim',
+                'action': 'accept',
+                'reviewer': 'Example reviewer',
+                'reason': 'Source checked.',
+                'expected': version,
+            },
+        )
+
+    def test_consecutive_approvals_reuse_history_but_recheck_exact_sources(self):
+        self.server.allow_review = True
+        _, first = self.pending_claim('first')
+        source, second = self.pending_claim('second')
+        initial = self.request('api/snapshot')[1]['manifest']['fingerprint']
+        saved = self.approve(first, initial)[1]
+        version = saved['approval']['manifest']['fingerprint']
+        with (
+            patch('knot.graph.query.load_store', side_effect=AssertionError('Reloaded RDF')),
+            patch(
+                'knot.retrieval_engine.evidence._Evidence.citation',
+                side_effect=ValueError('ChangedLocator'),
+            ),
+        ):
+            status, result, _ = self.approve(second, version)
+        assert status == 422
+        assert 'ChangedLocator' in result['error']
+        assert len(self.request('api/snapshot')[1]['reviews']) == 1
+        # A stale request must also fail if the body changed without a registry edit.
+        (self.root / source['body_path']).write_bytes(b'Different text.')
+        assert self.approve(second, version)[0] == 409
+
+    def test_failed_approval_cannot_leave_an_unwritten_predecessor(self):
+        self.server.allow_review = True
+        _, first = self.pending_claim('first')
+        _, second = self.pending_claim('second')
+        initial = self.request('api/snapshot')[1]['manifest']['fingerprint']
+        saved = self.approve(first, initial)[1]
+        version = saved['approval']['manifest']['fingerprint']
+        with patch('knot.reviewing.writer.write_bytes', side_effect=OSError('No space')):
+            assert self.approve(second, version)[0] == 503
+        current = self.request('api/snapshot')[1]
+        assert current['manifest']['fingerprint'] == version
+        assert current['claims'][second]['status'] == 'Unreviewed'
+        completed = self.approve(second, version)[1]
+        assert completed['approval']['event']['previous'] == saved['id']
+        self.server.cached = None
+        fresh = self.request('api/snapshot')[1]
+        assert [item['target'] for item in fresh['reviews']] == [first, second]
+
+    def test_a_refreshed_graph_replaces_approval_inputs_even_with_the_same_review_head(self):
+        self.server.allow_review = True
+        _, first = self.pending_claim('first')
+        version = self.request('api/snapshot')[1]['manifest']['fingerprint']
+        saved = self.approve(first, version)[1]
+        _, second = self.pending_claim('added-elsewhere')
+        current = self.request('api/snapshot')[1]
+        assert current['reviews'][-1]['id'] == saved['id']
+        status, receipt, _ = self.approve(second, current['manifest']['fingerprint'])
+        assert status == 200, receipt
+        assert receipt['approval']['event']['target'] == second
 
     def test_review_permission_is_separate_and_a_lost_response_cannot_duplicate_a_write(self):
         _, claim = self.pending_claim()
@@ -492,13 +557,24 @@ class TestLibraryServer:
             status, receipt, headers = self.request('api/review', payload=body)
             assert status == 200, receipt
             assert headers['Cache-Control'] == 'no-store'
-            assert self.request('api/snapshot')[0] == 422
+            # A confirmed approval advances the cached snapshot, including for
+            # a reader recovering a lost response. No full rebuild is needed.
+            assert self.request('api/snapshot')[0] == 200
         assert self.request('api/review', payload=body)[0] == 409
         after = self.request('api/snapshot')[1]
         assert self.request('api/review', payload=body)[0] == 409
         assert [event['id'] for event in after['reviews']] == [receipt['id']]
         assert after['claims'][claim]['status'] == 'Accepted'
         assert after['claims'][claim]['evidence'] == model['claims'][claim]['evidence']
+        approval = receipt['approval']
+        assert approval['manifest'] == after['manifest']
+        assert approval['event'] == after['reviews'][-1]
+        assert approval['historical'] == after['historical_claims'][claim]
+        assert set(approval) == {'manifest', 'event', 'historical'}
+        self.server.cached = None
+        fresh = self.request('api/snapshot')[1]
+        after['manifest']['generated_at'] = fresh['manifest']['generated_at']
+        assert after == fresh
 
     def test_existing_claims_reviews_and_pinned_evidence_survive_source_edit(self):
         source, claim = self.pending_claim()

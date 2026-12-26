@@ -24,6 +24,26 @@ The default continues to generate the viewer markup. Run
 `just test tests/test_library_snapshot.py` to check the signature, history,
 body verification and rendering behavior.
 
+## Approving a relationship in Review
+
+The first approval in an owner session reads and replays the review chain
+under the review lock. Consecutive approvals can reuse that graph and the
+native source metadata in memory. Each approval reads the cited files again,
+checks the quotation and locator, and rechecks the dataset fingerprint under
+the lock before writing. The session keeps no cache on disk.
+
+After the write the server checks the exact new event file and compares the
+other file hashes with the previous snapshot. Only a match allows the browser
+to update the claim, graph edge and history from the receipt. The next item
+still waits for a successful save. A different decision, a changed dataset
+or a failed write discards the reusable graph.
+
+Run `node scripts/test_library_authoring.cjs chromium --review-only` to check
+that two consecutive approvals keep the search and advance the selection
+without downloading another snapshot. The same test covers a lost receipt
+and a failed refresh. Timing depends on the size of the managed files and
+the local filesystem.
+
 ## Reproduce
 
 Install the [locked viewer tools and browsers](../CONTRIBUTING.md#viewer-and-browser-checks)

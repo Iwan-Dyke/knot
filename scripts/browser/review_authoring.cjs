@@ -238,18 +238,70 @@ async function conflictingTabs({ page, context }) {
 }
 
 /** @param {BrowserPage} page */
+async function consecutiveApprovals(page) {
+  const query = page.locator('#review-search');
+  await query.fill('Rainwater');
+  const rows = page.locator('.review-row');
+  const targets = await rows.evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute('data-target')),
+  );
+  assert.ok(targets.length >= 3);
+  await rows.first().click();
+  const original = await page.evaluate(() => knotLibrary.index.model.manifest.fingerprint);
+  let reads = 0;
+  await page.route('**/api/snapshot', (route) => {
+    reads++;
+    return route.continue();
+  });
+  for (const [position, target] of targets.slice(0, 2).entries()) {
+    assert.equal(await current(page), target);
+    const quote = await page.locator('#review-details blockquote').first().textContent();
+    await start(page, 'Approve');
+    await confirm(page, 'Checked the rainwater record.');
+    await saved(page, /Approved/);
+    assert.equal(await current(page), targets[position + 1]);
+    assert.equal(await query.inputValue(), 'Rainwater');
+    const updated = await page.evaluate((key) => {
+      const { model, edges } = knotLibrary.index;
+      return {
+        claim: model.claims[key].status,
+        edge: edges.find((edge) => edge.id === key).status,
+        latest: model.reviews.at(-1).target,
+        quote: model.historical_claims[key].evidence[0].quote,
+      };
+    }, target);
+    assert.deepEqual(updated, { claim: 'Accepted', edge: 'Accepted', latest: target, quote });
+  }
+  assert.equal(reads, 0, 'Consecutive approvals do not download the Library again');
+  await page.unroute('**/api/snapshot');
+  const fingerprint = await page.evaluate(() => knotLibrary.index.model.manifest.fingerprint);
+  assert.notEqual(fingerprint, original);
+  await page.locator('#review-notice a').click();
+  assert.match(await page.locator('#review-details').innerText(), /Checked the rainwater record/);
+  await page.reload();
+  assert.equal(
+    await page.evaluate(() => knotLibrary.index.model.manifest.fingerprint),
+    fingerprint,
+  );
+}
+
+/** @param {BrowserPage} page */
 async function failedRefresh(page) {
   await page.locator('#review-claims').click();
   const selected = await current(page);
   let sends = 0;
-  await page.route('**/api/review', (route) => {
+  await page.route('**/api/review', async (route) => {
     sends++;
-    return route.continue();
+    // A concurrent external edit can leave us with only the durable receipt.
+    const response = await route.fetch();
+    const { id, action } = await response.json();
+    await route.fulfill({ response, json: { id, action } });
   });
   await page.route('**/api/snapshot', (route) =>
     route.fulfill({ status: 503, json: { error: 'Refresh unavailable' } }),
   );
   await start(page, 'Approve');
+  await page.locator('#review-dialog').getByLabel('Reviewer').fill('Test reviewer');
   await confirm(page, 'A saved decision.');
   const dialog = page.locator('#review-dialog');
   await dialog.getByText(/Decision saved. Refresh/).waitFor();
@@ -295,15 +347,16 @@ async function leaveDuringSave(page) {
   await page.locator('#review-claims').click();
   const target = await current(page);
   await page.route(
-    '**/api/snapshot',
+    '**/api/review',
     async (route) => {
+      const response = await route.fetch();
       await page.waitForFunction(() => knotLibrary.selection.view === 'idle');
-      await route.continue();
+      await route.fulfill({ response });
     },
     { times: 1 },
   );
   await start(page, 'Approve');
-  const pending = page.waitForRequest('**/api/snapshot');
+  const pending = page.waitForRequest('**/api/review');
   await confirm(page, 'Confirmed before leaving Review.');
   await pending;
   await page.goBack();
@@ -342,6 +395,7 @@ async function checkReviewEditing(engine) {
           await correctRelationship(page, folder);
           await identityDecisions(page, folder);
           await conflictingTabs(session);
+          await consecutiveApprovals(page);
           await failedRefresh(page);
           await lostReceipt(page);
           await leaveDuringSave(page);

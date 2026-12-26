@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from knot.graph.knowledge import Record, rebuild
-from knot.presentation.library_snapshot import Snapshot, input_signature
+from knot.presentation.library_review import approved_history
+from knot.presentation.library_snapshot import Snapshot, input_signature, signature_after_append
 from knot.reviewing.identities import decide_identity
-from knot.reviewing.writer import decide
+from knot.reviewing.writer import ApprovalSession, decide
 from knot.shared.storage import managed_path
 
 
@@ -85,9 +87,11 @@ def _replacement(model: Snapshot, claim: Record, change: dict[str, str]) -> Reco
     return result
 
 
-def review(root: Path, model: Snapshot, data: dict[str, Any]) -> dict[str, str]:
+def review(
+    root: Path, model: Snapshot, data: dict[str, Any], *, session: ApprovalSession | None = None
+) -> Record:
     """Commit one explicit decision. Return a receipt separately from the next snapshot."""
-    receipt = _decide(root, model, data)
+    receipt = _decide(root, model, data, session)
     # Organisation fingerprints depend on the active triples, not claim acceptance.
     # Never start a new catalogue or undo/retry a committed review on rebuild failure.
     if (data['kind'], data['action']) in {
@@ -103,7 +107,9 @@ def review(root: Path, model: Snapshot, data: dict[str, Any]) -> dict[str, str]:
     return receipt
 
 
-def _decide(root: Path, model: Snapshot, data: dict[str, Any]) -> dict[str, str]:
+def _decide(
+    root: Path, model: Snapshot, data: dict[str, Any], session: ApprovalSession | None
+) -> Record:
     changes = _changes(data)
     target, action = data['target'], data['action']
     reviewer, reason = data['reviewer'].strip(), data['reason'].strip()
@@ -143,6 +149,12 @@ def _decide(root: Path, model: Snapshot, data: dict[str, Any]) -> dict[str, str]
     ):
         raise ValueError('Choose a pending relationship with source evidence')
     previous = model['reviews'][-1]['id'] if model['reviews'] else 'urn:knot:review:start'
+    if action != 'accept' or not model['manifest'].get('fingerprint_covers_sources'):
+        session = None
+    elif session is None:
+        session = ApprovalSession(root, expected)
+    elif session.version != expected:
+        raise ReviewConflict(conflict)
     try:
         event = decide(
             root,
@@ -153,9 +165,31 @@ def _decide(root: Path, model: Snapshot, data: dict[str, Any]) -> dict[str, str]
             replacement=_replacement(model, claim, changes) if changes else None,
             expected=previous,
             check_current=check_current,
+            session=session,
         )
     except ValueError as error:
         if str(error).startswith('Review state changed'):
             raise ReviewConflict(str(error)) from error
         raise
-    return {key: event[key] for key in ('id', 'action', 'replacement_id') if key in event}
+    receipt: Record = {
+        key: event[key] for key in ('id', 'action', 'replacement_id') if key in event
+    }
+    if session is not None and session.appended:
+        # The event is already committed. If the view can no longer be advanced
+        # from this single append, return the receipt and let the client refresh.
+        try:
+            current = signature_after_append(root, expected, *session.appended)
+        except (OSError, ValueError):
+            current = None
+        if current:
+            session.version = current
+            receipt['approval'] = {
+                'event': event,
+                'historical': approved_history(claim),
+                'manifest': {
+                    **model['manifest'],
+                    'fingerprint': current,
+                    'generated_at': datetime.now(timezone.utc).isoformat(),
+                },
+            }
+    return receipt

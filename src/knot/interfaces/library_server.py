@@ -25,6 +25,7 @@ from knot.presentation.library_query import preview
 from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
 from knot.presentation.markup import render_markup
 from knot.presentation.styles import load_theme, selected_theme
+from knot.reviewing.writer import ApprovalSession
 from knot.shared.datasets import cli_data_root
 from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
@@ -132,6 +133,7 @@ class LibraryServer(ThreadingHTTPServer):
         self.base = '/' + self.token + '/'
         self.lock = threading.Lock()
         self.cached: Snapshot | None = None
+        self.approvals: ApprovalSession | None = None
         super().__init__(('127.0.0.1', port), LibraryHandler)
         self.origin = f'http://127.0.0.1:{self.server_port}'
 
@@ -139,6 +141,7 @@ class LibraryServer(ThreadingHTTPServer):
         before = input_signature(self.root)
         if self.cached is not None and self.cached['manifest']['fingerprint'] == before:
             return self.cached
+        self.approvals = None
         model = build_snapshot(
             self.root, previous_bodies=self.cached['bodies'] if self.cached else None
         )
@@ -182,13 +185,27 @@ class LibraryServer(ThreadingHTTPServer):
             raise RequestError(409, str(error)) from error
         return {'saved': value}
 
-    def review(self, data: dict[str, Any]) -> dict[str, str]:
+    def review(self, data: dict[str, Any]) -> dict[str, Any]:
         if not self.allow_review:
             raise RequestError(403, 'Saving decisions requires knot serve --allow-review')
         try:
-            return review(self.root, self.cached or self.snapshot(), data)
+            model = self.cached or self.snapshot()
+            session = self.approvals or ApprovalSession(self.root, model['manifest']['fingerprint'])
+            self.approvals = None
+            receipt = review(self.root, model, data, session=session)
         except ReviewConflict as error:
             raise RequestError(409, str(error)) from error
+        if approval := receipt.get('approval'):
+            target = approval['event']['target']
+            model['claims'][target]['status'] = 'Accepted'
+            for edge in model['relations']:
+                if edge['kind'] == 'claim' and edge['id'] == target:
+                    edge['status'] = 'Accepted'
+            model['reviews'].append(approval['event'])
+            model['historical_claims'][target] = approval['historical']
+            model['manifest'] = approval['manifest']
+            self.approvals = session
+        return receipt
 
     def query(self, data: dict[str, Any]) -> dict[str, Any]:
         """Read the same local RDF projection as just query, against the displayed version."""

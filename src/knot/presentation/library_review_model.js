@@ -17,6 +17,40 @@ const LibraryReviewModel = (() => {
     return [claim.subject_label, questions.verb(claim.predicate), claim.object_label].join(' ');
   }
 
+  /**
+   * Apply a confirmed decision only to the snapshot the reviewer saw. Replace the
+   * claims map so Questions and Review both discard their previous indexes.
+   * @param {LibrarySnapshot} model @param {ReviewSubmission} sent @param {ReviewReceipt} receipt
+   * @returns {LibrarySnapshot | undefined}
+   */
+  function afterApproval(model, sent, receipt) {
+    const { approval } = receipt;
+    const { target } = sent;
+    if (
+      !approval?.manifest?.fingerprint ||
+      sent.kind !== 'claim' ||
+      sent.action !== 'accept' ||
+      receipt.action !== 'accept' ||
+      sent.expected !== model.manifest.fingerprint ||
+      model.claims[target]?.status !== 'Unreviewed' ||
+      approval.event?.id !== receipt.id ||
+      approval.event.action !== 'accept' ||
+      approval.event.target !== target ||
+      approval.historical?.id !== target
+    )
+      return undefined;
+    return {
+      ...model,
+      manifest: approval.manifest,
+      claims: { ...model.claims, [target]: { ...model.claims[target], status: 'Accepted' } },
+      relations: model.relations.map((edge) =>
+        edge.kind === 'claim' && edge.id === target ? { ...edge, status: 'Accepted' } : edge,
+      ),
+      reviews: [...model.reviews, approval.event],
+      historical_claims: { ...model.historical_claims, [target]: approval.historical },
+    };
+  }
+
   /** @param {LibraryIndex} index */
   function queues(index) {
     const { model, byId } = index;
@@ -159,6 +193,16 @@ const LibraryReviewModel = (() => {
     return pins;
   }
 
-  return { queues, byEntity, filtered, initial, historicalTitle, outcome, mentions, recordedPins };
+  return {
+    queues,
+    byEntity,
+    filtered,
+    initial,
+    historicalTitle,
+    outcome,
+    mentions,
+    recordedPins,
+    afterApproval,
+  };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LibraryReviewModel;

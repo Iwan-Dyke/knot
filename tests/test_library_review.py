@@ -61,6 +61,55 @@ def imported(migration_data: Migration) -> Path:
 
 
 class TestRelationshipReview:
+    def test_evidence_outside_the_fingerprint_requires_a_full_refresh(self, review_data):
+        root = review_data.root
+        review_data.write_source()
+        (root / 'sources/original.md').rename(root / 'original.md')
+        graph = root / 'graph/additions.trig'
+        graph.write_text(graph.read_text().replace('sources/original.md', 'original.md'))
+        before = snapshot(root)
+        assert not before['manifest']['fingerprint_covers_sources']
+        saved = review(root, before, request(before))
+        assert 'approval' not in saved
+        assert snapshot(root)['claims'][ASSERTION]['status'] == 'Accepted'
+
+    @pytest.mark.parametrize('change', ['edit', 'rewrite', 'unreadable'])
+    def test_concurrent_changes_after_commit_keep_receipt_and_require_refresh(
+        self, review_data, monkeypatch, change
+    ):
+        root = review_data.root
+        review_data.write_source()
+        before = snapshot(root)
+
+        def write_and_change(path: Path, content: bytes) -> None:
+            write_bytes(path, content)
+            if change == 'edit':
+                create_note(root, 'Saved outside this viewer.')
+            elif change == 'rewrite':
+                path.write_bytes(content + b'\n')
+            else:
+                (root / 'sources/unsafe').symlink_to(root)
+
+        monkeypatch.setattr('knot.reviewing.writer.write_bytes', write_and_change)
+        receipt = review(root, before, request(before))
+        assert receipt['action'] == 'accept'
+        assert 'approval' not in receipt
+        assert len(list((root / 'reviews/events').glob('*.trig'))) == 1
+
+    def test_approval_history_keeps_the_source_mention_after_identity_resolution(self, imported):
+        before = snapshot(imported)
+        match = review(imported, before, request(before, 'identity'))
+        assert 'approval' not in match
+        projected = snapshot(imported)
+        decision = request(projected)
+        target = decision['target']
+        assert 'original_id' in projected['claims'][target]['object']
+        approval = review(imported, projected, decision)['approval']
+        fresh = snapshot(imported)
+        assert approval['historical'] == fresh['historical_claims'][target]
+        assert approval['event'] == fresh['reviews'][-1]
+        assert approval['manifest']['fingerprint'] == fresh['manifest']['fingerprint']
+
     def test_claim_can_change_both_ends_then_be_reviewed_separately(self, review_data):
         root = review_data.root
         review_data.write_source(native=True)
@@ -86,9 +135,11 @@ class TestRelationshipReview:
         assert ASSERTION not in after['claims']
         with pytest.raises(ReviewConflict):
             review(root, before, request(before))
-        review(root, after, request(after))
+        approval = review(root, after, request(after))['approval']
         accepted = snapshot(root)
         assert accepted['claims'][revised['id']]['status'] == 'Accepted'
+        assert approval['historical'] == accepted['historical_claims'][revised['id']]
+        assert approval['event'] == accepted['reviews'][-1]
         assert accepted['reviews'][-1]['previous'] == receipt['id']
         with pytest.raises(ValueError, match='pending'):
             review(root, accepted, request(accepted, action='reject'))
@@ -156,9 +207,13 @@ class TestRelationshipReview:
             with pytest.raises(ValueError, match='lexical'):
                 review(root, model, request(model, action='correct', change={'value': 'invalid'}))
         receipt = review(root, model, request(model, action='correct', change={'value': value}))
-        obj = snapshot(root)['claims'][receipt['replacement_id']]['object']
+        after = snapshot(root)
+        key = receipt['replacement_id']
+        obj = after['claims'][key]['object']
         assert obj['value'] == value
         assert (obj['language'], obj['datatype']) == (original['language'], original['datatype'])
+        approval = review(root, after, request(after))['approval']
+        assert approval['historical'] == snapshot(root)['historical_claims'][key]
 
 
 class TestIdentityReview:

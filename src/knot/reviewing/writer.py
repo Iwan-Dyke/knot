@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from pyoxigraph import Literal, NamedNode, RdfFormat, Store
@@ -29,6 +29,7 @@ from knot.graph.rdf import (
     write_bytes,
 )
 from knot.reviewing.state import EVENTS as EVENTS
+from knot.reviewing.state import ReviewEvent, replay_reviews
 from knot.reviewing.state import apply_reviews as apply_reviews
 from knot.reviewing.state import fingerprint as fingerprint
 from knot.reviewing.state import inspect_assertion as inspect_assertion
@@ -38,12 +39,38 @@ from knot.shared.datasets import cli_data_root
 from knot.shared.storage import digest, managed_path
 
 
+class ApprovalSession:
+    """History and source metadata for successive approvals of one verified snapshot."""
+
+    def __init__(self, root: Path, version: str) -> None:
+        self.root = root.resolve()
+        self.version = version
+        self.store: Store | None = None
+        self.previous = 'urn:knot:review:start'
+        self.native: Store | None = None
+        self.appended: tuple[Path, str] | None = None
+
+    def native_sources(self, store: Store) -> Store:
+        """Keep adapter metadata out of the original assertion fingerprints."""
+        from knot.writing.sources import add_note_sources
+
+        if self.native is None:
+            verification = Store()
+            verification.extend(store.quads_for_pattern(None, None, None, META))
+            # All cited revisions have a snapshot registration, including old
+            # heads. Project them once, then reread each citation on every save.
+            add_note_sources(self.root, verification, verification, {})
+            self.native = verification
+        return self.native
+
+
 def _verify_evidence(
     root: Path,
     store: Store,
     action: str,
     evidence_items: list[dict[str, str]],
     additional_sources: list[SourcePin],
+    session: ApprovalSession | None,
 ) -> None:
     """Recheck acceptance evidence strictly and keep rejection available for bad locators."""
     if action in ('accept', 'correct'):
@@ -53,11 +80,6 @@ def _verify_evidence(
 
         if not evidence_items:
             raise ValueError('Acceptance and correction require source evidence')
-        # Native adapter metadata belongs only in this verification view;
-        # fingerprints must retain the original, replayable assertion inputs.
-        verification = Store()
-        for quad in store:
-            verification.add(quad)
         revisions = {
             one(store, evidence['id'], VOCAB + 'revision').value for evidence in evidence_items
         }
@@ -67,10 +89,13 @@ def _verify_evidence(
             if one(store, pin['revision'], VOCAB + 'sha256').value != pin['sha256']:
                 raise ValueError('Additional correction source hash mismatch')
             revisions.add(pin['revision'])
-        for revision in sorted(revisions):
-            if revision.startswith(REVISION):
-                add_note_sources(root, verification, verification, {}, note_revision=revision)
-        reader = _Evidence(root, verification)
+        native = sorted(r for r in revisions if r.startswith(REVISION))
+        if native and session is not None:
+            store = session.native_sources(store)
+        else:
+            for revision in native:
+                add_note_sources(root, store, store, {}, note_revision=revision)
+        reader = _Evidence(root, store)
         for evidence in evidence_items:
             reader.citation(evidence['id'])
         if additional_sources:
@@ -177,10 +202,15 @@ def decide(
     accept_replacement: bool = False,
     expected: str | None = None,
     check_current: Callable[[], None] | None = None,
+    session: ApprovalSession | None = None,
 ) -> dict[str, str]:
     from knot.graph.query import load_store
 
     root = Path(root).resolve()
+    if session is not None and (
+        action != 'accept' or check_current is None or expected is None or root != session.root
+    ):
+        raise ValueError('An approval session requires a guarded claim approval')
     if not reviewer.strip() or not reason.strip() or action not in ('accept', 'reject', 'correct'):
         raise ValueError('A valid action, reviewer and reason are required')
     if action == 'correct':
@@ -199,12 +229,17 @@ def decide(
     directory.mkdir(parents=True, exist_ok=True)
     with managed_path(root, 'reviews/.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        store = load_store(root / 'graph', history=True, include_notes=False)
+        if session is not None and session.store is not None:
+            store, previous = session.store, session.previous
+        else:
+            events = read_events(root)
+            store = load_store(
+                root / 'graph', history=True, include_notes=False, review_events=events
+            )
+            previous = events[-1]['id'] if events else 'urn:knot:review:start'
         detail = inspect_assertion(store, target)
         if detail['lifecycle'] != 'Active':
             raise ValueError('Cannot review a superseded assertion')
-        events = read_events(root)
-        previous = events[-1]['id'] if events else 'urn:knot:review:start'
         if expected is not None and expected != previous:
             raise ValueError('Review state changed; inspect the assertion again')
         additional_sources: list[SourcePin] = []
@@ -216,12 +251,14 @@ def decide(
                 from knot.curating.provenance import _validate_pins
 
                 _validate_pins(additional_sources)
-        _verify_evidence(root, store, action, detail['evidence'], additional_sources)
+        # Outside a session the adapter can reuse this private store after pinning the RDF.
+        original = fingerprint(store, target)
+        _verify_evidence(root, store, action, detail['evidence'], additional_sources, session)
         event_id = 'urn:knot:review:' + str(uuid4())
         dataset = Dataset()
         data = {
             'target': target,
-            'fingerprint': fingerprint(store, target),
+            'fingerprint': original,
             'action': action,
             'reviewer': reviewer,
             'reason': reason,
@@ -252,11 +289,20 @@ def decide(
         validation = Store()
         validation.load(input=serialised, format=RdfFormat.TRIG)
         path = managed_path(root, 'reviews/events/' + event_id.rsplit(':', 1)[-1] + '.trig')
+        result = {'id': event_id, **data}
+        if session is not None:
+            # Do not reuse the staged state on a conflict or a failed write.
+            session.store = None
+            event = cast(ReviewEvent, {**result, 'store': validation})
+            replay_reviews(store, [event], history=True)
         if check_current is not None:
             # A viewer also guards changes to the dataset outside the event chain.
             check_current()
         write_bytes(path, serialised)
-        return {'id': event_id, **data}
+        if session is not None:
+            session.store, session.previous = store, event_id
+            session.appended = path.relative_to(root), digest(serialised)
+        return result
 
 
 def main() -> None:

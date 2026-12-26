@@ -134,6 +134,67 @@ test('Only pending, active, cited relationships enter review, independent of the
   );
 });
 
+test('An approval advances only its own queue and snapshot, preserving evidence and parallel edges', () => {
+  const model = example();
+  const claim = model.claims.ab;
+  claim.evidence = [{ id: 'pin', revision: 'first', quote: 'A garden record' }];
+  const other = { ...claim, id: 'other' };
+  model.claims.other = other;
+  model.relations.push({ ...model.relations[0], id: other.id });
+  /** @type {ReviewSubmission} */
+  const sent = {
+    target: claim.id,
+    expected: model.manifest.fingerprint,
+    kind: 'claim',
+    action: 'accept',
+    reviewer: 'Test reviewer',
+    reason: 'Verified the quotation.',
+  };
+  /** @type {ReviewReceipt} */
+  const receipt = {
+    id: 'event',
+    action: 'accept',
+    approval: {
+      manifest: { ...model.manifest, fingerprint: 'new' },
+      event: { ...sent, id: 'event', time: '2026-01-01T00:00:00Z' },
+      historical: {
+        ...claim,
+        subject: 'a',
+        object: 'b',
+        subject_label: 'A',
+        object_label: 'B',
+        status: 'urn:knot:vocab:Accepted',
+      },
+    },
+  };
+  const next = Review.afterApproval(model, sent, receipt);
+  assert.equal(next.manifest.fingerprint, 'new');
+  assert.equal(next.claims.ab.status, 'Accepted');
+  assert.equal(next.claims.ab.evidence, claim.evidence);
+  assert.equal(next.historical_claims.ab, receipt.approval.historical);
+  assert.equal(next.bodies, model.bodies);
+  assert.equal(model.claims.ab.status, 'Unreviewed');
+  assert.deepEqual(model.reviews, []);
+  const index = create(next);
+  const pending = Review.queues(index);
+  assert.deepEqual(
+    pending.claims.map((item) => item.id),
+    ['other'],
+  );
+  assert.equal(pending.history[0].event, receipt.approval.event);
+  assert.deepEqual(
+    index
+      .eligible({ status: 'Accepted' })
+      .connections.filter((edge) => !edge.navigation)
+      .map((edge) => edge.id),
+    ['ab'],
+  );
+  assert.equal(Review.afterApproval(next, sent, receipt), undefined);
+  assert.equal(Review.afterApproval(model, { ...sent, target: other.id }, receipt), undefined);
+  assert.equal(Review.afterApproval(model, { ...sent, kind: 'identity' }, receipt), undefined);
+  assert.equal(Review.afterApproval(model, sent, { id: 'event', action: 'accept' }), undefined);
+});
+
 test('Review retains the exact pending item across navigation without putting a draft in the hash', () => {
   const manual = {
     view: 'review',

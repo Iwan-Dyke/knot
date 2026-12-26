@@ -10,6 +10,26 @@ from knot.graph.knowledge import Record
 from knot.graph.rdf import BASE, META, VOCAB, one, term_value
 
 
+def approved_history(claim: Record) -> Record:
+    """Keep historical labels and source identities separate from the displayed endpoints."""
+    subject, obj = claim['subject'], claim['object']
+    return {
+        'id': claim['id'],
+        'subject': subject.get('original_id', subject['id']),
+        'object': obj.get('original_id', obj['id']),
+        'predicate': claim['predicate'],
+        'display_subject': subject['id'],
+        'display_object': None if obj['literal'] else obj['id'],
+        'subject_label': subject.get('original_label', subject['label']),
+        'object_label': obj.get('original_label', obj['label']),
+        'status': VOCAB + 'Accepted',
+        'lifecycle': VOCAB + claim['lifecycle'],
+        'origin': VOCAB + claim['origin'],
+        'rationale': claim['rationale'],
+        'evidence': claim['evidence'],
+    }
+
+
 def resolved_names(
     claims: dict[str, Record],
     entities: dict[str, Record],

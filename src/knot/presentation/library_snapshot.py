@@ -33,7 +33,7 @@ from knot.presentation.relationship_labels import (
 from knot.retrieval_engine.context import _labels
 from knot.retrieval_engine.evidence import _Evidence
 from knot.reviewing.identities import history as identity_history
-from knot.reviewing.state import read_events
+from knot.reviewing.state import ReviewEvent, read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
 from knot.writing.graph_priorities import GraphPriorities, graph_priorities
@@ -67,8 +67,7 @@ def _fingerprints(folder: int, parts: tuple[str, ...]) -> Iterable[tuple[tuple[s
                     yield path, hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def input_signature(root: str | Path) -> str:
-    """Hash the same sorted relative paths and bytes without resolving each ancestor per file."""
+def _input_files(root: str | Path) -> list[tuple[str, str]]:
     root = Path(root).resolve()
     files = []
     for directory in DATASET_DIRECTORIES:
@@ -82,8 +81,27 @@ def input_signature(root: str | Path) -> str:
         finally:
             os.close(folder)
     # Path ordering is by component, which differs from sorting joined strings.
-    fingerprints = [(os.sep.join(parts), sha) for parts, sha in sorted(files)]
-    return digest(json.dumps(fingerprints).encode())
+    return [(os.sep.join(parts), sha) for parts, sha in sorted(files)]
+
+
+def _signature(files: list[tuple[str, str]]) -> str:
+    return digest(json.dumps(files).encode())
+
+
+def input_signature(root: str | Path) -> str:
+    """Hash the sorted relative paths and bytes without resolving each ancestor per file."""
+    return _signature(_input_files(root))
+
+
+def signature_after_append(root: Path, previous: str, path: Path, sha: str) -> str | None:
+    """Advance a snapshot only if the exact file written was the sole change."""
+    files = _input_files(root)
+    current = _signature(files)
+    try:
+        files.remove((str(path), sha))
+    except ValueError:
+        return None
+    return current if _signature(files) == previous else None
 
 
 def _fingerprint_covers_sources(store: Store) -> bool:
@@ -191,18 +209,17 @@ class _SourceIndex:
 
 def _review_history(
     root: Path,
+    chain: list[ReviewEvent],
     bindings: dict[str, str],
     index: _SourceIndex,
     projection: bytes,
     claims: dict[str, Record],
 ) -> tuple[list[Record], dict[str, Record]]:
-    events: list[Record] = [
-        {k: v for k, v in event.items() if k != 'store'} for event in read_events(root)
-    ]
+    events: list[Record] = [{k: v for k, v in event.items() if k != 'store'} for event in chain]
     historical: dict[str, Record] = {}
     if events or bindings:
         history_store = load_store(
-            root / 'graph', history=True, include_notes=False, allow_empty=True
+            root / 'graph', history=True, include_notes=False, allow_empty=True, review_events=chain
         )
         # Corrections must preserve source-scoped endpoints when the reviewer
         # only changes the predicate, rationale or the other endpoint.
@@ -306,7 +323,8 @@ def build_snapshot(
             for r in revisions
         ]
 
-    store = load_store(root / 'graph', include_notes=False, allow_empty=True)
+    chain = read_events(root)
+    store = load_store(root / 'graph', include_notes=False, allow_empty=True, review_events=chain)
     projection = _project_notes(root, store, collect_history)
     if projection:
         store.load(input=projection, format=RdfFormat.TRIG)
@@ -464,7 +482,7 @@ def build_snapshot(
                     {'origin': 'RecordedType', 'status': 'Unreviewed'},
                 )
 
-    events, historical = _review_history(root, bindings, index, projection, claims)
+    events, historical = _review_history(root, chain, bindings, index, projection, claims)
     resolved_names(claims, entities, preferred, bindings)
 
     for item in entities.values():

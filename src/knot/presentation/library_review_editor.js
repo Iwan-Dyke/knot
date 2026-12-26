@@ -214,8 +214,11 @@ const LibraryReviewEditor = (() => {
         controls.disabled = submit.disabled = cancel.disabled = true;
         status.textContent = refreshOnly ? 'Refreshing the queue…' : 'Saving decision…';
         try {
+          /** @type {LibrarySnapshot | undefined} */
+          let snapshot;
           if (!refreshOnly) {
-            receipt = await api.review({
+            /** @type {ReviewSubmission} */
+            const decision = {
               kind: item.queue === 'claims' ? 'claim' : 'identity',
               action,
               target: item.id,
@@ -223,12 +226,14 @@ const LibraryReviewEditor = (() => {
               reason: reason.value.trim(),
               expected,
               ...(change ? { change } : {}),
-            });
+            };
+            receipt = await api.review(decision);
             reviewer = name.value.trim();
-            status.textContent = 'Decision saved. Refreshing the queue…';
             refreshOnly = true;
+            snapshot = LibraryReviewModel.afterApproval(index.model, decision, receipt);
+            if (!snapshot) status.textContent = 'Decision saved. Refreshing the queue…';
           }
-          const snapshot = await api.snapshot();
+          if (!snapshot && dialog.open) snapshot = await api.snapshot();
           // History navigation can dismiss the dialog mid-request. A refresh would
           // reset the new investigation or interrupt Idle. Leave the choice to the owner.
           if (!dialog.open) {

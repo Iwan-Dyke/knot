@@ -10,7 +10,7 @@ from typing import cast
 from pyoxigraph import NamedNode, Quad, QuerySolutions, RdfFormat, Store
 
 from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, one, term_value
-from knot.reviewing.state import apply_reviews
+from knot.reviewing.state import ReviewEvent, read_events, replay_reviews
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import managed_path
 
@@ -83,7 +83,9 @@ def load_store(
     history: bool = False,
     include_notes: bool = True,
     allow_empty: bool = False,
+    review_events: list[ReviewEvent] | None = None,
 ) -> Store:
+    """Replay the on-disk chain, or the same chain already read for this operation."""
     path = Path(path).absolute()
     directory = path.is_dir() or (not path.exists() and path.name == 'graph')
     root = path.parent if directory else path.parent.parent
@@ -97,7 +99,8 @@ def load_store(
     store = Store()
     for file in files:
         store.load(path=managed_path(root, file.relative_to(root)), format=RdfFormat.TRIG)
-    apply_reviews(store, root, history=history)
+    events = read_events(root) if review_events is None else review_events
+    replay_reviews(store, events, history=history)
     # Review history uses original endpoints for content fingerprints and corrections.
     if not history:
         apply_identities(store)

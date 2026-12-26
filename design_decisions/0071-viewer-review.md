@@ -54,9 +54,16 @@ of approval harder to establish.
 ## Consequences
 
 Review does not infer matches, change grants or decide theme memberships and
-type suggestions. Every saved decision refreshes the verified snapshot, which
-can take time on a large dataset. Keep the private session URL with the owner.
-A reviewer name is an attribution supplied by the reviewer.
+type suggestions. Keep the private session URL with the owner. A reviewer
+name is an attribution supplied by the reviewer.
+
+Approving a relationship changes its status and history while retaining the
+same active triple and evidence. When the fingerprint covers the sources and
+the exact event is the only added or changed file, the server advances its
+verified snapshot and sends the decision, historical claim and new manifest.
+The viewer applies them only to the version used for confirmation. Other
+decisions, concurrent changes and uncertain responses require a full read.
+Failure to refresh never calls the writer again.
 
 An assertion decision is a single immutable event. An identity decision
 updates multiple files. The writer prepares outputs first, replaces each file

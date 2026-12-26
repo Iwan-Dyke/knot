@@ -54,6 +54,11 @@ type ReviewReceipt = {
   organisation?: 'stale';
   replacement_id?: string;
   proposal?: string;
+  approval?: {
+    manifest: LibrarySnapshot['manifest'];
+    event: LibraryReview;
+    historical: HistoricalClaim;
+  };
 };
 type ReviewRefresh = (snapshot: LibrarySnapshot, route: LibraryRoute) => void;
 type ReviewComplete = (

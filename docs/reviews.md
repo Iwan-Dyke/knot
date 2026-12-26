@@ -25,6 +25,12 @@ records the reviewer, time and reason in the dataset.
   qualifiers. An identity correction redirects the proposal to an existing
   entity. Both kinds of correction need a fresh review.
 
+After you approve a relationship, Review selects the next matching item and
+keeps the search while matches remain. **View decision** opens the reason
+and original evidence. The viewer can apply a confirmed approval without
+reloading the whole Library. Entity matches, corrections and rejections
+still refresh the full view because they can change records or connections.
+
 If the dataset changes before confirmation, copy any text you need, refresh
 and inspect the evidence again. If the response is lost, **Refresh queue**
 only reads the current snapshot. Check **History** before making another
