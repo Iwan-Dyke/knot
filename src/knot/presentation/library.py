@@ -186,7 +186,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         '--focus', help='Start with this search text; all knowledge stays available'
     )
-    parser.add_argument('--no-open', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.target == 'example' and args.data_root is not None:
         parser.error('example uses its own disposable dataset; omit --data-root')

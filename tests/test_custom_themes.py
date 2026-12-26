@@ -168,7 +168,7 @@ class TestVisualTheme:
             assert load_theme('example')['colors']['accent'] == '#123456'
 
     @pytest.mark.integration
-    def test_view_command_uses_external_theme_and_preserves_dataset(self, tmp_path):
+    def test_export_uses_external_theme_and_preserves_dataset(self, tmp_path):
         from knot.interfaces.note_cli import main
 
         root = tmp_path / 'data'
@@ -188,8 +188,7 @@ class TestVisualTheme:
         with patch('sys.stdout', new=io.StringIO()):
             main(
                 [
-                    'view',
-                    '--no-open',
+                    'export',
                     '--data-root',
                     str(root),
                     '--visual-theme',

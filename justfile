@@ -125,24 +125,8 @@ serve *args:
 export *args:
     ./knot export "$@"
 
-[private]
-visualise *args:
-    ./knot view "$@"
-
-[private]
-browse *args:
-    ./knot browse "$@"
-
 example-data destination:
     PYTHONPATH=src .venv/bin/python scripts/example_data.py {{quote(destination)}}
-
-[private]
-visualise-theme theme focus="":
-    ./knot export --legacy --theme {{quote(theme)}} --focus {{quote(focus)}}
-
-[private]
-visualise-frameworks focus="":
-    ./knot export --legacy --frameworks --focus {{quote(focus)}}
 
 export-code destination:
     .venv/bin/python scripts/export_code.py {{quote(destination)}}

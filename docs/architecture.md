@@ -161,7 +161,7 @@ writers. Both check the displayed inputs before publication.
 
 | Module | Responsibility |
 | --- | --- |
-| `interfaces/view_cli.py` | Dispatch `knot export` to the read-only HTML or legacy graph exporter |
+| `interfaces/export_cli.py` | Select the standard or graph-only HTML format for `knot export` |
 | `interfaces/library_server.py` | Launch the app and its disposable demo, own the authenticated loopback session, ordinary-note create/save, map preferences, SELECT previews and verified snapshot refresh |
 | `interfaces/library_review.py` | Validate owner decisions against the served snapshot and dispatch to the appropriate writer |
 | `reviewing/identities.py` and `ingestion/identity.py` | Verify source-scoped identity evidence, regenerate imported binding metadata and retain decisions |

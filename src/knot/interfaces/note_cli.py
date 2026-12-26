@@ -45,7 +45,7 @@ DELEGATES = {
         'Start the local web app. Try knot serve example for a demo',
     ),
     'export': (
-        'knot.interfaces.view_cli',
+        'knot.interfaces.export_cli',
         True,
         'Save a read-only HTML snapshot without opening a browser',
     ),
@@ -70,22 +70,12 @@ def _delegated_command(arguments: list[str]) -> tuple[str, list[str]] | None:
         prefix, routed = arguments[:2], arguments[2:]
     elif arguments and arguments[0].startswith('--data-root='):
         prefix, routed = arguments[:1], arguments[1:]
-    if not routed:
+    if not routed or routed[0] not in DELEGATES:
         return None
-    command = routed[0]
-    # Old export scripts must never start an editing session or launch a browser.
-    if command in {'view', 'browse'}:
-        if '--open' not in routed[1:]:
-            print(
-                f'knot {command} is now knot export. Use knot serve to open the app.',
-                file=sys.stderr,
-            )
-        command = 'export'
-    if command in DELEGATES:
-        module, accepts_prefix, _ = DELEGATES[command]
-        if not prefix or accepts_prefix:
-            return module, [*prefix, *routed[1:]]
-    return None
+    module, accepts_prefix, _ = DELEGATES[routed[0]]
+    if prefix and not accepts_prefix:
+        return None
+    return module, [*prefix, *routed[1:]]
 
 
 def _refresh(args: argparse.Namespace) -> None:

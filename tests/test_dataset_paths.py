@@ -247,7 +247,7 @@ class TestDatasetPath:
             with subtests.test(main=main.__module__):
                 errors = io.StringIO()
                 with redirect_stderr(errors), pytest.raises(SystemExit) as raised:
-                    main(['--data-root', str(self.root), '--no-open'])
+                    main(['--data-root', str(self.root)])
                 assert raised.value.code == 2
                 assert 'Unsafe' in errors.getvalue()
                 assert list(self.outside.iterdir()) == []
@@ -259,7 +259,7 @@ class TestDatasetPath:
                     ),
                     redirect_stdout(io.StringIO()),
                 ):
-                    main(['--data-root', str(self.root), '--no-open', '--output', str(output)])
+                    main(['--data-root', str(self.root), '--output', str(output)])
                 assert output.is_file()
                 output.unlink()
 

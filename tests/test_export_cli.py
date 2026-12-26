@@ -16,7 +16,7 @@ from knot.writing.notes import create_note, save_note
 
 
 @pytest.mark.integration
-class TestViewCli:
+class TestExportCli:
     @pytest.fixture(autouse=True)
     def prepare(self, tmp_path, request):
         self.directory = tmp_path
@@ -48,7 +48,7 @@ class TestViewCli:
         for marker in ('id="view-graph"', 'id="view-library"', 'Saved thought'):
             assert marker in html
 
-    def test_repeat_view_reuses_export_and_only_converts_new_bodies_after_an_edit(self):
+    def test_repeat_export_only_converts_new_bodies_after_an_edit(self):
         args = ('export', '--data-root', str(self.root))
         create_note(self.root, 'Another thought.')
         self.call(*args)
@@ -131,29 +131,26 @@ class TestViewCli:
         self.renderer.assert_called_once()
         assert 'Saved thought' in output.read_text()
 
-    @pytest.mark.parametrize('alias', ['view', 'browse'])
-    def test_old_commands_only_export_and_explain_the_change(self, alias, capsys):
-        with patch('knot.presentation.browser.open_url') as opened:
-            self.call(alias, '--data-root', str(self.root))
-            self.call('--data-root=' + str(self.root), alias, '--no-open')
-            opened.assert_not_called()
-        assert (self.root / 'views/library.html').exists()
-        help_text = capsys.readouterr().err
-        assert 'knot serve' in help_text and 'knot export' in help_text
-
-    @pytest.mark.parametrize('command', ['export', 'view', 'browse'])
-    @pytest.mark.parametrize('mode', [[], ['--legacy']])
-    def test_open_is_rejected_before_export(self, command, mode, capsys):
-        with (
-            patch('knot.presentation.browser.open_url') as opened,
-            pytest.raises(SystemExit) as error,
+    @pytest.mark.parametrize('command', ['view', 'browse'])
+    def test_removed_commands_are_rejected_with_or_without_a_dataset_prefix(self, command, capsys):
+        for args in (
+            [command, '--data-root', str(self.root)],
+            ['--data-root', str(self.root), command],
+            [f'--data-root={self.root}', command],
         ):
-            self.call(command, *mode, '--data-root', str(self.root), '--open')
+            with pytest.raises(SystemExit) as error:
+                self.call(*args)
+            assert error.value.code == 2
+            assert f"invalid choice: '{command}'" in capsys.readouterr().err
+        assert not (self.root / 'views').exists()
+
+    @pytest.mark.parametrize('flag', ['--open', '--no-open'])
+    @pytest.mark.parametrize('mode', [[], ['--legacy']])
+    def test_export_has_no_browser_flags(self, flag, mode, capsys):
+        with pytest.raises(SystemExit) as error:
+            self.call('export', *mode, '--data-root', str(self.root), flag)
         assert error.value.code == 2
-        guidance = capsys.readouterr().err
-        assert 'knot serve' in guidance and 'knot export' in guidance
-        assert '[--open]' not in guidance
-        opened.assert_not_called()
+        assert flag in capsys.readouterr().err
         assert not (self.root / 'views').exists()
 
     def test_serve_opens_only_the_owner_session_and_no_file(self):
@@ -278,17 +275,24 @@ class TestViewCli:
         assert model['initial_search'] == 'different search'
         assert len(model['notes']) == 1
 
-    @pytest.mark.parametrize(
-        'recipe,command',
-        [('serve', 'serve'), ('export', 'export'), ('visualise', 'view'), ('browse', 'browse')],
-    )
-    def test_just_recipes_use_the_same_cli(self, recipe, command):
+    @pytest.mark.parametrize('command', ['serve', 'export'])
+    def test_just_recipes_use_the_same_cli(self, command):
         result = subprocess.run(
-            ['just', '--dry-run', recipe, 'example'],
+            ['just', '--dry-run', command, 'example'],
             cwd=Path(__file__).resolve().parents[1],
             capture_output=True,
             text=True,
             check=True,
         )
         assert f'./knot {command} ' in result.stderr
-        assert '--open' not in result.stderr
+
+    def test_removed_recipes_are_unavailable_even_as_private_shortcuts(self):
+        result = subprocess.run(
+            ['just', '--dump', '--dump-format', 'json'],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        retired = {'visualise', 'browse', 'visualise-theme', 'visualise-frameworks'}
+        assert retired.isdisjoint(json.loads(result.stdout)['recipes'])

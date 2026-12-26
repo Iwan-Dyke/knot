@@ -372,7 +372,6 @@ def main(argv: list[str] | None = None) -> None:
         action='store_true',
         help='Limit the unified view to framework definitions',
     )
-    parser.add_argument('--no-open', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         if args.visual_theme is None:

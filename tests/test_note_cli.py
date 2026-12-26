@@ -38,7 +38,7 @@ class TestNoteCli:
         for command, module, rooted in (
             ('evaluate', 'knot.evaluation.cli', True),
             ('serve', 'knot.interfaces.library_server', True),
-            ('export', 'knot.interfaces.view_cli', True),
+            ('export', 'knot.interfaces.export_cli', True),
             ('themes', 'knot.interfaces.theme_cli', True),
             ('theme', 'knot.interfaces.visual_theme_cli', False),
             ('dataset', 'knot.interfaces.dataset_cli', False),

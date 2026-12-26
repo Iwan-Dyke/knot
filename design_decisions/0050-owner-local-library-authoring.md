@@ -19,8 +19,8 @@ an authority to write a dataset.
 ## Decision
 
 Add `knot serve`, an explicitly started owner-local application over one selected
-dataset. Reuse the existing viewer and authoring APIs. Keep `knot view`/`browse`
-as independent read-only exports; neither command starts a service. No new library,
+dataset. Reuse the existing viewer and authoring APIs. The independent read-only
+export (now `knot export`) starts no service. No new library,
 database, framework, AI provider or mandatory service is introduced.
 
 The editor creates Markdown/Org notes and edits ordinary native notes' title,

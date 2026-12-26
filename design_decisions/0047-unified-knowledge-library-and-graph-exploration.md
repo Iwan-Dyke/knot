@@ -161,13 +161,11 @@ and session recents when there is no selection. Explicit Library deep links and
 Back/Forward still open their requested view. An explicit Full graph action remains
 available within the export's limits.
 
-The shell initially shipped through the additive `knot browse` entry point. Following
-the owner's request for a single launch command, `knot view` and `just visualise`
-now open the shared Graph/Library page by default; `knot view example` uses a disposable
-synthetic dataset. Preserve the previous offline graph through `knot view --legacy`.
-Both exporters share verified record construction
-as it is extracted from the current exporter. Do not silently replace graph startup,
-command-line filters or accepted-only behaviour while users are evaluating the library.
+The shell initially shipped as a static file with its own launch commands.
+[ADR 0072](0072-app-and-export.md) retired those commands. Use `knot serve`
+for the app, `knot serve example` for a disposable dataset and `knot export`
+for a snapshot. The graph-only format remains available through
+`knot export --legacy` with its filters and accepted-only behaviour.
 
 ## Information architecture
 
@@ -635,7 +633,7 @@ graph layout work can follow because one-hop and multi-hop exploration already e
     Automated checks alone do not establish conformance.
 11. Agreed profile/timing/payload budgets pass with recorded results and omissions;
     no claimed benchmark relies on private data or an unbuilt interface.
-12. Existing viewer (`knot view --legacy`), note/provenance/review tests and offline browser checks remain
+12. Existing viewer (`knot export --legacy`), note/provenance/review tests and offline browser checks remain
     supported. Export and navigation leave authoritative file hashes unchanged. Any
     future restricted export proves non-disclosure in metadata and indexes as well as
     visible content before being described as access-controlled.
@@ -691,9 +689,8 @@ remain separate from the delivered browsing interface.
 
 ## Implementation record
 
-`knot view` and `just visualise` package a verified owner-local snapshot and open one
-browser tab in Graph View with a Library button. `knot browse` remains available for
-export without launching. Shared IDs and session state connect virtual collections, body
+The original release opened a verified owner-local snapshot in Graph View with
+a Library button. Shared IDs and session state connect virtual collections, body
 search, rendered/source reading, outgoing links, backlinks, current/cited revisions,
 entity context and qualified claims. An isolated note needs no relationship to be
 read or selected in Graph View. Graph construction waits for a record selection or

@@ -63,11 +63,18 @@ or its verification receipt in `$XDG_CACHE_HOME/knot/library` (normally
 
 ### Moving from earlier commands
 
-Use `knot serve` (or `just serve`) to open the app. Use `knot export` (or
-`just export`) to make a file. Older `knot view`, `knot browse`, `just visualise`
-and `just browse` calls still export with a migration notice. They never start
-an editing session or open a browser. Remove `--no-open` from export scripts.
-An old `--open` request stops with guidance before writing anything.
+The old commands have been removed. Replace `knot view`, `knot browse`,
+`just visualise` and `just browse` according to what the script needs.
+
+| Goal | Command |
+| --- | --- |
+| Open KNOT | `knot serve` or `just serve` |
+| Save a file | `knot export` or `just export` |
+| Replace `just visualise-theme` | `knot export --legacy --theme SLUG` |
+| Replace `just visualise-frameworks` | `knot export --legacy --frameworks` |
+
+Remove `--open` and `--no-open` from export scripts. Only `knot serve` accepts
+`--no-open`. Use `--focus TEXT` to pass a search to the app.
 
 ## Read in Library
 

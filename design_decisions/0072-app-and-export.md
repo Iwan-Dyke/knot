@@ -25,21 +25,23 @@ still requires explicit startup permission under [0071](0071-viewer-review.md).
 ## Alternatives
 
 Redirecting old commands to the server would turn a read-only script into
-a long-running editor. Removing exports would break offline reading and
-the specialised graph filters. Maintaining separate front ends would duplicate
-the work of keeping navigation and evidence consistent.
+a long-running editor. Keeping aliases for export would silently save a file
+when someone intended to open the app. Removing exports would break offline
+reading and the specialised graph filters.
 
 ## Consequences
 
-Older export commands print migration guidance and remain file-only.
-Explicit requests to launch the old snapshot stop before creating a file.
+Remove the previous CLI names, private recipe shortcuts and browser flags on
+exports. An outdated command stops before opening a session or writing a file.
+Only `knot serve` supports `--no-open` for printing a session URL.
 The header identifies the session or export. The change leaves note history,
 dataset selection, access grants and the text client API intact.
 
 ## Validation and implementation
 
-The [command tests](../tests/test_view_cli.py) check browser launch, aliases,
-cache reuse and dataset selection. The [browser journeys](../scripts/test_library_authoring.cjs)
+The [command tests](../tests/test_export_cli.py) check browser launch, rejection
+of retired commands, cache reuse and dataset selection. The
+[browser journeys](../scripts/test_library_authoring.cjs)
 exercise the same app on temporary data, verify that demo edits stay isolated
 and check that exports carry no editing capability.
 See the [migration guide](../docs/viewer.md#moving-from-earlier-commands).

@@ -27,8 +27,8 @@ an explicitly selected external file. Share named colour/font tokens between CSS
 and canvas rendering. The layout stylesheet and graph semantics stay application
 code. Matrix remains the default; Paper demonstrates a light palette. Missing
 tokens inherit Matrix values. Bundled filenames supply theme names without a code
-registry. The viewer exposes `--visual-theme`; existing `--theme` remains a topic
-filter. `knot view` delegates to the existing exporter.
+registry. Both `knot serve` and `knot export` accept `--visual-theme`.
+The graph-only export uses `--theme` as a topic filter.
 
 Validate palette fields before writing an export. Accept hexadecimal colours and
 local font families, excluding executable extensions, arbitrary CSS and remote
