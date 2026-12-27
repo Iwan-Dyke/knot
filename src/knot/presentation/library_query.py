@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from pyoxigraph import BlankNode, Literal, NamedNode, QuerySolutions, Store, Triple
 
@@ -17,6 +17,12 @@ MAX_QUERY = 64 * 1024
 MAX_ROWS = 250
 MAX_RESULT = 2 * 1024 * 1024
 TIMEOUT = 15
+
+
+class Table(TypedDict):
+    columns: list[str]
+    rows: list[list[dict[str, str] | None]]
+    partial: bool
 
 
 def _term(value: NamedNode | BlankNode | Literal | Triple | None) -> dict[str, str] | None:
@@ -41,7 +47,7 @@ def _validate(query: str) -> None:
         raise ValueError('Local queries disallow SERVICE and Unicode escapes. Use UTF-8 text.')
 
 
-def select(store: Store, query: str) -> dict[str, Any]:
+def select(store: Store, query: str) -> Table:
     """Use the read-only API. Preserve unbound variables and RDF term identities."""
     _validate(query)
     try:
@@ -72,7 +78,7 @@ def select(store: Store, query: str) -> dict[str, Any]:
     return {'columns': columns, 'rows': rows, 'partial': True}
 
 
-def preview(root: Path, query: str) -> dict[str, Any]:
+def preview(root: Path, query: str) -> Table:
     """A slow join or large intermediate result must not exhaust the editing process."""
     _validate(query)
     try:

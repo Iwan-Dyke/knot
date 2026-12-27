@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
@@ -80,21 +81,15 @@ def observe(path: Path) -> None:
         current.observed[path] = _version(path)
 
 
-def consistent_read[**P, T](
-    operation: Callable[Concatenate[str | Path, P], T],
-) -> Callable[Concatenate[str | Path, P], T]:
-    """Share a generation across nested calls and verify it after lazy evidence reads."""
-
-    @wraps(operation)
-    def checked(root: str | Path, *args: P.args, **kwargs: P.kwargs) -> T:
-        base = Path(root).resolve()
-        active = _active.get()
-        if active is not None and active.root == base:
-            return operation(base, *args, **kwargs)
-        with dataset_lock(base):
-            return run(base, *args, **kwargs)
-
-    def run(base: Path, *args: P.args, **kwargs: P.kwargs) -> T:
+@contextmanager
+def read_generation(root: str | Path) -> Iterator[Path]:
+    """Join a surrounding read or validate all selected inputs on exit."""
+    base = Path(root).resolve()
+    active = _active.get()
+    if active is not None and active.root == base:
+        yield base
+        return
+    with dataset_lock(base):
         read = _Read(base)
         # The registry is a single atomic commit point. A grant for archive
         # evidence alone must not cause any native revision input to be read.
@@ -106,7 +101,7 @@ def consistent_read[**P, T](
             raise _changed() from error
         token = _active.set(read)
         try:
-            return operation(base, *args, **kwargs)
+            yield base
         finally:
             _active.reset(token)
             try:
@@ -116,5 +111,16 @@ def consistent_read[**P, T](
                     raise _changed()
             except OSError as error:
                 raise _changed() from error
+
+
+def consistent_read[**P, T](
+    operation: Callable[Concatenate[str | Path, P], T],
+) -> Callable[Concatenate[str | Path, P], T]:
+    """Share a generation across nested calls and verify it after lazy evidence reads."""
+
+    @wraps(operation)
+    def checked(root: str | Path, *args: P.args, **kwargs: P.kwargs) -> T:
+        with read_generation(root) as base:
+            return operation(base, *args, **kwargs)
 
     return checked
