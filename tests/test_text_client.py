@@ -64,6 +64,13 @@ class TestTextClient:
             client.create(tmp_path / 'absent', 'Write', **args)
         assert not (tmp_path / 'absent').exists()
 
+    def test_an_invalid_head_is_not_a_concurrent_write(self, tmp_path):
+        saved = create_note(tmp_path, 'Original')
+        with pytest.raises(ValueError, match='Invalid note revision') as error:
+            client.save(tmp_path, saved['note'], 'Revision', expected='typo', agent='Fixture')
+        assert not isinstance(error.value, client.Conflict)
+        assert read_note(tmp_path, saved['note'])['revision'] == saved['revision']
+
     def test_unlocated_quotes_do_not_imply_shared_evidence(self):
         pin = {'revision': 'first', 'quote': 'Text', 'locator': {}}
         assert client.passage(pin) is None

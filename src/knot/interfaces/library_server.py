@@ -29,7 +29,7 @@ from knot.reviewing.writer import ApprovalSession
 from knot.shared.datasets import cli_data_root
 from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
-from knot.writing.notes import NoteExists, create_note, read_note, save_note
+from knot.writing.notes import NoteExists, StaleRevision, create_note, read_note, save_note
 
 MAX_REQUEST = 1024 * 1024
 AGENT = 'knot-library'
@@ -286,10 +286,8 @@ class LibraryServer(ThreadingHTTPServer):
                 reason='Edited in Library',
                 **changes,
             )
-        except ValueError as error:
-            if str(error) == 'Note head changed; reload before saving':
-                raise _conflict(read_note(self.root, data['note'])) from error
-            raise
+        except StaleRevision as error:
+            raise _conflict(read_note(self.root, data['note'])) from error
         return _receipt(saved)
 
 

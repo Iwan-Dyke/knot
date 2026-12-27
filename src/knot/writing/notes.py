@@ -437,6 +437,10 @@ class NoteExists(ValueError):
     """A caller-supplied note identifier has already been committed."""
 
 
+class StaleRevision(ValueError):
+    """The current head no longer matches the writer's expected revision."""
+
+
 def create_note(
     root: str | Path,
     body: str | bytes = '',
@@ -559,7 +563,7 @@ def save_note(
         registry = _registry(root)
         previous = _history(root, note, registry)[-1]
         if previous['revision'] != expected:
-            raise ValueError('Note head changed; reload before saving')
+            raise StaleRevision('Note head changed; reload before saving')
         metadata: dict[str, Any] = {
             'format': _edit(format, previous['format']),
             'title': _edit(title, previous['title']),

@@ -11,7 +11,7 @@ from knot.shared.datasets import resolve_data_root
 from knot.shared.storage import DATASET_DIRECTORIES
 from knot.shared.vocabulary import local_name as local_name
 from knot.writing.datasets import is_dataset
-from knot.writing.notes import Note, NoteExists, create_note, read_note, save_note
+from knot.writing.notes import Note, NoteExists, StaleRevision, create_note, read_note, save_note
 
 CONTRACT = 'knot.text/1'
 ENGINE_DIRECTORY = Path(library_snapshot.__file__).resolve().parent
@@ -160,8 +160,5 @@ def save(
         return save_note(root, note, body, expected=expected, agent=agent, reason=reason)[
             'revision'
         ]
-    except ValueError:
-        latest = read_note(root, note)
-        if latest['revision'] != expected:
-            raise Conflict(latest) from None
-        raise
+    except StaleRevision:
+        raise Conflict(read_note(root, note)) from None
