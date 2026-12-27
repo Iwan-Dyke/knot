@@ -266,6 +266,7 @@ def evaluate(
     inputs = [
         *sorted((root / 'graph').glob('*.trig')),
         *sorted((root / 'reviews/events').glob('*.trig')),
+        *sorted((root / 'reviews/joins').glob('*.json')),
     ]
     if (root / 'migration/conversion.json').exists():
         inputs.append(root / 'migration/conversion.json')

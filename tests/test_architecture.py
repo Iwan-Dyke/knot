@@ -218,7 +218,8 @@ class TestArchitecture:
             'vocabulary': set(),
             'response': set(),
             'ranking': {'vocabulary'},
-            'review_state': {'rdf', 'storage'},
+            'review_state': {'rdf', 'storage', 'reviewing.order'},
+            'reviewing.order': {'storage'},
             'retrieval_policy': set(),
         }
         for module, dependencies in allowed.items():

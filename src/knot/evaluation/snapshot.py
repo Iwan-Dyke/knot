@@ -27,6 +27,7 @@ def input_files(root: Path) -> dict[str, str]:
     patterns = (
         'graph/*.trig',
         'reviews/events/*.trig',
+        'reviews/joins/*.json',
         'reviews/explanations/*/*.json',
         'notes/registry.json',
         'notes/revisions/*.json',

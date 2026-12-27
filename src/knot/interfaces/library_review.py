@@ -10,6 +10,7 @@ from knot.graph.knowledge import Record, rebuild
 from knot.presentation.library_review import approved_history
 from knot.presentation.library_snapshot import Snapshot, input_signature, signature_after_append
 from knot.reviewing.identities import decide_identity
+from knot.reviewing.order import review_token
 from knot.reviewing.writer import ApprovalSession, decide
 from knot.shared.storage import managed_path
 
@@ -148,7 +149,9 @@ def _decide(
         or not claim['evidence']
     ):
         raise ValueError('Choose a pending relationship with source evidence')
-    previous = model['reviews'][-1]['id'] if model['reviews'] else 'urn:knot:review:start'
+    previous = review_token(
+        {e['id'] for e in model['reviews']}, {e['previous'] for e in model['reviews']}
+    )
     if action != 'accept' or not model['manifest'].get('fingerprint_covers_sources'):
         session = None
     elif session is None:

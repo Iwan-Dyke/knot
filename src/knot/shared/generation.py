@@ -47,6 +47,7 @@ def _controls(root: Path) -> dict[Path, tuple[Version, bytes]]:
     ]
     for directory in ('graph', 'reviews/events'):
         paths.extend(managed_path(root, directory).glob('*.trig'))
+    paths.extend(managed_path(root, 'reviews/joins').glob('*.json'))
     result = {}
     for path in paths:
         version = _version(path)

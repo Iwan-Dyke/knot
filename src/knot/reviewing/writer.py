@@ -241,7 +241,7 @@ def decide(
         detail = inspect_assertion(store, target)
         if detail['lifecycle'] != 'Active':
             raise ValueError('Cannot review a superseded assertion')
-        if expected is not None and expected != previous:
+        if expected is not None and expected != detail['latest_event']:
             raise ValueError('Review state changed; inspect the assertion again')
         additional_sources: list[SourcePin] = []
         if action == 'correct' and replacement is not None:
@@ -324,7 +324,7 @@ def main() -> None:
         command.add_argument('--reviewer', required=True)
         command.add_argument('--reason', required=True)
         command.add_argument(
-            '--expected', help='Expected latest review event, for concurrent edits'
+            '--expected', help='Expected review state from inspection, for concurrent edits'
         )
         if action == 'correct':
             command.add_argument('--replacement', required=True, type=Path)

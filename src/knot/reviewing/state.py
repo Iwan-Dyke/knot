@@ -2,28 +2,15 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, cast
 
 from pyoxigraph import NamedNode, Quad, RdfFormat, Store
 
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
+from knot.reviewing.order import START, ordered_events, receipt, review_token
+from knot.reviewing.order import ReviewEvent as ReviewEvent
 from knot.shared.storage import digest, managed_path
-
-
-class ReviewEvent(TypedDict):
-    id: str
-    store: Store
-    target: str
-    fingerprint: str
-    action: str
-    reviewer: str
-    time: str
-    reason: str
-    previous: str
-    replacement_id: NotRequired[str]
-
 
 EVENTS = NamedNode('urn:knot:review-events')
 
@@ -51,13 +38,14 @@ def set_value(store: Store, target: str, predicate: str, value: str) -> None:
     store.add(Quad(NamedNode(target), NamedNode(predicate), NamedNode(value), META))
 
 
-def read_events(root: str | Path) -> list[ReviewEvent]:
-    root = Path(root).resolve()
-    successors: dict[str, list[ReviewEvent]] = defaultdict(list)
+def _event_files(root: Path) -> tuple[dict[str, ReviewEvent], dict[str, str]]:
+    events: dict[str, ReviewEvent] = {}
+    hashes: dict[str, str] = {}
     for path in sorted(managed_path(root, 'reviews/events').glob('*.trig')):
         path = managed_path(root, path.relative_to(root))
         store = Store()
-        store.load(path=path, format=RdfFormat.TRIG)
+        raw = path.read_bytes()
+        store.load(input=raw, format=RdfFormat.TRIG)
         subjects = [
             term_value(q.subject)
             for q in store.quads_for_pattern(
@@ -81,17 +69,21 @@ def read_events(root: str | Path) -> list[ReviewEvent]:
         replacement = values(store, event['id'], VOCAB + 'replacement', EVENTS)
         if replacement:
             event['replacement_id'] = replacement[0].value
-        successors[event['previous']].append(event)
-    # Time is descriptive, not an ordering authority. The predecessor chain orders events.
-    ordered, previous = [], 'urn:knot:review:start'
-    while successors:
-        next_events = successors.pop(previous, [])
-        if len(next_events) != 1:
-            raise ValueError('Conflicting or disconnected review history; reconcile events')
-        event = next_events[0]
-        ordered.append(event)
-        previous = event['id']
-    return ordered
+        if event_id in events or event_id == START:
+            raise ValueError('Duplicate or reserved review history identifier')
+        events[event_id] = event
+        hashes[event_id] = digest(raw)
+    return events, hashes
+
+
+def join_receipt(root: Path, left: list[str], right: list[str]) -> tuple[Path, bytes]:
+    root = root.resolve()
+    return receipt(root, *_event_files(root), [left, right])
+
+
+def read_events(root: str | Path) -> list[ReviewEvent]:
+    root = Path(root).resolve()
+    return ordered_events(root, *_event_files(root))
 
 
 def apply_reviews(store: Store, root: str | Path, history: bool = False) -> Store:
@@ -190,6 +182,5 @@ def inspect_assertion(store: Store, target: str) -> dict[str, Any]:
         term_value(q.object)
         for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'previous'), None, EVENTS)
     }
-    heads = event_ids - predecessors
-    result['latest_event'] = next(iter(heads)) if heads else 'urn:knot:review:start'
+    result['latest_event'] = review_token(event_ids, predecessors)
     return result
