@@ -35,7 +35,6 @@ if TYPE_CHECKING:
     from knot.retrieval_engine.search import Limits
 
 
-@consistent_read
 def retrieve(
     root: str | Path,
     seed: str | None = None,
@@ -69,6 +68,19 @@ def retrieve(
             note_revision=note_revision,
             definition_order=definition_order,
         )
+    return _retrieve_seed(root, seed, policy or Policy(), mode, limits, scope, note_revision)
+
+
+@consistent_read
+def _retrieve_seed(
+    root: str | Path,
+    seed: str | None,
+    policy: Policy,
+    mode: str,
+    limits: Limits | None,
+    scope: AccessScope | None,
+    note_revision: str | None,
+) -> Envelope:
     prepared = _prepare(root, scope=scope, note_revision=note_revision)
     native = [
         term_value(q.subject)
@@ -90,12 +102,10 @@ def retrieve(
 
         if seed is None:
             seed = one(prepared[0], note_revision or native[0], VOCAB + 'nativeNote').value
-        return _retrieve_ranked(
-            root, seed, '', policy or Policy(), 'text', limits or Limits(), prepared
-        )
+        return _retrieve_ranked(root, seed, '', policy, 'text', limits or Limits(), prepared)
     if mode != 'graph' or limits is not None:
         raise ValueError('Text/hybrid retrieval and source limits require a question')
-    return _retrieve(root, seed, policy or Policy(), *prepared)
+    return _retrieve(root, seed, policy, *prepared)
 
 
 def main() -> None:
