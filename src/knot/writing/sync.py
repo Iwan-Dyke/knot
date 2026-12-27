@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -81,12 +82,16 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
             raise ValueError(f'Upstream would replace immutable history at {path!r}')
 
 
-def refresh(data_root: str | Path) -> None:
+def refresh(
+    data_root: str | Path, *, plan: bool = False, reconcile: tuple[str, str] | None = None
+) -> None:
     git, remote, destination, prefix, tracking = _repository(data_root)
     if not tracking:
         raise ValueError(
             'No upstream commits available; use knot push for the initial dataset commit'
         )
+    if plan and reconcile is not None:
+        raise ValueError('Choose a plan or an explicit pair of commits')
     _clean(git)
     branch = git('symbolic-ref', 'HEAD')
     local = git('rev-parse', 'HEAD')
@@ -95,7 +100,24 @@ def refresh(data_root: str | Path) -> None:
         git('fetch', '--no-tags', '--', remote, destination)
         upstream = git('rev-parse', '--verify', 'FETCH_HEAD^{commit}')
         target = upstream
-        _protect_history(git, prefix, local, upstream)
+        if plan or reconcile is not None:
+            from knot.writing.reconciliation import reconcile as prepare_merge
+
+            if reconcile is not None and reconcile != (local, upstream):
+                raise ValueError('Reconciliation plan is stale. Inspect both tips again.')
+            details, merge = prepare_merge(git, prefix, (local, upstream), apply=not plan)
+            if plan:
+                print(json.dumps(details, indent=2))
+                return
+            assert merge is not None
+            target = merge
+            if git('ls-remote', '--exit-code', '--', remote, destination).split() != [
+                upstream,
+                destination,
+            ]:
+                raise ValueError('Upstream changed. Reconciliation plan is stale.')
+        else:
+            _protect_history(git, prefix, local, upstream)
         with dataset_lock(git.root, exclusive=True):
             _clean(git)
             if git('symbolic-ref', 'HEAD') != branch or git('rev-parse', 'HEAD') != local:

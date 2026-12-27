@@ -304,10 +304,11 @@ invent an author or change Git credentials. Refresh an empty remote only after i
 first commit. For a manually created repository with just `origin`, the first push
 uses the current branch; ambiguous remotes need explicit Git upstream configuration.
 
-`knot refresh` requires a clean checkout and pulls with fast-forward only. It never
-automatically stashes, merges or rebases. Conflicting/divergent changes require
-explicit Git resolution. In a standalone data repository, it cannot update the
-separate application repository. Legacy mixed repositories still pull their whole branch.
+`knot refresh` requires a clean checkout and fast-forwards only. It never
+automatically stashes, creates a merge or rebases. A fast-forward that would
+replace committed sources, revisions, review events or receipts stops before
+checkout. In a standalone data repository, it cannot update the separate
+application repository. Legacy mixed repositories still pull their whole branch.
 
 `knot push` displays changes and pending commits, asks for a commit message when
 there are changes, and excludes drafts, views, local runtimes and locks. Staged
@@ -317,3 +318,33 @@ are pushed too. No operation silently accepts claims or resolves note conflicts.
 A failed push retains local commits, and retry does not create duplicate commits.
 Use a private remote for personal data. See
 [ADR 0043](../design_decisions/0043-local-datasets-and-optional-git.md).
+
+### When reviews and curation diverge
+
+Commit local work first. A failed push already retained the local commit.
+Run `knot refresh --plan` in a clean checkout. It fetches the upstream and
+validates both tips and their combined data in temporary folders. It prints the
+base, both commit IDs, affected targets and paths. Review the two Git diffs and
+the original decisions and evidence. Fetching updates Git's remote references
+and object database. The plan leaves the local branch, index and files alone.
+
+If the plan matches your intent, supply the full `local` and `upstream` IDs in that order.
+
+```sh
+knot refresh --reconcile LOCAL UPSTREAM
+```
+
+This repeats validation, checks the tips again and creates a local two-parent
+commit. Inspect the result before separately authorising a push. If a writer
+advances either tip, obtain a fresh plan. A remote can advance again after the
+last check. An ordinary non-forced push will stop on that divergence.
+
+One side must contain only new assertion reviews, apart from reproducible
+organisation files. The other can also append native notes, immutable revisions,
+sources or new Unreviewed assertions. Generated organisation files are rebuilt.
+Both sides must pass the existing integrity audit. The automatic path refuses
+overlapping assertion targets even for matching actions, identity edits, hand
+edits to generated files, changes to existing evidence, unrelated application
+changes, missing inputs and complex or unexplained forks. Keep both commits and
+ask the owner to inspect conflicting decisions and sources. Never change a
+predecessor or reuse someone else's review to make a merge pass.

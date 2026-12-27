@@ -81,7 +81,9 @@ def _delegated_command(arguments: list[str]) -> tuple[str, list[str]] | None:
 def _refresh(args: argparse.Namespace) -> None:
     from knot.writing.sync import refresh
 
-    refresh(args.data_root)
+    refresh(
+        args.data_root, plan=args.plan, reconcile=tuple(args.reconcile) if args.reconcile else None
+    )
 
 
 def _push(args: argparse.Namespace) -> None:
@@ -203,7 +205,19 @@ def _parser() -> argparse.ArgumentParser:
     for name, (_, _, help_text) in DELEGATES.items():
         commands.add_parser(name, help=help_text)
     commands.add_parser('push', help='Commit knowledge data and push to the configured upstream')
-    commands.add_parser('refresh', help='Pull upstream changes with a fast-forward only')
+    refresh = commands.add_parser(
+        'refresh', help='Fast-forward or explicitly reconcile independent reviews'
+    )
+    options = refresh.add_mutually_exclusive_group()
+    options.add_argument(
+        '--plan', action='store_true', help='Validate divergent tips without changing the checkout'
+    )
+    options.add_argument(
+        '--reconcile',
+        nargs=2,
+        metavar=('LOCAL', 'UPSTREAM'),
+        help='Create a local merge for the exact planned commits',
+    )
     listing = commands.add_parser('list', help='List verified current note metadata')
     listing.add_argument('--theme')
     listing.add_argument('--linked-to')

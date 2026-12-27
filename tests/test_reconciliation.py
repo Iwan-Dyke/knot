@@ -1,0 +1,343 @@
+"""Exercise the actual Git protocol in disposable checkouts and a local bare remote."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from knot.curating.candidates import publish_candidate
+from knot.curating.provenance import source_pin
+from knot.graph.knowledge import rebuild
+from knot.graph.query import load_store
+from knot.graph.rdf import VOCAB
+from knot.reviewing.state import inspect_assertion, read_events
+from knot.reviewing.writer import decide
+from knot.writing.datasets import initialise
+from knot.writing.notes import create_note, read_note, save_note
+from knot.writing.sync import refresh
+
+pytestmark = pytest.mark.integration
+
+A = 'urn:knot:assertion:alpha'
+B = 'urn:knot:assertion:beta'
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ['git', '-C', str(root), *args], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def configure(root: Path) -> None:
+    git(root, 'config', 'user.name', 'Synthetic')
+    git(root, 'config', 'user.email', 'test@example.invalid')
+
+
+def commit(root: Path) -> str:
+    git(root, 'add', '.')
+    git(root, 'commit', '-m', 'Synthetic update')
+    return git(root, 'rev-parse', 'HEAD')
+
+
+def publish(root: Path, assertion: str) -> None:
+    key = assertion.rsplit(':', 1)[-1]
+    source = create_note(root, f'The {key} station depends on the survey feed.')
+    publish_candidate(
+        root,
+        {
+            'id': assertion,
+            'subject': {'id': 'urn:station:' + key, 'label': key + ' station'},
+            'predicate': VOCAB + 'dependsOn',
+            'object': {'id': 'urn:service:feed', 'label': 'Survey feed'},
+            'origin': 'Explicit',
+            'rationale': 'The report identifies this dependency.',
+            'agent': 'urn:synthetic:curator',
+            'generated_at': '2026-10-01T12:00:00Z',
+            'sources': [source_pin(root, source['revision'], source['body'], 0)],
+        },
+    )
+
+
+def review(root: Path, target: str, action: str = 'accept') -> str:
+    return decide(root, target, action, reviewer=root.name, reason='Read the report')['id']
+
+
+class TestReconciliation:
+    @pytest.fixture(autouse=True)
+    def prepare(self, tmp_path):
+        self.local = initialise(tmp_path / 'local')
+        self.cloud = tmp_path / 'cloud'
+        self.remote = tmp_path / 'remote.git'
+        git(self.local, 'init', '-b', 'main')
+        configure(self.local)
+        publish(self.local, A)
+        publish(self.local, B)
+        self.note = create_note(self.local, 'Draft')
+        rebuild(self.local)
+        self.base = commit(self.local)
+        git(tmp_path, 'init', '--bare', '-b', 'main', str(self.remote))
+        git(self.local, 'remote', 'add', 'origin', str(self.remote))
+        git(self.local, 'push', '-u', 'origin', 'main')
+        git(tmp_path, 'clone', str(self.remote), str(self.cloud))
+        configure(self.cloud)
+        self.first = review(self.local, A)
+        self.left = commit(self.local)
+
+    def send(self):
+        self.right = commit(self.cloud)
+        git(self.cloud, 'push')
+
+    def unchanged(self):
+        assert git(self.local, 'rev-parse', 'HEAD') == self.left
+        assert not git(self.local, 'status', '--porcelain')
+        assert not (self.local / '.git/MERGE_HEAD').exists()
+        assert git(self.remote, 'rev-parse', 'HEAD') == self.right
+
+    def test_two_decisions_new_curation_and_revision_retain_exact_history(self, capsys):
+        other = review(self.cloud, B, 'reject')
+        new = 'urn:knot:assertion:gamma'
+        publish(self.cloud, new)
+        saved = save_note(self.cloud, self.note['note'], 'Updated', expected=self.note['revision'])
+        rebuild(self.cloud)
+        self.send()
+        originals = {
+            p.name: p.read_bytes()
+            for root in (self.local, self.cloud)
+            for p in (root / 'reviews/events').glob('*.trig')
+        }
+        with pytest.raises(ValueError, match='Refresh failed'):
+            refresh(self.local)
+        self.unchanged()
+        capsys.readouterr()
+        refresh(self.local, plan=True)
+        plan = json.loads(capsys.readouterr().out)
+        assert plan['local'] == self.left and plan['upstream'] == self.right
+        assert plan['base'] == self.base and plan['targets'] == sorted([A, B])
+        self.unchanged()
+        refresh(self.local, reconcile=(self.left, self.right))
+        assert git(self.local, 'log', '-1', '--format=%P') == f'{self.left} {self.right}'
+        assert not git(self.local, 'status', '--porcelain')
+        assert git(self.remote, 'rev-parse', 'HEAD') == self.right
+        assert {
+            p.name: p.read_bytes() for p in (self.local / 'reviews/events').glob('*.trig')
+        } == originals
+        chain = read_events(self.local)
+        assert {event['id'] for event in chain} == {self.first, other}
+        store = load_store(self.local / 'graph', history=True)
+        assert inspect_assertion(store, A)['status'] == 'Accepted'
+        assert inspect_assertion(store, B)['status'] == 'Rejected'
+        assert inspect_assertion(store, new)['status'] == 'Unreviewed'
+        assert read_note(self.local, self.note['note'])['revision'] == saved['revision']
+        assert (
+            read_note(self.local, self.note['note'], revision=self.note['revision'])['body']
+            == 'Draft'
+        )
+        for token in (self.first, other):
+            with pytest.raises(ValueError, match='Review state changed'):
+                decide(self.local, new, 'accept', reviewer='Owner', reason='Test', expected=token)
+        review(self.local, new)
+        assert len(read_events(self.local)) == 3
+
+    def test_remote_curation_alone_needs_no_ordering_receipt(self):
+        publish(self.cloud, 'urn:knot:assertion:gamma')
+        self.send()
+        refresh(self.local, reconcile=(self.left, self.right))
+        assert [e['id'] for e in read_events(self.local)] == [self.first]
+        assert not (self.local / 'reviews/joins').exists()
+
+    @pytest.mark.parametrize('action', ['accept', 'reject'])
+    def test_same_target_requires_explicit_resolution(self, action):
+        review(self.cloud, A, action)
+        self.send()
+        for options in ({'plan': True}, {'reconcile': (self.left, self.right)}):
+            with pytest.raises(ValueError, match='same assertion'):
+                refresh(self.local, **options)
+            self.unchanged()
+
+    @pytest.mark.parametrize(
+        'change', ['file', 'assertion', 'rewrite', 'outside', 'link', 'accept', 'registry']
+    )
+    def test_cannot_replace_evidence_or_publish_unreviewed_consent(self, change):
+        path = self.cloud / 'graph/additions.trig'
+        if change == 'file':
+            next((self.cloud / 'sources').rglob('note.txt')).write_text('Edited')
+        if change == 'assertion':
+            path.write_text(path.read_text().replace('station', 'replacement'))
+        if change == 'rewrite':
+            event = review(self.cloud, B)
+            self.send()
+            (self.cloud / 'reviews/events' / (event.rsplit(':', 1)[-1] + '.trig')).write_text(
+                'modified'
+            )
+        if change == 'outside':
+            (self.cloud / 'app.py').write_text('unrelated')
+        if change == 'link':
+            (self.cloud / 'sources/redirect').symlink_to('../graph')
+        if change == 'accept':
+            before = path.read_text()
+            publish(self.cloud, 'urn:knot:assertion:gamma')
+            path.write_text(
+                before + path.read_text()[len(before) :].replace('Unreviewed', 'Accepted')
+            )
+        if change == 'registry':
+            registry = self.cloud / 'notes/registry.json'
+            data = json.loads(registry.read_text())
+            for key in ('history', 'notes'):
+                del data[key][self.note['note']]
+            registry.write_text(json.dumps(data))
+        self.send()
+        with pytest.raises(ValueError, match='Refresh failed'):
+            refresh(self.local, reconcile=(self.left, self.right))
+        self.unchanged()
+
+    @pytest.mark.parametrize('changed', ['local', 'upstream', 'worktree'])
+    def test_stale_plan_never_moves_either_tip(self, changed):
+        review(self.cloud, B)
+        self.send()
+        refresh(self.local, plan=True)
+        tips = self.left, self.right
+        if changed == 'worktree':
+            (self.local / 'scratch').write_text('Unsaved')
+            with pytest.raises(ValueError, match='uncommitted'):
+                refresh(self.local, reconcile=tips)
+            assert (self.local / 'scratch').read_text() == 'Unsaved'
+            assert git(self.local, 'rev-parse', 'HEAD') == self.left
+            return
+        if changed == 'local':
+            review(self.local, B)
+            self.left = commit(self.local)
+        else:
+            create_note(self.cloud, 'Subsequent changes')
+            self.send()
+        with pytest.raises(ValueError, match='stale'):
+            refresh(self.local, reconcile=tips)
+        self.unchanged()
+
+    def test_correction_retains_old_evidence_and_needs_its_own_review(self):
+        corrected = decide(
+            self.cloud,
+            B,
+            'correct',
+            reviewer='Other reviewer',
+            reason='Narrow the claim',
+            replacement={
+                'subject': 'urn:station:beta',
+                'predicate': VOCAB + 'dependsOn',
+                'object': 'urn:service:daily',
+                'subject_label': 'beta station',
+                'object_label': 'Daily feed',
+                'rationale': 'Specify the daily feed.',
+            },
+        )
+        self.send()
+        refresh(self.local, reconcile=(self.left, self.right))
+        store = load_store(self.local / 'graph', history=True)
+        old = inspect_assertion(store, B)
+        new = inspect_assertion(store, corrected['replacement_id'])
+        assert old['lifecycle'] == 'Superseded'
+        assert new['status'] == 'Unreviewed'
+        assert old['evidence'] == new['evidence']
+        assert {e['id'] for e in read_events(self.local)} == {self.first, corrected['id']}
+
+    @pytest.mark.parametrize('side', ['local', 'cloud'])
+    def test_tip_changes_during_expensive_validation(self, side, monkeypatch):
+        from knot.writing.git import Git
+
+        review(self.cloud, B)
+        self.send()
+        prepare = Git.merge_commit
+
+        def advance(repo, *args):
+            result = prepare(repo, *args)
+            create_note(getattr(self, side), 'Intervening change')
+            if side == 'local':
+                self.left = commit(self.local)
+            else:
+                self.send()
+            return result
+
+        monkeypatch.setattr(Git, 'merge_commit', advance)
+        with pytest.raises(ValueError, match='stale'):
+            refresh(self.local, reconcile=(self.left, self.right))
+        self.unchanged()
+
+    def test_new_approval_does_not_hide_an_unrelated_metadata_edit(self):
+        publish(self.cloud, 'urn:knot:assertion:gamma')
+        path = self.cloud / 'graph/additions.trig'
+        with path.open('a') as stream:
+            stream.write(f'<urn:knot:metadata> {{ <{B}> <{VOCAB}extra> "edited" . }}\n')
+        self.send()
+        with pytest.raises(ValueError, match='existing|metadata'):
+            refresh(self.local, reconcile=(self.left, self.right))
+        self.unchanged()
+
+    def test_legacy_data_root_does_not_merge_application_files(self, tmp_path):
+        root = tmp_path / 'legacy'
+        data = initialise(root / 'data')
+        git(root, 'init', '-b', 'main')
+        configure(root)
+        publish(data, A)
+        (root / 'app').write_bytes(b'original')
+        commit(root)
+        remote = tmp_path / 'legacy.git'
+        git(root, 'init', '-b', 'main', '--bare', str(remote))
+        git(root, 'remote', 'add', 'origin', str(remote))
+        git(root, 'push', '-u', 'origin', 'main')
+        clone = tmp_path / 'peer'
+        git(root, 'clone', str(remote), str(clone))
+        configure(clone)
+        review(clone / 'data', A)
+        right = commit(clone)
+        git(clone, 'push')
+        saved = create_note(data, 'Unrelated note')
+        left = commit(root)
+        refresh(data, reconcile=(left, right))
+        assert git(root, 'status', '--porcelain') == ''
+        assert read_note(data, saved['note'])['body'] == 'Unrelated note'
+        assert read_events(data)[0]['target'] == A
+        assert (root / 'app').read_bytes() == b'original'
+
+    def test_cli_and_repeated_joins_preserve_common_history(self, capsys):
+        from knot.interfaces.note_cli import main
+
+        command = ['--data-root', str(self.local), 'refresh']
+        second = review(self.cloud, B)
+        self.send()
+        main([*command, '--plan'])
+        plan = json.loads(capsys.readouterr().out)
+        main([*command, '--reconcile', plan['local'], plan['upstream']])
+        git(self.local, 'push')
+        refresh(self.cloud)
+        common = read_events(self.cloud)
+        assert {e['id'] for e in common} == {self.first, second}
+        old = review(self.local, A, 'reject')
+        latest = review(self.local, A)
+        self.left = commit(self.local)
+        other = review(self.cloud, B, 'reject')
+        self.send()
+        refresh(self.local, reconcile=(self.left, self.right))
+        events = read_events(self.local)
+        ids = [e['id'] for e in events]
+        assert ids[:2] == [e['id'] for e in common]
+        assert ids.index(latest) == ids.index(old) + 1
+        assert other in ids and len(ids) == 5
+        assert len(list((self.local / 'reviews/joins').glob('*.json'))) == 2
+        assert (
+            inspect_assertion(load_store(self.local / 'graph', history=True), B)['status']
+            == 'Rejected'
+        )
+
+    def test_verified_common_event_is_never_rewritten_in_a_divergent_merge(self):
+        git(self.local, 'push')
+        refresh(self.cloud)
+        review(self.local, B)
+        self.left = commit(self.local)
+        path = next((self.cloud / 'reviews/events').glob('*.trig'))
+        path.write_bytes(path.read_bytes().replace(b'local', b'other'))
+        self.send()
+        with pytest.raises(ValueError, match='reviews/events'):
+            refresh(self.local, reconcile=(self.left, self.right))
+        self.unchanged()
