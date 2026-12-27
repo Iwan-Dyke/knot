@@ -27,6 +27,7 @@ from knot.presentation.markup import render_markup
 from knot.presentation.styles import load_theme, selected_theme
 from knot.reviewing.writer import ApprovalSession
 from knot.shared.datasets import cli_data_root
+from knot.shared.generation import DatasetChanged
 from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
 from knot.writing.notes import NoteExists, StaleRevision, create_note, read_note, save_note
@@ -129,24 +130,31 @@ class LibraryServer(ThreadingHTTPServer):
         self.initial_search = initial_search
         self.token = secrets.token_urlsafe(32)
         self.base = '/' + self.token + '/'
-        self.lock = threading.Lock()
+        # Bound expensive reads independently. A write may itself need a fresh
+        # snapshot, so publishing that snapshot can re-enter the writer lock.
+        self.lock = threading.RLock()
+        self.readers = threading.Lock()
         self.cached: Snapshot | None = None
         self.approvals: ApprovalSession | None = None
         super().__init__(('127.0.0.1', port), LibraryHandler)
         self.origin = f'http://127.0.0.1:{self.server_port}'
 
     def snapshot(self) -> Snapshot:
+        cached = self.cached
         before = input_signature(self.root)
-        if self.cached is not None and self.cached['manifest']['fingerprint'] == before:
-            return self.cached
-        self.approvals = None
-        model = build_snapshot(
-            self.root, previous_bodies=self.cached['bodies'] if self.cached else None
-        )
-        if input_signature(self.root) != before:
-            raise RequestError(409, 'Knowledge changed while refreshing. Refresh again.')
-        model['manifest']['fingerprint'] = before
-        self.cached = model
+        if (
+            cached is not None
+            and cached['manifest']['fingerprint_covers_sources']
+            and cached['manifest']['fingerprint'] == before
+        ):
+            return cached
+        model = build_snapshot(self.root, previous_bodies=cached['bodies'] if cached else None)
+        with self.lock:
+            if self.cached is not cached or input_signature(self.root) != before:
+                raise RequestError(409, 'Knowledge changed while refreshing. Refresh again.')
+            model['manifest']['fingerprint'] = before
+            self.approvals = None
+            self.cached = model
         return model
 
     def page(self) -> str:
@@ -195,13 +203,24 @@ class LibraryServer(ThreadingHTTPServer):
             raise RequestError(409, str(error)) from error
         if approval := receipt.get('approval'):
             target = approval['event']['target']
-            model['claims'][target]['status'] = 'Accepted'
-            for edge in model['relations']:
-                if edge['kind'] == 'claim' and edge['id'] == target:
-                    edge['status'] = 'Accepted'
-            model['reviews'].append(approval['event'])
-            model['historical_claims'][target] = approval['historical']
-            model['manifest'] = approval['manifest']
+            # In-flight responses retain the complete earlier version, including
+            # the original claim and history. Do not duplicate source bodies.
+            self.cached = {
+                **model,
+                'claims': {
+                    **model['claims'],
+                    target: {**model['claims'][target], 'status': 'Accepted'},
+                },
+                'relations': [
+                    {**edge, 'status': 'Accepted'}
+                    if edge['kind'] == 'claim' and edge['id'] == target
+                    else edge
+                    for edge in model['relations']
+                ],
+                'reviews': [*model['reviews'], approval['event']],
+                'historical_claims': {**model['historical_claims'], target: approval['historical']},
+                'manifest': approval['manifest'],
+            }
             self.approvals = session
         return receipt
 
@@ -300,7 +319,9 @@ class LibraryHandler(BaseHTTPRequestHandler):
         pass
 
     def respond(self, status: int, data: Mapping[str, Any] | str, *, html: bool = False) -> None:
-        body = (cast(str, data) if html else json.dumps(data, ensure_ascii=False)).encode('utf-8')
+        body = (
+            cast(str, data) if html else json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+        ).encode('utf-8')
         self.send_response(status)
         self.send_header(
             'Content-Type',
@@ -360,12 +381,12 @@ class LibraryHandler(BaseHTTPRequestHandler):
         try:
             route, query = self._route()
             data = self._json() if self.command == 'POST' else {}
-            result: Mapping[str, Any]
-            with self.server.lock:
+            result: Mapping[str, Any] | str
+            reading = self.command == 'GET' or route in {'api/query', 'api/preview'}
+            with self.server.readers if reading else self.server.lock:
                 if self.command == 'GET' and route == '' and not query:
-                    self.respond(200, self.server.page(), html=True)
-                    return
-                if self.command == 'GET' and route == 'api/snapshot' and not query:
+                    result = self.server.page()
+                elif self.command == 'GET' and route == 'api/snapshot' and not query:
                     result = self.server.snapshot()
                 elif self.command == 'GET' and route == 'api/themes' and not query:
                     result = {'themes': theme_choices(self.server.root)}
@@ -391,7 +412,9 @@ class LibraryHandler(BaseHTTPRequestHandler):
                     result = {'html': render_markup(data['body'], data['format'])}
                 else:
                     raise RequestError(404, 'Unknown route')
-                self.respond(200, result)
+            self.respond(200, result, html=isinstance(result, str))
+        except DatasetChanged as error:
+            self.respond(409, {'error': str(error)})
         except RequestError as error:
             self.respond(
                 error.status,

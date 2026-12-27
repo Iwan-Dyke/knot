@@ -4,6 +4,7 @@ import contextlib
 import http.client
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -14,7 +15,7 @@ import pytest
 from knot.curating.candidates import publish_candidate
 from knot.curating.provenance import source_pin
 from knot.graph.rdf import VOCAB
-from knot.interfaces.library_server import MAX_REQUEST, LibraryServer
+from knot.interfaces.library_server import MAX_REQUEST, LibraryHandler, LibraryServer
 from knot.presentation.library_folders import PATH as LIBRARY_FOLDERS
 from knot.reviewing.writer import decide
 from knot.writing.graph_priorities import PATH as PRIORITIES
@@ -488,6 +489,99 @@ class TestLibraryServer:
         # A stale request must also fail if the body changed without a registry edit.
         (self.root / source['body_path']).write_bytes(b'Different text.')
         assert self.approve(second, version)[0] == 409
+
+    def test_stalled_snapshot_response_does_not_block_or_mix_an_approval(self, monkeypatch):
+        _, target = self.pending_claim('slow')
+        version = self.request('api/snapshot')[1]['manifest']['fingerprint']
+        waiting, release = threading.Event(), threading.Event()
+        respond = LibraryHandler.respond
+
+        def stall(handler, status, data, **options):
+            if handler.command == 'GET' and status == 200:
+                waiting.set()
+                assert release.wait(8)
+            respond(handler, status, data, **options)
+
+        monkeypatch.setattr(LibraryHandler, 'respond', stall)
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            reader = workers.submit(self.request, 'api/snapshot')
+            try:
+                assert waiting.wait(5)
+                assert self.server.lock.acquire(blocking=False), 'Response holds the writer lock'
+                self.server.lock.release()
+                writer = workers.submit(self.approve, target, version)
+                assert writer.result(timeout=5)[0] == 200
+            finally:
+                release.set()
+            status, before, _ = reader.result()
+        assert status == 200 and before['manifest']['fingerprint'] == version
+        assert before['claims'][target]['status'] == 'Unreviewed' and not before['reviews']
+        assert target not in before['historical_claims']
+        assert (
+            next(edge for edge in before['relations'] if edge['id'] == target)['status']
+            == 'Unreviewed'
+        )
+        after = self.request('api/snapshot')[1]
+        assert after['claims'][target]['status'] == 'Accepted' and len(after['reviews']) == 1
+        assert after['manifest']['fingerprint'] != version
+
+    @pytest.mark.parametrize('task', ['snapshot', 'query'])
+    def test_slow_reader_discards_stale_result_after_parallel_note_create(self, task):
+        from knot.interfaces import library_server
+
+        waiting, release = threading.Event(), threading.Event()
+        payload = None
+        target = 'build_snapshot'
+        if task == 'query':
+            target = 'preview'
+            payload = {
+                'query': 'SELECT ?s WHERE {?s ?p ?o}',
+                'expected': self.server.snapshot()['manifest']['fingerprint'],
+            }
+        run = getattr(library_server, target)
+
+        def stalled(*args, **kwargs):
+            result = run(*args, **kwargs)
+            waiting.set()
+            assert release.wait(8)
+            return result
+
+        saved = {
+            'note': 'urn:knot:note:' + str(uuid4()),
+            'format': 'markdown',
+            'body': 'New content',
+        }
+        with (
+            patch.object(library_server, target, stalled),
+            ThreadPoolExecutor(max_workers=2) as workers,
+        ):
+            reader = workers.submit(self.request, 'api/' + task, payload=payload)
+            try:
+                assert waiting.wait(5)
+                assert self.server.lock.acquire(blocking=False), 'Read holds the writer lock'
+                self.server.lock.release()
+                writer = workers.submit(self.request, 'api/create', payload=saved)
+                assert writer.result(timeout=5)[0] == 200
+            finally:
+                release.set()
+            status, result, _ = reader.result()
+        assert status == 409 and 'error' in result
+        assert saved['note'] in self.request('api/snapshot')[1]['notes']
+
+    def test_cache_cannot_hide_changed_evidence_outside_managed_directories(self):
+        from retrieval_fixture import make_fixture
+
+        root = self.root / 'other'
+        make_fixture(root)
+        path = root / 'graph/claims.trig'
+        path.write_text(path.read_text().replace('sources/association.md', 'outside.md'))
+        external = root / 'outside.md'
+        (root / 'sources/association.md').rename(external)
+        with LibraryServer(root) as server:
+            assert not server.snapshot()['manifest']['fingerprint_covers_sources']
+            external.write_bytes(b'Changed')
+            with pytest.raises(ValueError, match='ChangedFile'):
+                server.snapshot()
 
     def test_failed_approval_cannot_leave_an_unwritten_predecessor(self):
         _, first = self.pending_claim('first')
