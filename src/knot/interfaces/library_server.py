@@ -27,7 +27,7 @@ from knot.presentation.markup import render_markup
 from knot.presentation.styles import load_theme, selected_theme
 from knot.reviewing.writer import ApprovalSession
 from knot.shared.datasets import cli_data_root
-from knot.shared.generation import DatasetChanged
+from knot.shared.generation import DatasetChanged, read_generation
 from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
 from knot.writing.notes import NoteExists, StaleRevision, create_note, read_note, save_note
@@ -227,12 +227,14 @@ class LibraryServer(ThreadingHTTPServer):
     def query(self, data: dict[str, Any]) -> dict[str, Any]:
         """Read the same local RDF projection as just query, against the displayed version."""
         _fields(data, {'query', 'expected'})
-        if data['expected'] != input_signature(self.root):
-            raise RequestError(409, 'The dataset changed. Refresh before running this query.')
-        result = preview(self.root, data['query'])
-        if data['expected'] != input_signature(self.root):
-            raise RequestError(409, 'The dataset changed during the query. Refresh and retry.')
-        return result
+        # Matching content hashes alone miss a temporary overlay read by the worker.
+        with read_generation(self.root):
+            if data['expected'] != input_signature(self.root):
+                raise RequestError(409, 'The dataset changed. Refresh before running this query.')
+            result = preview(self.root, data['query'])
+            if data['expected'] != input_signature(self.root):
+                raise RequestError(409, 'The dataset changed during the query. Refresh and retry.')
+            return result
 
     def create(self, data: dict[str, Any]) -> dict[str, Any]:
         _fields(data, {'note', 'body', 'format'}, {'title', 'author', 'navigation'})

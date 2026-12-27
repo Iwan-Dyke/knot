@@ -130,6 +130,32 @@ class TestLibraryServer:
         assert status == 409
         assert 'rows' not in result
 
+    def test_query_rejects_transient_graph_even_when_both_signatures_match(self):
+        from knot.presentation.library_query import preview
+        from knot.presentation.library_snapshot import input_signature
+
+        path = self.root / 'graph/transient.trig'
+        path.parent.mkdir()
+        body = {
+            'query': 'SELECT ?value WHERE {GRAPH <urn:trial> {<urn:test> <urn:reports> ?value}}',
+            'expected': input_signature(self.root),
+        }
+
+        def during_query(root, query):
+            path.write_text('<urn:trial> { <urn:test> <urn:reports> "Temporary" . }')
+            try:
+                result = preview(root, query)
+                assert result['rows'][0][0]['value'] == 'Temporary'
+                return result
+            finally:
+                path.unlink()
+
+        with patch('knot.interfaces.library_server.preview', side_effect=during_query):
+            status, result, _ = self.request('api/query', payload=body)
+        assert input_signature(self.root) == body['expected']
+        assert status == 409
+        assert 'rows' not in result
+
     def test_host_origin_session_and_fetch_metadata_are_checked_before_writes(self, subtests):
         data = {
             'note': 'urn:knot:note:' + str(uuid4()),
