@@ -222,6 +222,56 @@ class TestSync:
         assert target.read_text() == 'Original bytes'
         assert self.git('rev-parse', 'HEAD') == old
 
+    @pytest.mark.parametrize('direction', ['incoming', 'outgoing'])
+    def test_intermediate_rewrite_cannot_be_hidden_by_restoring_bytes(self, direction):
+        name = 'data/reviews/events/original'
+        event = self.root / name
+        event.parent.mkdir(parents=True)
+        event.write_text('Original bytes')
+        self.git('add', name)
+        self.git('commit', '-m', 'Original decision')
+        self.git('push')
+        original = self.git('rev-parse', 'HEAD')
+        if direction == 'incoming':
+            other = self.root.parent / 'other'
+            self.git('clone', '--branch', 'main', str(self.remote), str(other))
+        else:
+            other = self.root
+        (other / name).write_text('Rewritten decision')
+        self.git(
+            '-C',
+            str(other),
+            '-c',
+            'user.name=Test',
+            '-c',
+            'user.email=test@example.invalid',
+            'commit',
+            '-am',
+            'Rewrite',
+        )
+        (other / name).write_text('Original bytes')
+        self.git(
+            '-C',
+            str(other),
+            '-c',
+            'user.name=Test',
+            '-c',
+            'user.email=test@example.invalid',
+            'commit',
+            '-am',
+            'Restore bytes',
+        )
+        if direction == 'incoming':
+            self.git('-C', str(other), 'push')
+            with pytest.raises(ValueError, match='immutable'):
+                refresh(self.root / 'data')
+            assert self.git('rev-parse', 'HEAD') == original
+        else:
+            with pytest.raises(ValueError, match='immutable'):
+                push(self.root / 'data')
+            assert self.git('rev-parse', '@{upstream}') == original
+        assert event.read_text() == 'Original bytes'
+
     def test_new_staging_during_prompt_is_never_committed(self):
         (self.root / 'data/note.txt').write_text('Updated')
 

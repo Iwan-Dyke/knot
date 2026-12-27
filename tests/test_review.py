@@ -51,6 +51,23 @@ class TestReview:
             **kwargs,
         )
 
+    def test_event_identifier_collision_cannot_overwrite_an_original_decision(self, monkeypatch):
+        from uuid import UUID
+
+        first = self.decide('reject')
+        key = first['id'].rsplit(':', 1)[-1]
+        path = self.root / 'reviews/events' / (key + '.trig')
+        before = path.read_bytes()
+        monkeypatch.setattr('knot.reviewing.writer.uuid4', lambda: UUID(key))
+        with pytest.raises(FileExistsError):
+            self.decide('accept')
+        assert path.read_bytes() == before
+        assert list(path.parent.glob('*.trig')) == [path]
+        assert (
+            inspect_assertion(load_store(self.root / 'graph', history=True), self.target)['status']
+            == 'Rejected'
+        )
+
     def test_accept_survives_rebuild_with_single_effective_status(self):
         original = (self.root / 'graph/knowledge.trig').read_bytes()
         self.decide('accept')

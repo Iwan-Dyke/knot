@@ -400,6 +400,30 @@ class TestIdentityIntegrity:
             assert identity_bindings(load_store(peer / 'graph', history=True))
         assert next(iter(snapshot(peer)['claims'].values()))['status'] == 'Accepted'
 
+    @pytest.mark.parametrize('retain_rejected', [False, True])
+    def test_rejected_identity_decision_cannot_authorise_new_acceptance(
+        self, imported, retain_rejected
+    ):
+        from knot.ingestion.identity import verify_identity_changes
+
+        path = imported / 'curation/entities.json'
+        data = json.loads(path.read_bytes())
+        binding = data['bindings'][0]
+        binding.update(status='rejected', reviewer='Synthetic', time='2026-01-01T10:00:00Z')
+        path.write_text(json.dumps(data))
+        migrate(imported)
+        original = load_store(imported / 'graph', history=True)
+        accepted = {**binding, 'status': 'accepted'}
+        if retain_rejected:
+            data['bindings'].append(accepted)
+        else:
+            data['bindings'][0] = accepted
+        path.write_text(json.dumps(data))
+        migrate(imported)
+        incoming = load_store(imported / 'graph', history=True)
+        with pytest.raises(ValueError, match='reviewed binding|rejected identity'):
+            verify_identity_changes(imported, original, incoming)
+
     def test_historical_binding_without_attribution_survives_new_proposals(self, imported):
         from knot.ingestion.identity import verify_identity_changes
 

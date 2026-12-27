@@ -64,6 +64,27 @@ class TestTextClient:
             client.create(tmp_path / 'absent', 'Write', **args)
         assert not (tmp_path / 'absent').exists()
 
+    def test_editor_writes_refuse_unreadable_review_history(self, tmp_path):
+        saved = create_note(tmp_path, 'Original')
+        path = tmp_path / 'reviews/events/bad.trig'
+        path.parent.mkdir(parents=True)
+        path.write_text('<urn:bad> { }')
+        before = (tmp_path / 'notes/registry.json').read_bytes()
+        with pytest.raises(ValueError, match='Invalid review event'):
+            client.save(
+                tmp_path, saved['note'], 'Edit', expected=saved['revision'], agent='Fixture'
+            )
+        with pytest.raises(ValueError, match='Invalid review event'):
+            client.create(
+                tmp_path,
+                'New',
+                note=f'urn:knot:note:{uuid4()}',
+                title=None,
+                format='markdown',
+                agent='Fixture',
+            )
+        assert (tmp_path / 'notes/registry.json').read_bytes() == before
+
     def test_an_invalid_head_is_not_a_concurrent_write(self, tmp_path):
         saved = create_note(tmp_path, 'Original')
         with pytest.raises(ValueError, match='Invalid note revision') as error:

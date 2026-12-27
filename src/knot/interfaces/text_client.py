@@ -20,6 +20,7 @@ from knot.writing.datasets import is_dataset
 from knot.writing.notes import Note, NoteExists, StaleRevision, create_note, read_note, save_note
 
 CONTRACT = 'knot.text/1'
+REVIEW_SAFE_WRITES = True
 ENGINE_DIRECTORY = Path(library_snapshot.__file__).resolve().parent
 WATCH = (
     *DATASET_DIRECTORIES,
@@ -232,7 +233,14 @@ def create(
         raise ValueError('Missing editor input')
     try:
         saved = create_note(
-            root, body, note_id=note, title=title, format=format, agent=agent, reason=reason
+            root,
+            body,
+            note_id=note,
+            title=title,
+            format=format,
+            agent=agent,
+            reason=reason,
+            review_safe=True,
         )
     except NoteExists:
         saved = read_note(root, note)
@@ -263,8 +271,8 @@ def save(
     if read_note(root, note).get('derivation') is not None:
         raise DerivedNote
     try:
-        return save_note(root, note, body, expected=expected, agent=agent, reason=reason)[
-            'revision'
-        ]
+        return save_note(
+            root, note, body, expected=expected, agent=agent, reason=reason, review_safe=True
+        )['revision']
     except StaleRevision:
         raise Conflict(read_note(root, note)) from None

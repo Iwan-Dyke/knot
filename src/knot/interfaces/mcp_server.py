@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+from mcp import types
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
@@ -20,6 +21,7 @@ from knot.retrieval_engine.policy import Policy
 from knot.retrieval_engine.response import _measure, _prune, serialise
 from knot.retrieval_engine.service import retrieve
 from knot.shared.datasets import cli_data_root
+from knot.shared.storage import unique_fields
 
 
 def result_size(result: CallToolResult) -> int:
@@ -388,6 +390,30 @@ def create_server(
     return server
 
 
+def _serve_stdio(server: MCPServer) -> None:
+    """Reject duplicate JSON fields before the SDK collapses them during parsing.
+
+    This process owns the stdio transport. Preserve the SDK's descriptor
+    isolation, message validation, lifecycle and response handling; guard its
+    single raw JSON ingress for the duration of the CLI server only.
+    """
+    adapter = types.jsonrpc_message_adapter
+    parse = adapter.validate_json
+
+    def checked(raw: str | bytes | bytearray, *args: Any, **kwargs: Any) -> Any:
+        try:
+            json.loads(raw, object_pairs_hook=unique_fields)
+        except (ValueError, TypeError) as error:
+            raise ValueError('Invalid or ambiguous JSON-RPC request') from error
+        return parse(raw, *args, **kwargs)
+
+    adapter.validate_json = checked
+    try:
+        server.run(transport='stdio')
+    finally:
+        adapter.validate_json = parse
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('serve', 'sources'), nargs='?', default='serve')
@@ -445,7 +471,7 @@ def main(argv: list[str] | None = None) -> None:
                 allow_write=args.allow_write,
                 allow_review=args.allow_review,
             )
-            server.run(transport='stdio')
+            _serve_stdio(server)
     except RuntimeError as error:
         parser.exit(1, f'{error}\n')
     except (ValueError, OSError, KeyError, TypeError):

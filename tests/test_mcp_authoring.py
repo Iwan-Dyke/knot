@@ -34,6 +34,110 @@ class TestMCPAuthoring:
             create_server(tmp_path, AccessScope.all(), allow_review=True)
 
     @pytest.mark.asyncio
+    async def test_duplicate_review_action_is_refused_before_sdk_parsing(self, tmp_path):
+        import asyncio
+        import sys
+
+        from mcp.types import LATEST_PROTOCOL_VERSION
+        from pyoxigraph import NamedNode
+
+        from knot.graph.query import load_store
+        from knot.graph.rdf import META, RDF_TYPE, VOCAB
+        from knot.reviewing.state import inspect_assertion
+        from knot.writing.examples import build_examples
+
+        build_examples(tmp_path)
+        store = load_store(tmp_path / 'graph', history=True)
+        detail = next(
+            claim
+            for row in store.quads_for_pattern(
+                None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
+            )
+            if (claim := inspect_assertion(store, row.subject.value))['status'] == 'Unreviewed'
+        )
+        event_dir = tmp_path / 'reviews/events'
+        before = {p.name: p.read_bytes() for p in event_dir.glob('*.trig')}
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            '-m',
+            'knot.mcp_server',
+            '--data-root',
+            str(tmp_path),
+            '--allow-all',
+            '--allow-write',
+            '--allow-review',
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+
+            async def send(value):
+                proc.stdin.write((value + '\n').encode())
+                await proc.stdin.drain()
+
+            async def result(message_id):
+                while True:
+                    line = await asyncio.wait_for(proc.stdout.readline(), timeout=10)
+                    assert line, 'stdio server exited unexpectedly'
+                    item = json.loads(line)
+                    if item.get('id') == message_id:
+                        return item
+
+            await send(
+                json.dumps(
+                    {
+                        'jsonrpc': '2.0',
+                        'id': 1,
+                        'method': 'initialize',
+                        'params': {
+                            'protocolVersion': LATEST_PROTOCOL_VERSION,
+                            'capabilities': {},
+                            'clientInfo': {'name': 'fixture', 'version': '1'},
+                        },
+                    }
+                )
+            )
+            assert 'result' in await result(1)
+            await send(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/initialized'}))
+            request = json.dumps(
+                {
+                    'jsonrpc': '2.0',
+                    'id': 2,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'knot_review_decide',
+                        'arguments': {
+                            'assertion': detail['id'],
+                            'expected': detail['latest_event'],
+                            'action': 'accept',
+                            'reviewer': 'Fixture',
+                            'reason': 'Test duplicate field',
+                        },
+                    },
+                }
+            )
+            await send(
+                request.replace('"action": "accept"', '"action": "reject", "action": "accept"')
+            )
+            await send(json.dumps({'jsonrpc': '2.0', 'id': 3, 'method': 'ping'}))
+            assert 'result' in await result(3)
+            assert {p.name: p.read_bytes() for p in event_dir.glob('*.trig')} == before
+            # The same unambiguous request must still work, proving the check
+            # did not simply disable the review tool or break the transport.
+            await send(
+                request.replace('"id": 2', '"id": 4', 1).replace(
+                    '"action": "accept"', '"action": "reject"'
+                )
+            )
+            reply = await result(4)
+            assert not reply['result'].get('isError', False)
+            assert len(list(event_dir.glob('*.trig'))) == len(before) + 1
+        finally:
+            proc.stdin.close()
+            await asyncio.wait_for(proc.wait(), timeout=10)
+
+    @pytest.mark.asyncio
     async def test_create_read_update_and_retry_over_real_stdio(self, tmp_path):
         project = Path.cwd()
         target = StdioServerParameters(

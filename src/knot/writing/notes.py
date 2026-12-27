@@ -6,7 +6,7 @@ import fcntl
 import json
 import re
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, NewType, NotRequired, TypedDict, cast, overload
@@ -393,11 +393,25 @@ def verify_note_lineage(base: Path, candidate: Path) -> list[NoteRevision[None]]
 
 
 @contextmanager
-def _writer(root: Path) -> Iterator[None]:
-    _path(root, 'notes').mkdir(parents=True, exist_ok=True)
-    with dataset_lock(root), _path(root, 'notes/.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+def _writer(root: Path, *, review_safe: bool = False) -> Iterator[None]:
+    if not review_safe:
+        _path(root, 'notes').mkdir(parents=True, exist_ok=True)
+    with dataset_lock(root), ExitStack() as stack:
+        if review_safe:
+            from knot.graph.assertions import GraphInputs
+
+            # Hold the review lock across replay and note publication. This
+            # excludes cooperating review writers while the shared dataset lock
+            # excludes refresh and identity transactions. Concurrent readers
+            # still detect note changes through their own generation checks.
+            _path(root, 'reviews').mkdir(parents=True, exist_ok=True)
+            review_lock = stack.enter_context(_path(root, 'reviews/.lock').open('a'))
+            fcntl.flock(review_lock, fcntl.LOCK_SH)
+            GraphInputs.resolve(root / 'graph').load(history=True)
+        _path(root, 'notes').mkdir(parents=True, exist_ok=True)
+        with _path(root, 'notes/.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
 
 def _preserve(root: Path, relative: str, content: bytes) -> None:
@@ -502,6 +516,7 @@ def create_note(
     derivation: dict[str, Any] | None = None,
     navigation: dict[str, Any] | None = None,
     note_id: str | None = None,
+    review_safe: bool = False,
 ) -> Note:
     """Create an independent note and its first immutable revision."""
     content = _body(body)
@@ -520,7 +535,7 @@ def create_note(
 
         validate_sources(root, derivation['sources'])
     root = Path(root).resolve()
-    with _writer(root):
+    with _writer(root, review_safe=review_safe):
         registry = _registry(root)
         note = note_id or NOTE + str(uuid4())
         if note in registry['notes']:
@@ -596,6 +611,7 @@ def save_note(
     kind: str | None | _Keep = KEEP,
     derivation: dict[str, Any] | None | _Keep = KEEP,
     navigation: dict[str, Any] | None | _Keep = KEEP,
+    review_safe: bool = False,
 ) -> Note:
     """Save against an expected head; omitted state is preserved, None clears it.
 
@@ -606,7 +622,7 @@ def save_note(
     _note_id(note)
     _revision_hash(expected)
     root = Path(root).resolve()
-    with _writer(root):
+    with _writer(root, review_safe=review_safe):
         registry = _registry(root)
         previous = _history(root, note, registry)[-1]
         if previous['revision'] != expected:

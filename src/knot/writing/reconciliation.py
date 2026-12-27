@@ -315,6 +315,10 @@ def reconcile(
     bases = git('merge-base', '--all', *parents).splitlines()
     if len(bases) != 1 or bases[0] in parents:
         raise ValueError('Reconciliation requires divergent commits with one common ancestor')
+    from knot.writing.sync import protect_commits
+
+    for parent in parents:
+        protect_commits(git, prefix, bases[0], parent)
     base = git.tree(bases[0])
     left, right = (_changes(base, git.tree(tip), prefix) for tip in parents)
     primary = parents[1]

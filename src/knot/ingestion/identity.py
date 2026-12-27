@@ -8,7 +8,7 @@ from typing import Any
 
 from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
-from knot.graph.rdf import META, VOCAB, Dataset, term_value
+from knot.graph.rdf import META, VOCAB, Dataset, one, term_value, values
 from knot.ingestion.migrate import _add_bindings, _report, curation_directory, proposal_id
 from knot.shared.storage import digest, managed_path, unique_fields
 
@@ -50,6 +50,40 @@ def verify_identity_changes(root: Path, original: Store, incoming: Store) -> Non
     before, after = proposals(original), proposals(incoming)
     if before == after:
         return
+    # A decision is immutable even though the catalogue itself is regenerated.
+    # Pending proposals may become decided, but an accepted/rejected binding
+    # cannot disappear or have its recorded decision rewritten on refresh.
+    decided = {
+        field.subject
+        for field in before
+        if field.predicate == NamedNode(VOCAB + 'reviewStatus')
+        and field.object in (NamedNode(VOCAB + 'Accepted'), NamedNode(VOCAB + 'Rejected'))
+    }
+    if not {field for field in before if field.subject in decided} <= after:
+        raise ValueError('Incoming identity catalogue would rewrite a reviewed binding')
+
+    # Re-publishing the same reviewer and timestamp cannot convert a rejection
+    # into acceptance for the same source-scoped mention and destination.
+    def decision_key(store: Store, subject: str) -> tuple[str, ...] | None:
+        fields = ('sourceEntity', 'entity', 'reviewer', 'time')
+        if any(len(values(store, subject, VOCAB + key)) != 1 for key in fields):
+            return None
+        return tuple(one(store, subject, VOCAB + key).value for key in fields)
+
+    rejected = {
+        key
+        for item in decided
+        if one(original, item.value, VOCAB + 'reviewStatus').value == VOCAB + 'Rejected'
+        and (key := decision_key(original, item.value)) is not None
+    }
+    for field in after:
+        if (
+            field.predicate == NamedNode(VOCAB + 'reviewStatus')
+            and field.object == NamedNode(VOCAB + 'Accepted')
+            and field.subject not in decided
+            and decision_key(incoming, field.subject.value) in rejected
+        ):
+            raise ValueError('A rejected identity decision cannot authorise acceptance')
     _, data = catalogue(root)
     dataset = Dataset()
     _add_bindings(dataset, data['bindings'])

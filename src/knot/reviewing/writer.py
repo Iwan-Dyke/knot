@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import os
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -26,7 +28,6 @@ from knot.graph.rdf import (
     one,
     term_value,
     values,
-    write_bytes,
 )
 from knot.reviewing.state import EVENTS as EVENTS
 from knot.reviewing.state import ReviewEvent, replay_reviews, review_frontier
@@ -38,6 +39,37 @@ from knot.reviewing.state import set_value as set_value
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import digest, managed_path, unique_fields
+
+
+def _sync_directory(path: Path) -> None:
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def write_bytes(path: Path, content: bytes) -> None:
+    """Durably publish one immutable event without replacing an existing file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _sync_directory(path.parent.parent)
+    # Stage in the excluded runtime directory. A crash leaves no incomplete
+    # authoritative event and a Git push cannot carry a stray staging file.
+    root = path.parents[2]
+    staging = managed_path(root, '.local-runtime')
+    staging.mkdir(mode=0o700, exist_ok=True)
+    _sync_directory(root)
+    with tempfile.NamedTemporaryFile(dir=staging, prefix='review-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.link(temporary, path)
+            _sync_directory(path.parent)
+        finally:
+            temporary.unlink(missing_ok=True)
+            _sync_directory(staging)
 
 
 class ApprovalSession:

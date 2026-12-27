@@ -56,19 +56,42 @@ def _clean(git: Git) -> None:
         )
 
 
+_IMMUTABLE = (
+    'reviews/events/',
+    'reviews/joins/',
+    'reviews/identities/',
+    'reviews/explanations/',
+    'migration/text/',
+    'notes/revisions/',
+    'sources/',
+)
+
+
+def protect_commits(git: Git, prefix: str, base: str, tip: str) -> None:
+    """Reject rewriting immutable paths on every new commit-parent edge.
+
+    A final tree comparison alone misses temporary deletions and rewrites.
+    Inspect all parents, including the second parent of a merge.
+    """
+    paths = [':(top,literal)' + prefix + name.rstrip('/') for name in _IMMUTABLE]
+    for line in git('rev-list', '--parents', f'{base}..{tip}').splitlines():
+        commit, *parents = line.split()
+        for parent in parents:
+            changed = git(
+                'diff', '--no-renames', '--name-status', '-z', parent, commit, '--', *paths
+            )
+            fields = iter(changed.split('\0')[:-1])
+            for status, path in zip(fields, fields, strict=True):
+                if status != 'A':
+                    raise ValueError(f'Commit {commit} would replace immutable history at {path!r}')
+
+
 def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
     """Only a fast-forward can update this checkout without explicit reconciliation."""
     if git('rev-list', '--max-count=1', f'{upstream}..{local}'):
         return
-    immutable = (
-        'reviews/events/',
-        'reviews/joins/',
-        'reviews/identities/',
-        'reviews/explanations/',
-        'migration/text/',
-        'notes/revisions/',
-        'sources/',
-    )
+    immutable = _IMMUTABLE
+    protect_commits(git, prefix, local, upstream)
     changed = git(
         'diff',
         '--no-relative',
@@ -243,6 +266,8 @@ def push(data_root: str | Path) -> None:
         return
     try:
         # A writer advancing the local branch after confirmation stays local.
+        if tracking:
+            protect_commits(git, prefix, git('rev-parse', '@{upstream}'), tip)
         git('push', '--', remote, f'{tip}:{destination}')
     except ValueError as exc:
         raise ValueError(
