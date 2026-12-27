@@ -37,6 +37,26 @@ only reads the current snapshot. Check **History** before making another
 decision. For corrections to decided claims, added evidence or a new record
 identifier, use the existing CLI workflow below.
 
+### Interrupted identity review
+
+If KNOT reports an incomplete identity publication, let any active writer
+finish. If it stopped, preserve the dataset including `.local-runtime/` and
+run `knot dataset recover-identities PATH` with its explicit directory. This
+owner command neither changes the selected dataset nor creates a decision.
+
+The review event is the commit point. Before it exists, recovery restores
+the previous catalogue, graph, conversion ledger and report. After it exists,
+recovery checks the exact event and outputs and keeps the original decision.
+Repeat the command after an interruption. If an external edit or damaged
+journal prevents recovery, keep the files and reconcile with your backup.
+Do not delete the journal, rerun migration or repeat the review to clear it.
+Inspect History before deciding whether a review still needs attention.
+
+The temporary journal includes private pre-publication data. Keep it local.
+This protocol requires a single Linux filesystem supporting file locks,
+atomic replacement, hard links and directory sync. Readers, including MCP,
+never perform recovery.
+
 When the dataset already has generated organisation files, an identity approval,
 claim rejection or claim correction refreshes inferred types and themes using
 the existing organiser. If the organiser detects a conflict, the review stays

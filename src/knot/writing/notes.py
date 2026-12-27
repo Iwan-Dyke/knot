@@ -16,6 +16,7 @@ from pyoxigraph import BlankNode, NamedNode, Store, Triple
 
 from knot.evidence.pins import NATIVE_REVISION
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, Dataset, write_bytes
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, digest, managed_path
 
 type _Entities = list[str] | tuple[str, ...] | set[str] | frozenset[str]
@@ -347,7 +348,7 @@ def _history(root: str | Path, note: str, registry: _Registry) -> list[Note]:
 @contextmanager
 def _writer(root: Path) -> Iterator[None]:
     _path(root, 'notes').mkdir(parents=True, exist_ok=True)
-    with _path(root, 'notes/.lock').open('a') as lock:
+    with dataset_lock(root), _path(root, 'notes/.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 

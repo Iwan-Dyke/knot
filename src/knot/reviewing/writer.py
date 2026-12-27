@@ -36,6 +36,7 @@ from knot.reviewing.state import inspect_assertion as inspect_assertion
 from knot.reviewing.state import read_events as read_events
 from knot.reviewing.state import set_value as set_value
 from knot.shared.datasets import cli_data_root
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import digest, managed_path
 
 
@@ -227,7 +228,7 @@ def decide(
         )
     directory = managed_path(root, 'reviews/events')
     directory.mkdir(parents=True, exist_ok=True)
-    with managed_path(root, 'reviews/.lock').open('a') as lock:
+    with dataset_lock(root), managed_path(root, 'reviews/.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if session is not None and session.store is not None:
             store, previous = session.store, session.previous

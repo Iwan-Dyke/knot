@@ -23,6 +23,7 @@ from knot.graph.rdf import (
     values,
 )
 from knot.reviewing.state import read_events, replay_reviews
+from knot.shared.publication import require_published
 from knot.shared.storage import managed_path
 from knot.writing.notes import REVISION
 
@@ -45,6 +46,7 @@ class GraphAudit:
 
 
 def audit_graph(root: Path, counts: Counts, report: Reporter) -> GraphAudit:
+    require_published(root)
     store = Store()
     for path in sorted(managed_path(root, 'graph').glob('*.trig')):
         try:

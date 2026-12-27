@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +20,7 @@ from knot.graph.rdf import VOCAB, write_bytes
 from knot.ingestion.migrate import migrate
 from knot.interfaces.library_review import ReviewConflict, review
 from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
+from knot.reviewing.publication import recover_identity
 from knot.reviewing.state import fingerprint
 from knot.writing.notes import create_note, read_note
 
@@ -329,12 +333,16 @@ class TestIdentityIntegrity:
     def test_identity_write_failure_rolls_back_each_owned_file(self, imported, monkeypatch):
         before = snapshot(imported)
 
-        def fail_event(path: Path, data: bytes) -> None:
+        from knot.reviewing import publication
+
+        write = publication._write
+
+        def fail_event(root: Path, path: Path, data: bytes, *, create: bool = False) -> None:
             if path.parent.name == 'identities':
                 raise OSError('Test disk error')
-            write_bytes(path, data)
+            write(root, path, data, create=create)
 
-        monkeypatch.setattr('knot.reviewing.identities.write_bytes', fail_event)
+        monkeypatch.setattr(publication, '_write', fail_event)
         with pytest.raises(OSError, match='disk error'):
             review(imported, before, request(before, 'identity'))
         assert input_signature(imported) == before['manifest']['fingerprint']
@@ -390,3 +398,109 @@ class TestIdentityIntegrity:
         path.write_text(json.dumps(record))
         with pytest.raises(ValueError, match='Identity review no longer matches'):
             snapshot(imported)
+
+
+def interrupt(root: Path, boundary: str, *, rollback: bool = False) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            '-m',
+            'support.identity_crash',
+            str(root),
+            boundary,
+            *(['rollback'] if rollback else []),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        env={
+            **os.environ,
+            'PYTHONPATH': os.pathsep.join(
+                [str(Path(__file__).parent), str(Path(__file__).parents[1] / 'src')]
+            ),
+        },
+    )
+    assert result.returncode == 73, result.stderr
+
+
+class TestRecoverIdentity:
+    @pytest.mark.parametrize(
+        'boundary',
+        [
+            'identity.json',
+            'entities.json',
+            'knowledge.trig',
+            'conversion.json',
+            'REPORT.md',
+            'event',
+            'cleanup',
+        ],
+    )
+    def test_process_death_on_each_publication_boundary(self, imported, boundary):
+        baseline = input_signature(imported)
+        interrupt(imported, boundary)
+        if boundary != 'cleanup':
+            with pytest.raises(ValueError, match='recover-identities'):
+                load_store(imported / 'graph')
+            with pytest.raises(ValueError, match='recover-identities'):
+                snapshot(imported)
+            assert (imported / '.local-runtime/identity.json').is_file()
+        state = recover_identity(imported)
+        assert recover_identity(imported) == 'clean'
+        after = snapshot(imported)
+        if boundary in {'event', 'cleanup'}:
+            assert state == ('committed' if boundary == 'event' else 'clean')
+            assert identity_bindings(load_store(imported / 'graph'))
+            assert len(after['identity_reviews']) == 1
+            assert after['identity_reviews'][0]['reason'] == 'Confirmed exact source.'
+        else:
+            assert state == 'rolled-back'
+            assert not after.get('identity_reviews')
+            assert input_signature(imported) == baseline
+            assert not identity_bindings(load_store(imported / 'graph'))
+            assert review(imported, after, request(after, 'identity'))['action'] == 'accept'
+
+    @pytest.mark.parametrize(
+        'file', ['REPORT.md', 'conversion.json', 'knowledge.trig', 'entities.json']
+    )
+    def test_interrupted_rollback_is_itself_recoverable(self, imported, file):
+        baseline = input_signature(imported)
+        interrupt(imported, 'REPORT.md')
+        interrupt(imported, file, rollback=True)
+        assert recover_identity(imported) == 'rolled-back'
+        assert input_signature(imported) == baseline
+
+    def test_unexpected_contents_stop_recovery_before_any_rollback(self, imported):
+        interrupt(imported, 'REPORT.md')
+        graph = imported / 'graph/knowledge.trig'
+        graph.write_bytes(graph.read_bytes() + b'# External edit\n')
+        paths = list(imported.rglob('*'))
+        before = {p: p.read_bytes() for p in paths if p.is_file()}
+        with pytest.raises(ValueError, match='changed'):
+            recover_identity(imported)
+        assert all(p.read_bytes() == data for p, data in before.items())
+
+    def test_damaged_journal_or_event_is_never_replayed(self, imported):
+        interrupt(imported, 'event')
+        journal = imported / '.local-runtime/identity.json'
+        original = journal.read_bytes()
+        journal.write_bytes(original[:-1])
+        with pytest.raises(ValueError, match='Invalid identity recovery journal'):
+            recover_identity(imported)
+        journal.write_bytes(original)
+        record = next((imported / 'reviews/identities').glob('viewer-*.json'))
+        record.write_bytes(record.read_bytes() + b' ')
+        with pytest.raises(ValueError, match='event changed'):
+            recover_identity(imported)
+        assert journal.is_file()
+
+    def test_owner_recovers_an_explicit_path_without_selecting_it(self, imported, capsys):
+        from knot.interfaces.dataset_cli import main
+        from knot.shared.datasets import read_config
+
+        before = read_config()
+        interrupt(imported, 'entities.json')
+        main(['recover-identities', str(imported)])
+        assert json.loads(capsys.readouterr().out) == {'identity_publication': 'rolled-back'}
+        assert read_config() == before
+        assert not identity_bindings(load_store(imported / 'graph'))

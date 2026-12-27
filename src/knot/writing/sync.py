@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Protocol
 
+from knot.shared.publication import require_published
 from knot.shared.storage import validate_dataset_paths
 from knot.writing.datasets import TRANSIENTS, is_dataset
 
@@ -17,6 +18,7 @@ class _Git(Protocol):
 
 def _repository(data_root: str | Path) -> tuple[_Git, str, str, str, bool]:
     data_root = validate_dataset_paths(data_root)
+    require_published(data_root)
 
     def git(*args: str, input: str | None = None) -> str:
         result = subprocess.run(

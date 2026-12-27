@@ -12,6 +12,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Concatenate
 
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import managed_path
 
 
@@ -89,6 +90,10 @@ def consistent_read[**P, T](
         active = _active.get()
         if active is not None and active.root == base:
             return operation(base, *args, **kwargs)
+        with dataset_lock(base):
+            return run(base, *args, **kwargs)
+
+    def run(base: Path, *args: P.args, **kwargs: P.kwargs) -> T:
         read = _Read(base)
         # The registry is a single atomic commit point. A grant for archive
         # evidence alone must not cause any native revision input to be read.

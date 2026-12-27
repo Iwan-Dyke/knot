@@ -19,8 +19,17 @@ def main(argv: list[str] | None = None) -> None:
     cloning.add_argument('url')
     cloning.add_argument('path', type=Path, nargs='?')
     commands.add_parser('show')
+    recovery = commands.add_parser(
+        'recover-identities', help='Finish or undo an interrupted identity publication'
+    )
+    recovery.add_argument('path', type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.command == 'recover-identities':
+            from knot.reviewing.publication import recover_identity
+
+            print(json.dumps({'identity_publication': recover_identity(args.path.expanduser())}))
+            return
         if args.command == 'show':
             root = resolve_data_root()
         else:

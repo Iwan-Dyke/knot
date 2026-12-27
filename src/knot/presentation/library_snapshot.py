@@ -34,6 +34,7 @@ from knot.presentation.relationship_labels import (
 from knot.retrieval_engine.context import _labels
 from knot.reviewing.identities import history as identity_history
 from knot.reviewing.state import ReviewEvent, read_events
+from knot.shared.publication import require_published
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
 from knot.writing.graph_priorities import GraphPriorities, graph_priorities
@@ -69,6 +70,7 @@ def _fingerprints(folder: int, parts: tuple[str, ...]) -> Iterable[tuple[tuple[s
 
 def _input_files(root: str | Path) -> list[tuple[str, str]]:
     root = Path(root).resolve()
+    require_published(root)
     files = []
     for directory in DATASET_DIRECTORIES:
         path = managed_path(root, directory)

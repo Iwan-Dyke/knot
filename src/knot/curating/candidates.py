@@ -27,6 +27,7 @@ from knot.graph.rdf import (
 )
 from knot.reviewing.state import apply_reviews
 from knot.shared.datasets import cli_data_root
+from knot.shared.publication import dataset_lock
 from knot.writing.notes import REVISION
 
 
@@ -297,7 +298,7 @@ def publish_candidate(root: str | Path, candidate: dict[str, Any]) -> dict[str, 
     path = _safe_path(root, 'graph/additions.trig')
     lock_path = _safe_path(root, 'reviews/.lock')
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open('a') as lock:
+    with dataset_lock(root), lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         prepared = prepare_candidate(root, candidate)
         if not prepared['already_published']:

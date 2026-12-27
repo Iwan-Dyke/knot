@@ -10,6 +10,7 @@ from pyoxigraph import NamedNode, Quad, RdfFormat, Store
 
 from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, one, term_value
 from knot.reviewing.state import ReviewEvent, read_events, remove_inactive, replay_reviews
+from knot.shared.publication import require_published
 from knot.shared.storage import managed_path
 
 
@@ -67,12 +68,14 @@ class GraphInputs:
     def load(
         self, *, history: bool = False, review_events: list[ReviewEvent] | None = None
     ) -> Store:
+        require_published(self.root)
         store = Store()
         for file in self.files:
             path = managed_path(self.root, file.relative_to(self.root))
             store.load(path=path, format=RdfFormat.TRIG)
         events = read_events(self.root) if review_events is None else review_events
         replay_reviews(store, events, history=history)
+        require_published(self.root)
         # Fingerprints and corrections must see the original endpoints.
         return store if history else apply_identities(store)
 

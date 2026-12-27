@@ -29,6 +29,7 @@ from knot.graph.rdf import (
 from knot.ingestion.frameworks import build_frameworks
 from knot.ingestion.inventory import Inventory, verify_sources
 from knot.shared.datasets import cli_data_root
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, digest, managed_path
 from knot.shared.text import extract_text, segment_text
 
@@ -285,6 +286,11 @@ def curation_directory(root: Path) -> Path:
 
 def migrate(root: str | Path) -> dict[str, Any]:
     root = Path(root).resolve()
+    with dataset_lock(root, exclusive=True):
+        return _migrate(root)
+
+
+def _migrate(root: Path) -> dict[str, Any]:
     curation = curation_directory(root)
     inventory = json.loads(managed_path(root, 'migration/inventory.json').read_text())
     if inventory['summary']['errors']:

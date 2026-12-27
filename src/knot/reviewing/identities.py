@@ -14,9 +14,11 @@ from pyoxigraph import NamedNode
 
 from knot.evidence.reader import EvidenceReader
 from knot.graph.query import identity_bindings, load_store
-from knot.graph.rdf import BASE, DERIVED, RDF_TYPE, VOCAB, one, values, write_bytes
+from knot.graph.rdf import BASE, DERIVED, RDF_TYPE, VOCAB, one, values
 from knot.ingestion.identity import binding_outputs, catalogue, json_bytes
 from knot.ingestion.migrate import proposal_id, source_entity
+from knot.reviewing.publication import publish_identity
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import managed_path
 
 type Record = dict[str, Any]
@@ -64,31 +66,6 @@ def _evidence(root: Path, binding: Record, entity: str | None) -> list[Record]:
     return [pins[key] for key in sorted(pins)]
 
 
-def _publish(
-    changes: dict[Path, bytes], record: Path, event: Record, check_current: Callable[[], None]
-) -> None:
-    # Each file is replaced atomically. On I/O failure, restore our own writes,
-    # never a file another process changed. A crash still needs reconciliation.
-    before = {path: path.read_bytes() for path in changes}
-    check_current()
-    written = []
-    try:
-        for path, content in changes.items():
-            if before[path] != content:
-                if path.read_bytes() != before[path]:
-                    raise ValueError(
-                        'The import changed during publication. Refresh and review again.'
-                    )
-                write_bytes(path, content)
-                written.append(path)
-        write_bytes(record, json_bytes(event))
-    except (ValueError, OSError):
-        for path in reversed(written):
-            if path.read_bytes() == changes[path]:
-                write_bytes(path, before[path])
-        raise
-
-
 def decide_identity(
     root: Path,
     target: str,
@@ -106,7 +83,7 @@ def decide_identity(
         raise ValueError('Only a correction requires a different entity')
     root = root.resolve()
     managed_path(root, 'reviews').mkdir(exist_ok=True)
-    with managed_path(root, 'reviews/.lock').open('a') as lock:
+    with dataset_lock(root, exclusive=True), managed_path(root, 'reviews/.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         check_current()
         path, data = catalogue(root)
@@ -149,8 +126,7 @@ def decide_identity(
             'proposal': proposal_id(after),
             'evidence': pins,
         }
-        record = managed_path(root, 'reviews/identities/viewer-' + key + '.json')
-        _publish(changes, record, event, check_current)
+        publish_identity(root, changes, key, json_bytes(event), check_current)
         return {'id': event['id'], 'action': action, 'proposal': event['proposal']}
 
 
