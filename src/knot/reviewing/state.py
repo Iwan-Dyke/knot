@@ -120,20 +120,25 @@ def replay_reviews(store: Store, events: list[ReviewEvent], *, history: bool) ->
         else:
             raise ValueError(f'Unknown review action: {event["action"]}')
     if not history:
-        targets = [
-            term_value(q.subject)
-            for q in store.quads_for_pattern(
-                None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
-            )
-        ]
-        for target in targets:
-            if (
-                one(store, target, VOCAB + 'reviewStatus').value == VOCAB + 'Rejected'
-                or one(store, target, VOCAB + 'lifecycle').value != VOCAB + 'Active'
-            ):
-                for quad in list(store.quads_for_pattern(None, None, None, NamedNode(target))):
-                    store.remove(quad)
+        remove_inactive(store)
     return store
+
+
+def remove_inactive(store: Store) -> None:
+    """Keep historical metadata, but hide rejected and superseded domain triples."""
+    targets = [
+        term_value(q.subject)
+        for q in store.quads_for_pattern(
+            None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
+        )
+    ]
+    for target in targets:
+        if (
+            one(store, target, VOCAB + 'reviewStatus').value == VOCAB + 'Rejected'
+            or one(store, target, VOCAB + 'lifecycle').value != VOCAB + 'Active'
+        ):
+            for quad in list(store.quads_for_pattern(None, None, None, NamedNode(target))):
+                store.remove(quad)
 
 
 def inspect_assertion(store: Store, target: str) -> dict[str, Any]:

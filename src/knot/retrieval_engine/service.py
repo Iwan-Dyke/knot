@@ -28,12 +28,14 @@ from knot.retrieval_engine.response import _prune as _prune
 from knot.retrieval_engine.response import _quotation as _quotation
 from knot.retrieval_engine.response import _resize as _resize
 from knot.retrieval_engine.response import serialise as serialise
+from knot.shared.generation import consistent_read
 
 if TYPE_CHECKING:
     from knot.interfaces.access import AccessScope
     from knot.retrieval_engine.search import Limits
 
 
+@consistent_read
 def retrieve(
     root: str | Path,
     seed: str | None = None,

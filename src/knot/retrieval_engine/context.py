@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, TypedDict
 from pyoxigraph import Store
 
 from knot.curating.entity_labels import apply_entity_labels
+from knot.graph.assertions import GraphInputs
 from knot.graph.knowledge import Record, entries
-from knot.graph.query import load_store
 from knot.graph.rdf import LABEL, values
+from knot.shared.generation import consistent_read
 
 if TYPE_CHECKING:
     from knot.interfaces.access import AccessScope
@@ -44,6 +45,7 @@ def _labels(store: Store, records: list[Record]) -> Labels:
     return labels
 
 
+@consistent_read
 def lookup(
     root: str | Path, text: str, *, limit: int = 10, scope: AccessScope | None = None
 ) -> Lookup:
@@ -51,7 +53,7 @@ def lookup(
     if not text.strip() or type(limit) is not int or limit < 1:
         raise ValueError('Supply nonempty seed text and a positive candidate limit')
     if scope is None:
-        store = load_store(Path(root) / 'graph', include_notes=False, allow_empty=True)
+        store = GraphInputs.resolve(Path(root) / 'graph').load()
         labels = _labels(store, entries(store))
         from knot.writing.sources import add_note_sources
 
@@ -74,6 +76,7 @@ def lookup(
     return {'candidates': candidates[:limit], 'truncated': len(candidates) > limit}
 
 
+@consistent_read
 def _prepare(
     root: str | Path, *, scope: AccessScope | None = None, note_revision: str | None = None
 ) -> Prepared:
@@ -84,10 +87,9 @@ def _prepare(
     scope = curated_scope(root, scope)
     # Owner graph projection reads all history. Retrieval first scopes ordinary
     # evidence, then adapts only permitted native revisions without denied reads.
-    store = load_store(root / 'graph', include_notes=False, allow_empty=True)
+    store, original = GraphInputs.resolve(root / 'graph').projections()
     records = entries(store)
     labels = _labels(store, records)
-    original = load_store(root / 'graph', history=True, include_notes=False, allow_empty=True)
     prepared = (
         (store, original, records, labels)
         if scope is None

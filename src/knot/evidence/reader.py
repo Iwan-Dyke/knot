@@ -9,6 +9,7 @@ from pyoxigraph import NamedNode, Store
 
 from knot.evidence.pins import NATIVE_REVISION, Citation, PinVerifier
 from knot.graph.rdf import META, RDF_TYPE, VOCAB, one, term_value, values
+from knot.shared.generation import observe
 from knot.shared.storage import digest, managed_path
 
 
@@ -36,6 +37,7 @@ class EvidenceReader:
     def read(self, path: str, expected: str | None) -> bytes:
         try:
             resolved = managed_path(self.root, path)
+            observe(resolved)
         except ValueError as error:
             raise ValueError('UnsafePath') from error
         try:
@@ -57,6 +59,7 @@ class EvidenceReader:
         path = paths[0].value if paths else snapshot
         try:
             resolved = managed_path(self.root, path)
+            observe(resolved)
         except ValueError as error:
             raise ValueError('UnsafePath') from error
         try:

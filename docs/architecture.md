@@ -59,6 +59,15 @@ cannot fetch additional note heads or widen a grant. The owner curation adapter
 can add a specific revision before checking its pins. The old retrieval reader
 name remains an alias for existing callers.
 
+Retrieval loads the assertion files and replays the predecessor chain once.
+It copies that history in memory, removes inactive triples from the copy and
+then resolves accepted identities. A request checks mutable graph, review,
+ledger and overlay inputs before and after resolution, including late reads by
+ranking or discovery. Registry and selected file versions detect publication
+during the read. Immutable bodies and manifests still require their recorded
+hashes. A changed generation raises `DatasetChanged` and callers must retry the
+whole request. The check never walks denied note histories or source trees.
+
 ### Workflow boundaries
 
 `interfaces/console.py` owns terminal prompts. `authoring_cli.py` and `curation_cli.py`

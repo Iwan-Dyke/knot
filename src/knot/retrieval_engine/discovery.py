@@ -21,6 +21,7 @@ from knot.retrieval_engine.ranking import Score
 from knot.retrieval_engine.response import Envelope, _envelope, _measure
 from knot.retrieval_engine.search import Limits, _failure, _omit, _retrieve_ranked, _text_candidates
 from knot.retrieval_engine.selection import QUALIFICATION, Package, _select
+from knot.shared.generation import consistent_read
 from knot.shared.storage import digest
 
 if TYPE_CHECKING:
@@ -339,6 +340,7 @@ def _fit_candidates(
     return result
 
 
+@consistent_read
 def discover(
     root: str | Path,
     question: str,
@@ -411,6 +413,7 @@ def discover(
     return _fit_candidates(result, discovery, limit, max_chars)
 
 
+@consistent_read
 def gather(
     root: str | Path,
     subjects: list[str] | tuple[str, ...],

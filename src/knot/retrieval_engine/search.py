@@ -42,6 +42,7 @@ from knot.retrieval_engine.sections import (
 from knot.retrieval_engine.sections import _sections as _sections
 from knot.retrieval_engine.selection import QUALIFICATION, Package, _select
 from knot.retrieval_engine.source_selection import SourceUnit
+from knot.shared.generation import consistent_read
 from knot.shared.storage import digest
 from knot.shared.vocabulary import local_name
 
@@ -363,6 +364,7 @@ def _text_candidates(
     return _score_text_sections(search, sections, alias_terms, seed_spans, requested_unit)
 
 
+@consistent_read
 def retrieve_ranked(
     root: str | Path,
     seed: str | None,

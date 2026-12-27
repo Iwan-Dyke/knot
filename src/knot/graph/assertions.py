@@ -9,7 +9,7 @@ from typing import cast
 from pyoxigraph import NamedNode, Quad, RdfFormat, Store
 
 from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, one, term_value
-from knot.reviewing.state import ReviewEvent, read_events, replay_reviews
+from knot.reviewing.state import ReviewEvent, read_events, remove_inactive, replay_reviews
 from knot.shared.storage import managed_path
 
 
@@ -75,3 +75,11 @@ class GraphInputs:
         replay_reviews(store, events, history=history)
         # Fingerprints and corrections must see the original endpoints.
         return store if history else apply_identities(store)
+
+    def projections(self) -> tuple[Store, Store]:
+        """Derive the active view from a single replay with the original endpoints."""
+        history = self.load(history=True)
+        current = Store()
+        current.extend(history)
+        remove_inactive(current)
+        return apply_identities(current), history
