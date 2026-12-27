@@ -122,10 +122,11 @@ class TestDatasetPath:
         initialise(self.root)
 
         def git(*args, **kwargs):
-            if args[0] == 'pull':
+            if args[0] == 'merge':
                 self.redirect('graph')
             return ''
 
+        git.root = self.root
         with patch(
             'knot.writing.sync._repository',
             return_value=(git, 'origin', 'refs/heads/main', '', True),

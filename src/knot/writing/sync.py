@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from knot.shared.publication import dataset_lock, require_published
-from knot.shared.storage import validate_dataset_paths
+from knot.shared.storage import DATASET_DIRECTORIES, validate_dataset_paths
 from knot.writing.datasets import TRANSIENTS, is_dataset
 from knot.writing.git import Git
 
@@ -63,6 +63,7 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
         'reviews/events/',
         'reviews/joins/',
         'reviews/identities/',
+        'reviews/explanations/',
         'notes/revisions/',
         'sources/',
     )
@@ -70,15 +71,26 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
         'diff',
         '--no-relative',
         '--no-renames',
-        '--name-only',
-        '--diff-filter=DMT',
+        '--raw',
         '-z',
         local,
         upstream,
         '--',
     )
-    for path in changed.split('\0'):
-        if path.startswith(prefix) and path.removeprefix(prefix).startswith(immutable):
+    # Without rename detection every raw header is followed by exactly one
+    # pathname. NUL delimiters also cover paths with whitespace or newlines.
+    fields = iter(changed.split('\0')[:-1])
+    for header, path in zip(fields, fields, strict=True):
+        if not path.startswith(prefix):
+            continue
+        name = path.removeprefix(prefix)
+        top = name.partition('/')[0]
+        if top == '.local-runtime':
+            raise ValueError('Upstream cannot publish local runtime files')
+        _, mode, _, _, status = header.split()
+        if mode in ('120000', '160000') and top in DATASET_DIRECTORIES:
+            raise ValueError(f'Unsafe dataset path in upstream at {path!r}')
+        if status != 'A' and name.startswith(immutable):
             raise ValueError(f'Upstream would replace immutable history at {path!r}')
 
 

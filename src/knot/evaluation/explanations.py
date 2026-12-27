@@ -17,6 +17,7 @@ from knot.evaluation.revalidation import revalidation_report
 from knot.evaluation.snapshot import Evidence, canonical_hash
 from knot.graph.rdf import VOCAB, values
 from knot.interfaces.access import AccessScope
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, managed_path
 from knot.writing.notes import _revision_hash
 
@@ -282,7 +283,7 @@ def approve(root: str | Path, preview: Receipt, *, reviewer: str, reason: str) -
     request = _request(preview['request'])
     directory = managed_path(root, 'reviews')
     directory.mkdir(parents=True, exist_ok=True)
-    with managed_path(root, 'reviews/.lock').open('a') as lock:
+    with dataset_lock(root), managed_path(root, 'reviews/.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = prepare(root, request, wordings=preview.get('wordings'))
         if current != preview:
@@ -305,7 +306,7 @@ def withdraw(
     """Withdraw without requiring the old body to remain readable or valid."""
     root, request = Path(root).resolve(), _request(request)
     managed_path(root, 'reviews').mkdir(parents=True, exist_ok=True)
-    with managed_path(root, 'reviews/.lock').open('a') as lock:
+    with dataset_lock(root), managed_path(root, 'reviews/.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         events = _events(root, request)
         if not events or _head(events) != expected or events[-1]['action'] != 'approve':

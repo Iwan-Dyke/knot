@@ -119,6 +119,8 @@ def clone(url: str, destination: str | Path | None = None) -> Path:
             raise ValueError(
                 'Git clone failed; check the repository URL, access and Git authentication'
             )
+        if managed_path(destination, '.local-runtime').exists():
+            raise ValueError('Cloned dataset must not contain local runtime files')
         return initialise(destination)
     except BaseException:
         shutil.rmtree(destination)

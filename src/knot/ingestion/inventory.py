@@ -11,6 +11,7 @@ from typing import Any, TypedDict
 from zipfile import BadZipFile, ZipFile
 
 from knot.shared.datasets import cli_data_root
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json as atomic_json
 from knot.shared.storage import digest as digest
 from knot.shared.storage import managed_path
@@ -71,6 +72,12 @@ def build_inventory(
     max_total_bytes: int = 1_000_000_000,
 ) -> Inventory:
     root = Path(data_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    with dataset_lock(root, exclusive=True):
+        return _build_inventory(root, max_member_bytes, max_total_bytes)
+
+
+def _build_inventory(root: Path, max_member_bytes: int, max_total_bytes: int) -> Inventory:
     managed_path(root, 'sources/revisions')
     entries: list[dict[str, Any]] = []
     archives: list[dict[str, Any]] = []

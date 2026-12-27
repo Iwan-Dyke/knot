@@ -14,11 +14,31 @@ from knot.curating.provenance import source_pin
 from knot.evaluation.explanations import answer, approve, history, prepare, revalidate, withdraw
 from knot.evaluation.snapshot import canonical_hash
 from knot.interfaces.access import AccessScope
+from knot.shared.publication import dataset_lock
 from knot.writing.notes import create_note, save_note
 
 
 @pytest.mark.integration
 class TestExplanations:
+    def test_checkout_excludes_explanation_publication(self, explanation_data):
+        root, request = explanation_data.root, explanation_data.request
+        preview = prepare(root, request)
+        with dataset_lock(root, exclusive=True):
+            with pytest.raises(ValueError, match='publication'):
+                approve(root, preview, reviewer='Reviewer', reason='Synthetic review')
+        assert history(root, request) == []
+        event = explanation_data.approve()
+        with dataset_lock(root, exclusive=True):
+            with pytest.raises(ValueError, match='publication'):
+                withdraw(
+                    root,
+                    request,
+                    expected=event['event_sha256'],
+                    reviewer='Reviewer',
+                    reason='Recheck',
+                )
+        assert history(root, request) == [event]
+
     def test_preview_is_readonly_and_approval_returns_exact_wording_and_authorship(
         self, explanation_data
     ):

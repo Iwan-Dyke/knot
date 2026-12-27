@@ -155,7 +155,14 @@ class TestSync:
 
     @pytest.mark.parametrize(
         'directory',
-        ['reviews/events', 'reviews/joins', 'reviews/identities', 'notes/revisions', 'sources'],
+        [
+            'reviews/events',
+            'reviews/joins',
+            'reviews/identities',
+            'reviews/explanations',
+            'notes/revisions',
+            'sources',
+        ],
     )
     def test_fast_forward_cannot_replace_immutable_history(self, directory):
         path = 'data/' + directory + '/original'
@@ -211,3 +218,57 @@ class TestSync:
                 with pytest.raises(ValueError, match='publication'):
                     push(self.root / 'data')
         assert not self.git('diff', '--cached', '--name-only')
+
+    def test_refresh_cannot_import_private_recovery_journals(self):
+        from knot.writing.datasets import clone
+
+        self.advance_remote()
+        other = self.root.parent / 'other'
+        path = other / 'data/.local-runtime/identity.json'
+        path.parent.mkdir()
+        path.write_text('Unexpected upstream transaction')
+        self.git('-C', str(other), 'add', '-f', '.')
+        self.git('-C', str(other), 'commit', '-m', 'Attempt to import runtime data')
+        self.git('-C', str(other), 'push')
+        old = self.git('rev-parse', 'HEAD')
+        with pytest.raises(ValueError, match='local runtime'):
+            refresh(self.root / 'data')
+        assert self.git('rev-parse', 'HEAD') == old
+        assert not (self.root / 'data/.local-runtime').exists()
+        # Also prevent a journal in the root of a standalone dataset clone.
+        self.git('-C', str(other), 'mv', 'data/.local-runtime', '.local-runtime')
+        self.git('-C', str(other), 'commit', '-m', 'A standalone runtime folder')
+        dest = self.root.parent / 'proposed'
+        with pytest.raises(ValueError, match='local runtime'):
+            clone(str(other), dest)
+        assert not dest.exists()
+
+    def test_refresh_preflights_incoming_managed_symlinks(self):
+        self.advance_remote()
+        other = self.root.parent / 'other'
+        (other / 'data/graph').symlink_to(self.root.parent)
+        self.git('-C', str(other), 'add', '.')
+        self.git('-C', str(other), 'commit', '-m', 'A managed link')
+        self.git('-C', str(other), 'push')
+        old = self.git('rev-parse', 'HEAD')
+        with pytest.raises(ValueError, match='Unsafe'):
+            refresh(self.root / 'data')
+        assert self.git('rev-parse', 'HEAD') == old
+        assert not (self.root / 'data/graph').is_symlink()
+
+    def test_checkout_excludes_all_dataset_publishers(self):
+        from knot.ingestion.inventory import build_inventory
+        from knot.shared.publication import dataset_lock
+        from knot.writing.graph_priorities import save_priority
+        from knot.writing.themes import add_themes
+
+        root = self.root / 'data'
+        with dataset_lock(root, exclusive=True):
+            with pytest.raises(ValueError, match='publication'):
+                save_priority(root, record=None, value=False, expected=True)
+            with pytest.raises(ValueError, match='publication'):
+                add_themes(root, [{'id': 'trial', 'label': 'Trial'}])
+            with pytest.raises(ValueError, match='publication'):
+                build_inventory(root)
+        assert not (root / 'organisation').exists()
+        assert not (root / 'migration').exists()

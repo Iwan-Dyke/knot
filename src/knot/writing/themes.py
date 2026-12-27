@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, managed_path
 from knot.shared.theme_definitions import validate_themes
 
@@ -29,6 +30,13 @@ def read_catalogue(root: str | Path) -> dict[str, Any]:
 
 def add_themes(root: str | Path, definitions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     validate_themes(definitions)
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    with dataset_lock(root, exclusive=True):
+        return _add_themes(root, definitions)
+
+
+def _add_themes(root: Path, definitions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     catalogue = read_catalogue(root)
     existing = {theme['id']: theme for theme in catalogue['themes']}
     additions = []

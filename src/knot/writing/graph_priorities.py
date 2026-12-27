@@ -8,6 +8,7 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import TypedDict
 
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, managed_path
 
 PATH = 'organisation/graph-priorities.json'
@@ -82,7 +83,7 @@ def save_priority(
         raise ValueError('Choose a valid map priority')
     path = managed_path(root, '.local-runtime/graph-priorities.lock')
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('a') as lock:
+    with dataset_lock(root), path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         settings = _read(root)
         records = settings['records']
