@@ -19,8 +19,8 @@ from pyoxigraph import Literal, NamedNode, RdfFormat, Store
 from knot.curating.entity_labels import apply_entity_labels
 from knot.curating.evidence_accounts import annotate_accounts
 from knot.evidence.reader import EvidenceReader
+from knot.graph.assertions import GraphInputs, current_projection, identity_bindings
 from knot.graph.knowledge import Record, entries
-from knot.graph.query import identity_bindings, load_store
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.presentation.library_folders import ThemeFolder, theme_folders
 from knot.presentation.library_review import pending_identities, resolved_names
@@ -34,6 +34,7 @@ from knot.presentation.relationship_labels import (
 from knot.retrieval_engine.context import _labels
 from knot.reviewing.identities import history as identity_history
 from knot.reviewing.state import ReviewEvent, read_events
+from knot.shared.generation import consistent_read
 from knot.shared.publication import require_published
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
@@ -43,7 +44,9 @@ from knot.writing.sources import add_note_sources
 from knot.writing.themes import read_catalogue
 
 
-def _fingerprints(folder: int, parts: tuple[str, ...]) -> Iterable[tuple[tuple[str, ...], str]]:
+def _fingerprints(
+    folder: int, parts: tuple[str, ...], buffer: memoryview
+) -> Iterable[tuple[tuple[str, ...], str]]:
     """Walk relative to open directories. Reject redirects, including dangling links."""
     with os.scandir(folder) as entries:
         for entry in entries:
@@ -55,23 +58,28 @@ def _fingerprints(folder: int, parts: tuple[str, ...]) -> Iterable[tuple[tuple[s
                     entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder
                 )
                 try:
-                    yield from _fingerprints(child, path)
+                    yield from _fingerprints(child, path, buffer)
                 finally:
                     os.close(child)
             elif entry.is_file(follow_symlinks=False) and not entry.name.endswith('.lock'):
                 # A racing replacement with a FIFO must never hang a refresh.
                 fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
-                with os.fdopen(fd, 'rb') as stream:
+                with os.fdopen(fd, 'rb', buffering=0) as stream:
                     if not stat.S_ISREG(os.fstat(fd).st_mode):
                         raise ValueError('Dataset changed during fingerprinting')
                     os.set_blocking(fd, True)
-                    yield path, hashlib.file_digest(stream, 'sha256').hexdigest()
+                    sha = hashlib.sha256()
+                    while size := stream.readinto(buffer):
+                        sha.update(buffer[:size])
+                    yield path, sha.hexdigest()
 
 
 def _input_files(root: str | Path) -> list[tuple[str, str]]:
     root = Path(root).resolve()
     require_published(root)
     files = []
+    # Reuse one bounded buffer for the whole walk. Each file is still hashed in full.
+    buffer = memoryview(bytearray(256 * 1024))
     for directory in DATASET_DIRECTORIES:
         path = managed_path(root, directory)
         try:
@@ -79,7 +87,7 @@ def _input_files(root: str | Path) -> list[tuple[str, str]]:
         except FileNotFoundError:
             continue
         try:
-            files.extend(_fingerprints(folder, (directory,)))
+            files.extend(_fingerprints(folder, (directory,), buffer))
         finally:
             os.close(folder)
     # Path ordering is by component, which differs from sorting joined strings.
@@ -214,15 +222,12 @@ def _review_history(
     chain: list[ReviewEvent],
     bindings: dict[str, str],
     index: _SourceIndex,
-    projection: bytes,
+    history_store: Store,
     claims: dict[str, Record],
 ) -> tuple[list[Record], dict[str, Record]]:
     events: list[Record] = [{k: v for k, v in event.items() if k != 'store'} for event in chain]
     historical: dict[str, Record] = {}
     if events or bindings:
-        history_store = load_store(
-            root / 'graph', history=True, include_notes=False, allow_empty=True, review_events=chain
-        )
         # Corrections must preserve source-scoped endpoints when the reviewer
         # only changes the predicate, rationale or the other endpoint.
         if bindings:
@@ -237,13 +242,6 @@ def _review_history(
                         claim[end]['original_id'] = value
         if not events:
             return events, historical
-        # The projection depends on accepted identities. Historical assertions
-        # retain original endpoints, so compare the actual mappings before reuse.
-        if {s.value: t.value for s, t in identity_bindings(history_store).items()} != bindings:
-            projection = _project_notes(root, history_store)
-        if projection:
-            history_store.load(input=projection, format=RdfFormat.TRIG)
-        add_note_sources(root, history_store, history_store, {})
         history_reader = EvidenceReader(root, history_store)
         for aid in {e['target'] for e in events} | {
             e['replacement_id'] for e in events if 'replacement_id' in e
@@ -301,6 +299,7 @@ def _query_types(store: Store, claims: list[Record]) -> dict[str, list[str]]:
     return {key: sorted(names) for key, names in types.items()}
 
 
+@consistent_read
 def build_snapshot(
     root: str | Path, *, previous_bodies: dict[str, Record] | None = None, render_html: bool = True
 ) -> Snapshot:
@@ -326,15 +325,20 @@ def build_snapshot(
         ]
 
     chain = read_events(root)
-    store = load_store(root / 'graph', include_notes=False, allow_empty=True, review_events=chain)
+    history_store = GraphInputs.resolve(root / 'graph').load(history=True, review_events=chain)
+    bindings = {
+        source.value: target.value for source, target in identity_bindings(history_store).items()
+    }
+    store = current_projection(history_store, preserve_history=bool(chain or bindings))
     projection = _project_notes(root, store, collect_history)
     if projection:
         store.load(input=projection, format=RdfFormat.TRIG)
-    bindings = {source.value: target.value for source, target in identity_bindings(store).items()}
+        if chain:
+            history_store.load(input=projection, format=RdfFormat.TRIG)
     records = entries(store)
     query_types = _query_types(store, records)
     labels = _labels(store, records)
-    add_note_sources(root, store, store, labels)
+    add_note_sources(root, store, history_store if chain else store, labels)
     # Label overlays also apply to associated entities without active claims. Use
     # the existing verifier rather than reading presentation profiles independently.
     name_records = [
@@ -484,7 +488,7 @@ def build_snapshot(
                     {'origin': 'RecordedType', 'status': 'Unreviewed'},
                 )
 
-    events, historical = _review_history(root, chain, bindings, index, projection, claims)
+    events, historical = _review_history(root, chain, bindings, index, history_store, claims)
     resolved_names(claims, entities, preferred, bindings)
 
     for item in entities.values():

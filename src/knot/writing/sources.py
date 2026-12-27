@@ -262,20 +262,18 @@ def _load_projection(
     # These fields describe this eligible view, not authoritative assertion
     # metadata. Replace any prior adapter values in memory only.
     for target in (store,) if original is store else (store, original):
-        for revision in revisions:
-            for key in (
-                'nativeNote',
-                'noteMetadata',
-                'nativeTextEligible',
-                'manifestPath',
-                'manifestSha256',
-            ):
-                for quad in list(
-                    target.quads_for_pattern(
-                        NamedNode(revision), NamedNode(VOCAB + key), None, META
-                    )
-                ):
-                    target.remove(quad)
+        for key in (
+            'nativeNote',
+            'noteMetadata',
+            'nativeTextEligible',
+            'manifestPath',
+            'manifestSha256',
+        ):
+            # Fresh RDF stores usually contain no prior adapter metadata. Probe
+            # the predicate index once rather than five times per revision.
+            quads = target.quads_for_pattern(None, NamedNode(VOCAB + key), None, META)
+            for quad in [q for q in quads if q.subject.value in revisions]:
+                target.remove(quad)
     store.load(input=raw, format=RdfFormat.TRIG)
     if original is not store:
         original.load(input=raw, format=RdfFormat.TRIG)

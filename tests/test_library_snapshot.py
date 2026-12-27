@@ -116,3 +116,70 @@ class TestSnapshotInputs:
         (tmp_path / first['body_path']).write_bytes(b'Tampered')
         with pytest.raises(ValueError, match='hash mismatch'):
             build_snapshot(tmp_path, render_html=False)
+
+
+@pytest.mark.integration
+class TestSharedProjection:
+    def test_rebuild_shares_the_single_replay_and_native_projection(self, tmp_path):
+        from retrieval_fixture import ROUTE, SOURCE_WORK, WORK, make_fixture
+
+        from knot.graph.assertions import GraphInputs
+        from knot.reviewing.writer import decide
+        from knot.writing.sources import add_note_sources
+
+        make_fixture(tmp_path)
+        note = create_note(tmp_path, 'A field report')
+        decide(tmp_path, ROUTE, 'accept', reviewer='Owner', reason='Read the report')
+        with (
+            patch.object(
+                GraphInputs, 'load', autospec=True, side_effect=GraphInputs.load
+            ) as replay,
+            patch(
+                'knot.presentation.library_snapshot.add_note_sources', wraps=add_note_sources
+            ) as project,
+        ):
+            model = build_snapshot(tmp_path, render_html=False)
+        assert model['claims'][ROUTE]['subject']['id'] == WORK
+        assert model['historical_claims'][ROUTE]['subject'] == SOURCE_WORK
+        assert model['historical_claims'][ROUTE]['evidence'] == model['claims'][ROUTE]['evidence']
+        assert model['notes'][note['note']]['revision'] == note['revision']
+        assert replay.call_count == project.call_count == 1
+
+    def test_standalone_snapshot_rejects_a_change_during_source_resolution(
+        self, tmp_path, monkeypatch
+    ):
+        from retrieval_fixture import ROUTE, make_fixture
+
+        from knot.evidence.reader import EvidenceReader
+        from knot.reviewing.writer import decide
+        from knot.shared.generation import DatasetChanged
+
+        make_fixture(tmp_path)
+        original = EvidenceReader.citation
+
+        def change(reader, eid):
+            monkeypatch.setattr(EvidenceReader, 'citation', original)
+            decision = original(reader, eid)
+            decide(tmp_path, ROUTE, 'accept', reviewer='Example owner', reason='Read the report')
+            return decision
+
+        monkeypatch.setattr(EvidenceReader, 'citation', change)
+        with pytest.raises(DatasetChanged, match='retry'):
+            build_snapshot(tmp_path, render_html=False)
+        assert build_snapshot(tmp_path, render_html=False)['claims'][ROUTE]['status'] == 'Accepted'
+
+    def test_full_hash_survives_empty_and_multibuffer_inputs_with_equal_metadata(self, tmp_path):
+        folder = tmp_path / 'sources'
+        folder.mkdir()
+        path = folder / 'report'
+        old = b'word' * 250000
+        path.write_bytes(old)
+        (folder / 'empty').touch()
+        expected = digest(
+            json.dumps([('sources/empty', digest(b'')), ('sources/report', digest(old))]).encode()
+        )
+        assert input_signature(tmp_path) == expected
+        stamp = path.stat().st_mtime_ns
+        path.write_bytes(old[:-1] + b'!')
+        os.utime(path, ns=(stamp, stamp))
+        assert input_signature(tmp_path) != expected

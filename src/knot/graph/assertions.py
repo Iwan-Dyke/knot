@@ -31,6 +31,8 @@ def identity_bindings(store: Store) -> dict[NamedNode, NamedNode]:
 
 def apply_identities(store: Store) -> Store:
     bindings = identity_bindings(store)
+    if not bindings:
+        return store
     for source, target in bindings.items():
         for quad in list(store.quads_for_pattern(source, NamedNode(LABEL), None, META)):
             store.add(Quad(target, quad.predicate, quad.object, META))
@@ -82,7 +84,14 @@ class GraphInputs:
     def projections(self) -> tuple[Store, Store]:
         """Derive the active view from a single replay with the original endpoints."""
         history = self.load(history=True)
+        return current_projection(history), history
+
+
+def current_projection(history: Store, *, preserve_history: bool = True) -> Store:
+    """Only keep two RDF stores when the caller needs original endpoints or history."""
+    current = history
+    if preserve_history:
         current = Store()
         current.extend(history)
-        remove_inactive(current)
-        return apply_identities(current), history
+    remove_inactive(current)
+    return apply_identities(current)
