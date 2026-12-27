@@ -53,6 +53,20 @@ def responses(root):
 
 
 class TestArchitecture:
+    def test_note_projection_cannot_reenter_the_query_adapter(self):
+        for module in (
+            'writing.notes',
+            'writing.sources',
+            'writing.navigation',
+            'graph.assertions',
+        ):
+            tree = ast.parse(module_path(module).read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    assert node.module != 'knot.graph.query', module
+                    if module == 'graph.assertions':
+                        assert not node.module.startswith('knot.writing'), module
+
     def test_authoring_core_does_not_depend_on_terminal_interfaces(self):
         # Historical workflow entry points remain thin compatibility delegates.
         delegates = {

@@ -86,7 +86,7 @@ def validate_navigation(value: object, body: str | None = None) -> None:
 def validate_selection(
     root: str | Path, value: dict[str, Any], body: str, *, previous: dict[str, Any] | None = None
 ) -> None:
-    from knot.graph.query import load_store
+    from knot.graph.assertions import GraphInputs
     from knot.writing.notes import list_notes, read_note
 
     validate_navigation(value, body)
@@ -103,7 +103,7 @@ def validate_selection(
         e['id'] for n in list_notes(root) for e in n.get('navigation', {}).get('declarations', [])
     }
     retained = {e['id']: e for e in (previous or {}).get('declarations', [])}
-    store = load_store(Path(root) / 'graph', include_notes=False, allow_empty=True)
+    store = GraphInputs.resolve(Path(root) / 'graph').load()
     for entity in value['declarations']:
         if entity['id'] in existing and retained.get(entity['id']) != entity:
             raise ValueError('Entity identifier already declared; reuse its association')

@@ -95,10 +95,10 @@ def _entity_ids(entities: object) -> list[str]:
 
 
 def _entity_view(root: str | Path, *, current: list[Note] | None = None) -> _EntityView:
-    from knot.graph.query import identity_bindings, load_store
+    from knot.graph.assertions import GraphInputs, identity_bindings
     from knot.shared.vocabulary import TYPES
 
-    store = load_store(Path(root) / 'graph', include_notes=False, allow_empty=True)
+    store = GraphInputs.resolve(Path(root) / 'graph').load()
     bindings = identity_bindings(store)
     sources = {
         q.object
@@ -636,7 +636,7 @@ def _project_notes(
     root: str | Path, store: Store, visit: Callable[[str, list[Note]], None] | None = None
 ) -> bytes:
     """Let the Library retain history metadata in the same pass that verifies the chains."""
-    from knot.graph.query import identity_bindings
+    from knot.graph.assertions import identity_bindings
 
     root = Path(root).resolve()
     registry = _registry(root)

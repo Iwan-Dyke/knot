@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, overload
 
 from pyoxigraph import NamedNode, RdfFormat, Store
 
-from knot.graph.query import identity_bindings
+from knot.graph.assertions import identity_bindings
 from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, Dataset, term_value, values
 from knot.writing.notes import (
     REVISION,
