@@ -107,12 +107,29 @@ class TestReview:
             self.decide('correct', replacement={'subject': 'not an IRI'})
         assert list((self.root / 'reviews/events').glob('*.trig')) == []
 
+    def test_an_event_frontier_alone_never_substitutes_for_an_inspection(self):
+        start = 'urn:knot:review:start'
+        with pytest.raises(ValueError, match='Review state changed'):
+            self.decide('accept', expected=start, check_current=lambda: None)
+        with pytest.raises(ValueError, match='guarded snapshot'):
+            self.decide('accept', expected_frontier=start)
+        assert not list((self.root / 'reviews/events').glob('*.trig'))
+
     def test_changed_assertion_invalidates_review(self):
         self.decide('accept')
         path = self.root / 'graph/knowledge.trig'
         path.write_text(path.read_text().replace('Recorded choice.', 'Changed explanation.'))
         with pytest.raises(ValueError, match='changed'):
             load_store(self.root / 'graph')
+
+    def test_expected_decision_cannot_follow_an_edit_to_unreviewed_content(self):
+        store = load_store(self.root / 'graph', history=True)
+        token = inspect_assertion(store, self.target)['latest_event']
+        path = self.root / 'graph/knowledge.trig'
+        path.write_text(path.read_text().replace('Recorded choice.', 'Changed explanation.'))
+        with pytest.raises(ValueError, match='Review state changed'):
+            self.decide('accept', expected=token)
+        assert not list((self.root / 'reviews/events').glob('*.trig'))
 
     def test_changed_evidence_invalidates_review(self):
         self.decide('accept')

@@ -120,14 +120,19 @@ Ordinary queries exclude rejected and superseded domain triples. `show` and
 `list --history` retain historical inspection with original source endpoints.
 Changed reviewed content or conflicting review histories produce an explicit
 reconciliation error. Pass the opaque `latest_event` token from `show` using
-`--expected` to detect an intervening decision. Local writes use a file lock.
+`--expected` for the same assertion. The token binds the original claim, its
+citations and status, and every review tip. Reinspect before retrying a stale
+write or resuming after an upgrade. A predecessor ID, including the start of
+an empty chain, cannot substitute for the inspection token. The local viewer
+also checks the fingerprint of the entire displayed dataset under the write lock.
 [Explicit Git reconciliation](datasets.md#when-reviews-and-curation-diverge)
 can order independent decision chains. A content-addressed receipt in
 `reviews/joins/` binds both original sequences and their file hashes. It carries
 no decision, reviewer or timestamp. Replay orders the two branches by their
 first event IDs, preserving every original predecessor and each branch's order.
-After a join, `latest_event` represents all original tips. Inspect again before
-saving another decision. Older readers will stop on the fork.
+After a join, inspect again before saving another decision. Older readers stop
+on the fork. Close existing editor sessions before switching their KNOT runtime
+because a plain note save can still work without loading the assertion history.
 
 ## Review identity
 

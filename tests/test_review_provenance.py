@@ -24,6 +24,43 @@ class TestReviewProvenance:
         (review_data.root / 'sources/transcription.md').write_text('Changed transcription.')
         review_data.rejected_accept('ChangedFile')
 
+    def test_ambiguous_transcription_cannot_be_reviewed(self, review_data):
+        root = review_data.root
+        revision = review_data.write_source(transcription=True)
+        (root / 'sources/copy.md').write_bytes((root / 'sources/transcription.md').read_bytes())
+        with (root / 'graph/additions.trig').open('a') as stream:
+            stream.write(
+                f'<urn:knot:metadata> {{ <{revision}> <{VOCAB}transcriptionPath> "sources/copy.md" . }}'
+            )
+        review_data.rejected_accept('Ambiguous')
+
+    def test_a_different_valid_locator_needs_a_fresh_review(self, review_data):
+        from knot.shared.storage import digest
+
+        root = review_data.root
+        review_data.write_source()
+        source = root / 'sources/original.md'
+        first = source.read_bytes()
+        source.write_bytes(first + first)
+        graph = root / 'graph/additions.trig'
+        content = graph.read_text().replace(digest(first), digest(first + first))
+        graph.write_text(content)
+        token = inspect_assertion(load_store(root / 'graph', history=True), ASSERTION)[
+            'latest_event'
+        ]
+        for key, before, after in (
+            ('characterOffset', 8, 8 + len(first.decode())),
+            ('startLine', 2, 4),
+        ):
+            content = content.replace(f'<{VOCAB}{key}> "{before}"', f'<{VOCAB}{key}> "{after}"')
+        assert content != graph.read_text()
+        graph.write_text(content)
+        with pytest.raises(ValueError, match='Review state changed'):
+            review_data.decide(expected=token)
+        assert not read_events(root)
+        current = inspect_assertion(load_store(root / 'graph', history=True), ASSERTION)
+        assert review_data.decide(expected=current['latest_event'])['action'] == 'accept'
+
     def test_native_historical_acceptance_keeps_original_fingerprint_replayable(self, review_data):
         revision = review_data.write_source(native=True)
         before = (review_data.root / 'graph/additions.trig').read_bytes()

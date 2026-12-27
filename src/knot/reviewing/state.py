@@ -133,6 +133,21 @@ def remove_inactive(store: Store) -> None:
                 store.remove(quad)
 
 
+def review_frontier(store: Store) -> str:
+    """Identify every outstanding branch tip without changing any predecessor."""
+    event_ids = {
+        term_value(q.subject)
+        for q in store.quads_for_pattern(
+            None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'ReviewEvent'), EVENTS
+        )
+    }
+    predecessors = {
+        term_value(q.object)
+        for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'previous'), None, EVENTS)
+    }
+    return review_token(event_ids, predecessors)
+
+
 def inspect_assertion(store: Store, target: str) -> dict[str, Any]:
     if NamedNode(VOCAB + 'Assertion') not in values(store, target, RDF_TYPE):
         raise ValueError(f'Unknown assertion: {target}')
@@ -172,15 +187,10 @@ def inspect_assertion(store: Store, target: str) -> dict[str, Any]:
             }
         )
     result['history'].sort(key=lambda e: (e['time'], e['id']))
-    event_ids = {
-        term_value(q.subject)
-        for q in store.quads_for_pattern(
-            None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'ReviewEvent'), EVENTS
-        )
-    }
-    predecessors = {
-        term_value(q.object)
-        for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'previous'), None, EVENTS)
-    }
-    result['latest_event'] = review_token(event_ids, predecessors)
+    # A view without the original triple cannot authorise a decision. The
+    # fingerprint covers the target, its original endpoints and every locator.
+    result['latest_event'] = None
+    if len(result['triples']) == 1:
+        observed = '\n'.join((review_frontier(store), result['status'], fingerprint(store, target)))
+        result['latest_event'] = 'urn:knot:review-state:' + digest(observed.encode())
     return result

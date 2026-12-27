@@ -29,7 +29,7 @@ from knot.graph.rdf import (
     write_bytes,
 )
 from knot.reviewing.state import EVENTS as EVENTS
-from knot.reviewing.state import ReviewEvent, replay_reviews
+from knot.reviewing.state import ReviewEvent, replay_reviews, review_frontier
 from knot.reviewing.state import apply_reviews as apply_reviews
 from knot.reviewing.state import fingerprint as fingerprint
 from knot.reviewing.state import inspect_assertion as inspect_assertion
@@ -37,7 +37,7 @@ from knot.reviewing.state import read_events as read_events
 from knot.reviewing.state import set_value as set_value
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
-from knot.shared.storage import digest, managed_path
+from knot.shared.storage import digest, managed_path, unique_fields
 
 
 class ApprovalSession:
@@ -204,16 +204,28 @@ def decide(
     expected: str | None = None,
     check_current: Callable[[], None] | None = None,
     session: ApprovalSession | None = None,
+    expected_frontier: str | None = None,
 ) -> dict[str, str]:
     from knot.graph.query import load_store
 
     root = Path(root).resolve()
+    # A viewer can compare the frontier separately only when it also checks
+    # the fingerprint of the entire displayed dataset under this lock.
+    if expected_frontier is not None and check_current is None:
+        raise ValueError('A review frontier requires a guarded snapshot')
     if session is not None and (
-        action != 'accept' or check_current is None or expected is None or root != session.root
+        action != 'accept'
+        or check_current is None
+        or (expected is None and expected_frontier is None)
+        or root != session.root
     ):
         raise ValueError('An approval session requires a guarded claim approval')
-    if not reviewer.strip() or not reason.strip() or action not in ('accept', 'reject', 'correct'):
+    if not all(
+        isinstance(value, str) and value.strip() for value in (reviewer, reason)
+    ) or action not in ('accept', 'reject', 'correct'):
         raise ValueError('A valid action, reviewer and reason are required')
+    if type(accept_replacement) is not bool or (accept_replacement and action != 'correct'):
+        raise ValueError('accept_replacement must be a boolean for a correction')
     if action == 'correct':
         required = ('subject', 'predicate', 'object', 'subject_label', 'object_label', 'rationale')
         if not isinstance(replacement, dict) or any(
@@ -241,7 +253,9 @@ def decide(
         detail = inspect_assertion(store, target)
         if detail['lifecycle'] != 'Active':
             raise ValueError('Cannot review a superseded assertion')
-        if expected is not None and expected != detail['latest_event']:
+        if (expected is not None and expected != detail['latest_event']) or (
+            expected_frontier is not None and expected_frontier != review_frontier(store)
+        ):
             raise ValueError('Review state changed; inspect the assertion again')
         additional_sources: list[SourcePin] = []
         if action == 'correct' and replacement is not None:
@@ -375,7 +389,9 @@ def main() -> None:
                         )
         else:
             replacement = (
-                json.loads(args.replacement.read_text()) if args.action == 'correct' else None
+                json.loads(args.replacement.read_text(), object_pairs_hook=unique_fields)
+                if args.action == 'correct'
+                else None
             )
             print(
                 json.dumps(

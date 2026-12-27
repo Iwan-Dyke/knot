@@ -166,7 +166,7 @@ def _decide(
             reviewer=reviewer,
             reason=reason,
             replacement=_replacement(model, claim, changes) if changes else None,
-            expected=previous,
+            expected_frontier=previous,
             check_current=check_current,
             session=session,
         )

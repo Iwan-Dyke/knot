@@ -281,6 +281,19 @@ class TestMCPAuthoring:
                 {
                     'assertion': candidate['id'],
                     'action': 'accept',
+                    'expected': 'urn:knot:review:start',
+                    'reviewer': 'Test reviewer',
+                    'reason': 'A chain position alone is insufficient.',
+                },
+                error=True,
+            )
+            assert not list((tmp_path / 'reviews/events').glob('*.trig'))
+            await self.call(
+                client,
+                'knot_review_decide',
+                {
+                    'assertion': candidate['id'],
+                    'action': 'accept',
                     'expected': detail['latest_event'],
                     'reviewer': 'Test reviewer',
                     'reason': 'Checked the original source.',

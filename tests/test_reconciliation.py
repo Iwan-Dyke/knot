@@ -148,6 +148,12 @@ class TestReconciliation:
         assert [e['id'] for e in read_events(self.local)] == [self.first]
         assert not (self.local / 'reviews/joins').exists()
 
+    def test_review_token_for_one_target_cannot_authorise_another(self):
+        token = inspect_assertion(load_store(self.cloud / 'graph', history=True), A)['latest_event']
+        with pytest.raises(ValueError, match='Review state changed'):
+            decide(self.cloud, B, 'accept', reviewer='Owner', reason='Inspected A', expected=token)
+        assert not read_events(self.cloud)
+
     @pytest.mark.parametrize('action', ['accept', 'reject'])
     def test_same_target_requires_explicit_resolution(self, action):
         review(self.cloud, A, action)
