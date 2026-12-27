@@ -62,7 +62,7 @@ const LibraryEvidence = (() => {
       }
       return card;
     }
-    /** @param {HTMLElement} card @param {LibraryClaim} claim */
+    /** @param {HTMLElement} card @param {QuestionClaim} claim */
     function appendReviews(card, claim) {
       const events = model.reviews.filter(
         (e) => e.target === claim.id || e.replacement_id === claim.id,
@@ -109,7 +109,7 @@ const LibraryEvidence = (() => {
       return card;
     }
 
-    /** @param {HTMLElement} card @param {LibraryClaim} claim */
+    /** @param {HTMLElement} card @param {QuestionClaim} claim */
     function appendClaimFields(card, claim) {
       card.append(recordLink(claim.subject.id));
       if (!claim.object.literal) {

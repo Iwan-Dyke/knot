@@ -12,8 +12,19 @@ type QuestionSpec = {
   steps?: QuestionStep[];
 };
 type QuestionRequest = QuestionSpec & { record?: string; revision?: string };
+type QuestionClaim = Pick<
+  LibraryClaim,
+  'id' | 'subject' | 'predicate' | 'object' | 'status' | 'lifecycle' | 'origin' | 'evidence'
+> &
+  Partial<LibraryClaim>;
+type QuestionInput = {
+  claims: Record<string, QuestionClaim>;
+  notes: Record<string, { revision: string }>;
+  sources: Record<string, Partial<LibrarySource>>;
+  query_types?: Record<string, string[]>;
+};
 type QuestionRow = {
-  claim: LibraryClaim;
+  claim: QuestionClaim;
   pins: EvidencePin[];
   path?: number;
   step?: number;

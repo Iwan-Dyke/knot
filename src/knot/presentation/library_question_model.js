@@ -75,7 +75,7 @@ const LibraryQuestionModel = (() => {
     return matches;
   }
 
-  /** @param {Pick<LibrarySnapshot,'claims'|'sources'|'notes'|'query_types'>} model */
+  /** @param {QuestionInput} model */
   function create(model) {
     const all = Object.values(model.claims)
       .filter(

@@ -30,7 +30,7 @@ const LibraryQuestionFiles = (() => {
       .replace(/\r?\n/g, '\n> ');
   }
 
-  /** @param {LibraryClaim} claim */
+  /** @param {QuestionClaim} claim */
   function verb(claim) {
     return claim.relationship_label || questions.verb(claim.predicate);
   }

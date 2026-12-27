@@ -21,6 +21,35 @@ test('Local editors use the versioned Library engines and exact passage identiti
   );
 });
 
+test('An editor can open the first picker on a minimal question projection', () => {
+  const client = require('../src/knot/presentation/text_client.js');
+  const index = client.questions.create({ claims: {}, sources: {}, notes: {} });
+  /** @type {QuestionSpec} */
+  const prefix = { ask: 'claims', steps: [] };
+  assert.deepEqual(index.plan(prefix).choices(), index.plan({ ask: 'claims' }).choices());
+  assert.deepEqual(prefix.steps, []);
+});
+
+test('Local motion matches the offline engine and checks geometry before stepping', () => {
+  const client = require('../src/knot/presentation/text_client.js');
+  const solver = require('../src/knot/presentation/library_forces.js');
+  const world = Float32Array.from([-0.1, 0, 0.1, 0]);
+  const expected = world.slice();
+  const links = Uint32Array.from([0, 1]);
+  const reference = solver(expected, links, { aspect: 1.8 });
+  const step = client.createForces(world, links, { aspect: 1.8 });
+  for (const pin of [null, { index: 0, x: 0.5, y: -0.5 }, null]) {
+    assert.equal(step(100, pin), reference(100, pin));
+    assert.deepEqual(world, expected);
+  }
+  assert.throws(() => step(100, { index: 2, x: 0, y: 0 }), /pin/);
+  assert.throws(() => step(NaN), /spacing/);
+  assert.throws(() => client.createForces(world, Uint32Array.from([0, 2])), /geometry/);
+  assert.throws(() => client.createForces(Float32Array.from([1, NaN]), links), /geometry/);
+  assert.throws(() => client.createForces(world, links, { aspect: 0 }), /geometry/);
+  assert.deepEqual(world, expected);
+});
+
 test('Exact names, aliases and identifiers stay reachable in long lists', () => {
   const matches = Array.from({ length: 150 }, (_, i) => ({
     key: 'urn:test:' + i,
