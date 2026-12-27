@@ -9,8 +9,8 @@ from pyoxigraph import NamedNode, Store
 
 from knot.evidence.pins import NATIVE_REVISION, Citation, PinVerifier
 from knot.graph.rdf import META, RDF_TYPE, VOCAB, one, term_value, values
-from knot.shared.generation import observe
-from knot.shared.storage import digest, managed_path
+from knot.shared.generation import selected_path
+from knot.shared.storage import digest
 
 
 class EvidenceReader:
@@ -25,7 +25,7 @@ class EvidenceReader:
         verify_derivation: bool = True,
     ) -> None:
         self.root, self.store = Path(root).resolve(), store
-        ledger = managed_path(self.root, 'migration/conversion.json')
+        ledger = selected_path(self.root, 'migration/conversion.json')
         self.hashes = json.loads(ledger.read_text()).get('outputs', {}) if ledger.exists() else {}
         self.cache: dict[str, tuple[str, Citation]] = {}
         self.attempted: set[str] = set()
@@ -36,8 +36,7 @@ class EvidenceReader:
 
     def read(self, path: str, expected: str | None) -> bytes:
         try:
-            resolved = managed_path(self.root, path)
-            observe(resolved)
+            resolved = selected_path(self.root, path)
         except ValueError as error:
             raise ValueError('UnsafePath') from error
         try:
@@ -58,8 +57,7 @@ class EvidenceReader:
         )
         path = paths[0].value if paths else snapshot
         try:
-            resolved = managed_path(self.root, path)
-            observe(resolved)
+            resolved = selected_path(self.root, path)
         except ValueError as error:
             raise ValueError('UnsafePath') from error
         try:
@@ -137,9 +135,6 @@ class EvidenceReader:
         sha = one(store, revision, VOCAB + 'sha256').value
         if revision not in self.cache:
             native = values(store, revision, VOCAB + 'noteMetadata')
-            if native:
-                managed_path(self.root, snapshot)
-                managed_path(self.root, one(store, revision, VOCAB + 'manifestPath').value)
             raw = self.read(snapshot, sha)
             transcription = values(store, revision, VOCAB + 'transcriptionPath')
             extracted = values(store, revision, VOCAB + 'textPath')

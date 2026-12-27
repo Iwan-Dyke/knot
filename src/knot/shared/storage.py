@@ -10,7 +10,12 @@ from pathlib import Path
 
 def managed_path(root: str | Path, relative: str | Path) -> Path:
     """Resolve the chosen root, but never follow redirects inside a dataset."""
-    root, relative = Path(root).resolve(), Path(relative)
+    return checked_child(Path(root).resolve(), relative)
+
+
+def checked_child(root: Path, relative: str | Path) -> Path:
+    """The root is already canonical. Always recheck the complete descendant path."""
+    relative = Path(relative)
     path = root / relative
     try:
         if relative.is_absolute() or '..' in relative.parts or path.resolve() != path:

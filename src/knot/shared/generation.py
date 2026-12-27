@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Concatenate
 
 from knot.shared.publication import dataset_lock
-from knot.shared.storage import managed_path
+from knot.shared.storage import checked_child, managed_path
 
 
 class DatasetChanged(ValueError):
@@ -74,11 +74,15 @@ class _Read:
 _active: ContextVar[_Read | None] = ContextVar('knot_read', default=None)
 
 
-def observe(path: Path) -> None:
+def selected_path(root: str | Path, relative: str) -> Path:
     """Track only files selected by the caller. Their existing hash checks are mandatory."""
     current = _active.get()
-    if current is not None and path not in current.observed:
+    if current is None or current.root != root:
+        return managed_path(root, relative)
+    path = checked_child(current.root, relative)
+    if path not in current.observed:
         current.observed[path] = _version(path)
+    return path
 
 
 @contextmanager
@@ -95,6 +99,19 @@ def read_generation(root: str | Path) -> Iterator[Path]:
         # evidence alone must not cause any native revision input to be read.
         registry = managed_path(base, 'notes/registry.json')
         read.observed[registry] = _version(registry)
+        # A file could have appeared just for the replay, leaving identical
+        # before/after listings. Directory versions also detect these edits.
+        for directory in (
+            'graph',
+            'reviews',
+            'reviews/events',
+            'reviews/joins',
+            'reviews/identities',
+            'curation',
+            'migration',
+        ):
+            path = checked_child(base, directory)
+            read.observed[path] = _version(path)
         try:
             before = _controls(base)
         except FileNotFoundError as error:

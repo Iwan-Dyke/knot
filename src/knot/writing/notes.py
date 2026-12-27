@@ -16,6 +16,7 @@ from pyoxigraph import BlankNode, NamedNode, Store, Triple
 
 from knot.evidence.pins import NATIVE_REVISION
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, Dataset, write_bytes
+from knot.shared.generation import selected_path
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, digest, managed_path
 
@@ -241,7 +242,7 @@ def _registry(root: str | Path) -> _Registry:
 
 def _verified(root: str | Path, relative: str, sha256: str) -> bytes:
     try:
-        content = _path(root, relative).read_bytes()
+        content = selected_path(root, relative).read_bytes()
     except FileNotFoundError as error:
         raise ValueError(f'Note evidence missing: {relative}') from error
     if digest(content) != sha256:

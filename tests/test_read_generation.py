@@ -114,3 +114,52 @@ class TestReadGeneration:
         monkeypatch.setattr(Path, 'open', guarded)
         scope = AccessScope(revisions=((saved['revision'], saved['body_sha256']),))
         assert retrieve(tmp_path, saved['note'], scope=scope)['sources']
+
+    def test_short_lived_overlay_cannot_escape_directory_checks(self, tmp_path, monkeypatch):
+        make_fixture(tmp_path)
+        ephemeral = tmp_path / 'graph/temporary.trig'
+        resolve = assertions.GraphInputs.resolve
+        entries = context.entries
+
+        def publish(path):
+            ephemeral.write_bytes(
+                b'<urn:knot:metadata> { <urn:test> <urn:property> "temporary" . }'
+            )
+            return resolve(path)
+
+        def withdraw(store):
+            ephemeral.unlink()
+            return entries(store)
+
+        monkeypatch.setattr(assertions.GraphInputs, 'resolve', publish)
+        monkeypatch.setattr(context, 'entries', withdraw)
+        with pytest.raises(DatasetChanged, match='retry'):
+            retrieve(tmp_path, SEED)
+
+    def test_native_replacement_even_with_identical_bytes_requires_retry(
+        self, tmp_path, monkeypatch
+    ):
+        saved = create_note(tmp_path, 'Reference text')
+        from knot.writing import sources
+
+        original = sources.add_note_sources
+
+        def swap(*args, **kwargs):
+            original(*args, **kwargs)
+            path = tmp_path / 'notes/revisions' / (saved['revision'].split(':')[-1] + '.json')
+            temporary = path.with_suffix('.new')
+            temporary.write_bytes(path.read_bytes())
+            temporary.replace(path)
+
+        monkeypatch.setattr(sources, 'add_note_sources', swap)
+        with pytest.raises(DatasetChanged, match='retry'):
+            retrieve(tmp_path, saved['note'])
+
+    def test_checked_native_input_cannot_be_redirected(self, tmp_path):
+        saved = create_note(tmp_path, 'Verified')
+        path = tmp_path / 'notes/revisions' / (saved['revision'].split(':')[-1] + '.json')
+        actual = tmp_path / 'copy'
+        path.rename(actual)
+        path.symlink_to(actual)
+        with pytest.raises(ValueError, match='Unsafe dataset path'):
+            retrieve(tmp_path, saved['note'])
