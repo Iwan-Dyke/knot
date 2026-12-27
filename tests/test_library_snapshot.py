@@ -105,9 +105,13 @@ class TestSnapshotInputs:
         first = create_note(tmp_path, 'Old text')
         key = first['note']
         latest = save_note(tmp_path, key, 'Today', expected=first['revision'])
-        with patch.object(notes, '_history', wraps=notes._history) as history:
+        with (
+            patch.object(notes, '_history', wraps=notes._history) as history,
+            patch('knot.writing.sources._read_revision', wraps=notes._read_revision) as reopen,
+        ):
             result = build_snapshot(tmp_path, render_html=False)
         assert history.call_count == 1
+        reopen.assert_not_called()
         assert [row['revision'] for row in result['notes'][key]['history']] == [
             first['revision'],
             latest['revision'],
@@ -183,3 +187,23 @@ class TestSharedProjection:
         path.write_bytes(old[:-1] + b'!')
         os.utime(path, ns=(stamp, stamp))
         assert input_signature(tmp_path) != expected
+
+    def test_head_reuse_cannot_bypass_selection_or_launder_a_stale_registry(self, tmp_path):
+        from pyoxigraph import Store
+
+        from knot.interfaces.access import AccessScope
+        from knot.writing.sources import add_note_sources
+
+        saved = create_note(tmp_path, 'Owner input')
+        heads = {saved['revision']: {**saved, 'body': None}}
+        store = Store()
+        for options in ({'scope': AccessScope(revisions=())}, {'note_revision': saved['revision']}):
+            with pytest.raises(ValueError, match='full owner'):
+                add_note_sources(tmp_path, store, store, {}, verified_heads=heads, **options)
+        forged = {saved['revision']: {**heads[saved['revision']], 'title': 'Other title'}}
+        with pytest.raises(ValueError, match='heads changed'):
+            add_note_sources(tmp_path, store, store, {}, verified_heads=forged)
+        save_note(tmp_path, saved['note'], 'New revision', expected=saved['revision'])
+        with pytest.raises(ValueError, match='heads changed'):
+            add_note_sources(tmp_path, store, store, {}, verified_heads=heads)
+        assert len(store) == 0

@@ -38,7 +38,7 @@ from knot.shared.publication import require_published
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
 from knot.writing.graph_priorities import GraphPriorities, graph_priorities
-from knot.writing.notes import CURRENT, Note, _project_notes
+from knot.writing.notes import CURRENT, Note, NoteRevision, _project_notes
 from knot.writing.sources import add_note_sources
 from knot.writing.themes import read_catalogue
 
@@ -305,8 +305,11 @@ def build_snapshot(
     """Build the verified Library model, optionally omitting markup conversion."""
     root = Path(root).resolve()
     histories: dict[str, list[Record]] = {}
+    heads: dict[str, NoteRevision[None]] = {}
 
     def collect_history(note: str, revisions: list[Note]) -> None:
+        latest = revisions[-1]
+        heads[latest['revision']] = {**latest, 'body': None}
         # Never retain uncited historical bodies in the Library.
         histories[note] = [
             {
@@ -337,7 +340,7 @@ def build_snapshot(
     records = entries(store)
     query_types = _query_types(store, records)
     labels = record_labels(store, records)
-    add_note_sources(root, store, history_store if chain else store, labels)
+    add_note_sources(root, store, history_store if chain else store, labels, verified_heads=heads)
     # Label overlays also apply to associated entities without active claims. Use
     # the existing verifier rather than reading presentation profiles independently.
     name_records = [

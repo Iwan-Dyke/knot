@@ -156,6 +156,16 @@ def _encode(value: object) -> bytes:
     ).encode('utf-8')
 
 
+def matches_manifest(saved: NoteRevision[None]) -> bool:
+    """Revalidate an in-memory projection against the immutable on-disk encoding."""
+    manifest = {key: value for key, value in saved.items() if key not in ('revision', 'body')}
+    if saved['schema_version'] == 1:
+        # These defaults appear only in the verified view of version one.
+        if manifest.pop('kind') is not None or manifest.pop('entities') != []:
+            return False
+    return saved['body'] is None and digest(_encode(manifest)) == _revision_hash(saved['revision'])
+
+
 def _path(root: str | Path, relative: str | Path) -> Path:
     # Managed paths are fixed by the format, never redirects to other user files.
     return managed_path(root, relative)

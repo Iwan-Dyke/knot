@@ -21,6 +21,7 @@ from knot.writing.notes import (
     _Registry,
     _registry,
     _revision_hash,
+    matches_manifest,
 )
 
 if TYPE_CHECKING:
@@ -128,11 +129,11 @@ def _members(histories: dict[str, list[str]]) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class _Manifests:
-    """Committed membership for one view. Only the owner audit supplies verified notes."""
+    """Committed membership for one view. Owner projections can share verified metadata."""
 
     root: Path
     members: dict[str, str]
-    verified: Mapping[str, Note] = field(default_factory=dict)
+    verified: Mapping[str, _Source] = field(default_factory=dict)
 
     def read(self, revision: str) -> _Source:
         if revision in self.verified:
@@ -359,8 +360,11 @@ def add_note_sources(
     *,
     scope: AccessScope | None = None,
     note_revision: str | None = None,
+    verified_heads: Mapping[str, NoteRevision[None]] | None = None,
 ) -> None:
     """Select before reading manifests; never inspect denied bodies or descendants."""
+    if verified_heads is not None and (scope is not None or note_revision is not None):
+        raise ValueError('Verified current heads are restricted to full owner projections')
     pins = dict(scope.revisions) if scope is not None and not scope.whole_dataset else None
     restricted = pins is not None
     allowed = {r for r in pins or {} if r.startswith(REVISION)}
@@ -383,7 +387,17 @@ def add_note_sources(
             note: [r['revision'] for r in _history(root, note, registry)]
             for note in registry['notes']
         }
-    manifests = _Manifests(root, _members(histories))
+    if verified_heads is not None and (
+        set(verified_heads) != set(registry['notes'].values())
+        or any(
+            saved['revision'] != key
+            or registry['notes'].get(saved['note']) != key
+            or not matches_manifest(saved)
+            for key, saved in verified_heads.items()
+        )
+    ):
+        raise ValueError('Verified note heads changed during projection. Please retry.')
+    manifests = _Manifests(root, _members(histories), verified_heads or {})
     verified = _verify_manifests(
         manifests,
         store,
@@ -416,11 +430,12 @@ def add_note_sources(
             for note, revision in registry['notes'].items():
                 sources[revision] = _read_revision(root, note, revision, verify_body=False)
     for note, revision in selected.items():
-        sources[revision] = (
-            verified[revision]
-            if revision in verified
-            else _read_revision(root, note, revision, verify_body=False)
-        )
+        if revision in verified:
+            sources[revision] = verified[revision]
+        elif verified_heads is not None:
+            sources[revision] = verified_heads[revision]
+        else:
+            sources[revision] = _read_revision(root, note, revision, verify_body=False)
     _include_derivation_inputs(manifests, sources, pins)
     for revision, saved in sorted(sources.items()):
         text_head = selected.get(saved['note']) == revision
