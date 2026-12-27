@@ -163,12 +163,12 @@ class TestEntityLabel:
         assert {c['id'] for c in candidates} == {WORK, 'urn:project:orion'}
 
     def test_profiles_share_verified_text_but_check_each_pin(self):
-        from knot.retrieval_engine import evidence
+        from knot.evidence import reader
 
         other = {**self.profile, 'entity': 'urn:project:orion'}
         self.write_profiles([self.profile, other])
         store, _, records, labels = self.prepared
-        with patch.object(evidence, '_Evidence', wraps=evidence._Evidence) as readers:
+        with patch.object(reader, 'EvidenceReader', wraps=reader.EvidenceReader) as readers:
             apply_entity_labels(self.root, store, records, labels)
         assert readers.call_count == 1
         other['sources'] = [{**self.source, 'character_offset': 1}]

@@ -13,8 +13,8 @@ from knot.diagnostics.benchmark import (
     _unique_judgements,
     _validate_labels,
 )
+from knot.evidence.reader import EvidenceReader
 from knot.retrieval_engine.context import _prepare
-from knot.retrieval_engine.evidence import _Evidence
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import digest
 from knot.writing.notes import list_notes
@@ -54,7 +54,7 @@ def diagnose(root: str | Path, manifest: Record, responses: list[Record]) -> Rec
             )
             item[outcome].append(row['id'])
 
-    notes, reader = list_notes(root), _Evidence(root, store)
+    notes, reader = list_notes(root), EvidenceReader(root, store)
     # Index current direct derivations only. A historical or transitive ancestor
     # is not evidence of a useful current description of this particular span.
     descriptions = []

@@ -10,8 +10,8 @@ from typing import Any
 
 from pyoxigraph import Store
 
+from knot.evidence.reader import EvidenceReader
 from knot.graph.resources import ONTOLOGY_PATH
-from knot.retrieval_engine.evidence import _Evidence
 from knot.shared.storage import digest, managed_path
 
 
@@ -77,7 +77,7 @@ class Snapshot:
         return {'input_files': self.files, 'verified_files': dict(sorted(self.sources.items()))}
 
 
-class Evidence(_Evidence):
+class Evidence(EvidenceReader):
     def __init__(self, snapshot: Snapshot, store: Store, max_revisions: int) -> None:
         super().__init__(snapshot.root, store, max_revisions=max_revisions)
         self.snapshot = snapshot

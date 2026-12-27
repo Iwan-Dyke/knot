@@ -15,8 +15,9 @@ from typing import Any
 
 from pyoxigraph import Store
 
+from knot.evidence.pins import Citation
+from knot.evidence.reader import EvidenceReader
 from knot.retrieval_engine.context import Prepared, _prepare
-from knot.retrieval_engine.evidence import Citation, _Evidence
 from knot.retrieval_engine.graph import _retrieve
 from knot.retrieval_engine.policy import Policy
 from knot.retrieval_engine.response import Envelope, _quotation, serialise
@@ -40,7 +41,7 @@ def _distribution(samples: list[float]) -> dict[str, float]:
 
 def _validate_labels(root: Path, manifest: Record) -> None:
     # Validate labels directly against source bytes, independently of graph paths.
-    reader = _Evidence(root, Store())
+    reader = EvidenceReader(root, Store())
     ids = [q['id'] for q in manifest['questions']]
     if len(ids) != len(set(ids)) or not ids:
         raise ValueError('Question identifiers must be nonempty and unique')
@@ -64,7 +65,7 @@ def _verified_spans(
     root: str | Path, store: Store, result: Envelope
 ) -> Iterator[tuple[Citation, str, int | None, str, str]]:
     """Verify only evidence actually serialized, never credit unreturned ancestors."""
-    reader = _Evidence(root, store)
+    reader = EvidenceReader(root, store)
     assertion_sources = {
         key for assertion in result.get('assertions', {}).values() for key in assertion['sources']
     }

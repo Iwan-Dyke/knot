@@ -37,6 +37,7 @@ All implementation paths are under `src/knot/`.
 | `reviewing/` | Assertion review events and replay, imported entity decisions and their history |
 | `ingestion/` | Archive inventory, conversion and framework extraction |
 | `graph/` | RDF vocabulary/helpers, query loading, organisation and theme review |
+| `evidence/` | Verified source bytes, exact locators, revision budgets and transitive source pins |
 | `retrieval_engine/` | Retrieval coordination, graph/text search, discovery, selection and response budgets |
 | `evaluation/` | Typed coverage rule, scoped views, input manifests, deterministic receipts and CLI |
 | `interfaces/` | CLI adapters, terminal authoring/curation workflows, MCP and source access grants |
@@ -50,6 +51,13 @@ older public paths such as `knot.notes`; it is not an internal dependency layer.
 Retrieval services coordinate engines; shared ranking, evidence and response code
 must not depend on the coordinator merely to reuse a helper. Review replay is
 separate from review writes. The architecture tests enforce selected boundaries.
+
+`graph/assertions.py` loads RDF and replays reviews without projecting native
+notes. Note validation uses this lower layer. `graph/query.py` composes the full
+owner view. The evidence reader works only with the supplied projection. It
+cannot fetch additional note heads or widen a grant. The owner curation adapter
+can add a specific revision before checking its pins. The old retrieval reader
+name remains an alias for existing callers.
 
 ### Workflow boundaries
 

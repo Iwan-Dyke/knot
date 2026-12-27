@@ -10,8 +10,8 @@ from typing import Any, TypedDict
 
 from pyoxigraph import NamedNode, Store
 
+from knot.evidence.reader import EvidenceReader
 from knot.graph.rdf import META, VOCAB, term_value, values
-from knot.retrieval_engine.evidence import _Evidence
 
 
 class NoteRecords(TypedDict):
@@ -23,11 +23,11 @@ def curated_notes(
     root: str | Path, store: Store, entity_ids: Iterable[str], *, include_all: bool = False
 ) -> NoteRecords:
     """Export verified current notes once, indexed by declared canonical associations."""
-    return _verified_notes(_Evidence(root, store), entity_ids, include_all=include_all)
+    return _verified_notes(EvidenceReader(root, store), entity_ids, include_all=include_all)
 
 
 def _verified_notes(
-    reader: _Evidence, entity_ids: Iterable[str], *, include_all: bool
+    reader: EvidenceReader, entity_ids: Iterable[str], *, include_all: bool
 ) -> NoteRecords:
     """Share verified bytes only with other projections of this same store."""
     store = reader.store

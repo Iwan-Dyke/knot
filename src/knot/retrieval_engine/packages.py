@@ -8,10 +8,10 @@ from typing import Any
 
 from pyoxigraph import Store
 
+from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, VOCAB, values
 from knot.retrieval_engine.context import Labels
-from knot.retrieval_engine.evidence import _Evidence
 from knot.retrieval_engine.graph import _include_assertion
 from knot.retrieval_engine.response import Envelope, _citation_failure
 from knot.retrieval_engine.selection import QUALIFICATION, Package
@@ -130,7 +130,7 @@ def _packages(
     original: Store,
     labels: Labels,
     types: dict[str, set[str]],
-    evidence: _Evidence,
+    evidence: EvidenceReader,
 ) -> list[Package]:
     """Prepare each complete path once; selection never re-reads graph evidence."""
     by_id = {record['id']: record for record in records}

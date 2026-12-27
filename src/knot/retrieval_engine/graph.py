@@ -9,10 +9,10 @@ from pathlib import Path
 
 from pyoxigraph import Literal, NamedNode, Store
 
+from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.retrieval_engine.context import Labels
-from knot.retrieval_engine.evidence import _Evidence
 from knot.retrieval_engine.policy import FRAMEWORK, GENERIC, Policy
 from knot.retrieval_engine.response import Envelope, _envelope, _measure, _prune
 from knot.shared.vocabulary import local_name
@@ -29,7 +29,7 @@ def _include_assertion(
     original: Store,
     labels: Labels,
     types: dict[str, set[str]],
-    evidence: _Evidence,
+    evidence: EvidenceReader,
 ) -> None:
     aid = record['id']
     if aid in trial['assertions']:
@@ -117,7 +117,7 @@ def _retrieve(
     if seed is None or seed not in labels:
         raise ValueError('Select an active canonical IRI using lookup first')
     # Count derived inputs within the graph traversal's existing work envelope.
-    evidence = _Evidence(root, store, max_revisions=policy.max_expanded * policy.max_degree)
+    evidence = EvidenceReader(root, store, max_revisions=policy.max_expanded * policy.max_degree)
     adjacency: defaultdict[str, list[tuple[int, str, str, Record, Record]]] = defaultdict(list)
     types: defaultdict[str, set[str]] = defaultdict(set)
     outgoing = list(policy.outgoing) + (list(FRAMEWORK) if policy.include_frameworks else [])

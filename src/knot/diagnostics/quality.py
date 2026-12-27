@@ -24,6 +24,7 @@ from knot.diagnostics.reports import READ_ERRORS, Counts, Report, Reporter, _dia
 from knot.diagnostics.reports import REPORT_VERSION as REPORT_VERSION
 from knot.diagnostics.reports import RULESET_VERSION as RULESET_VERSION
 from knot.diagnostics.reports import compare_reports as compare_reports
+from knot.evidence.reader import EvidenceReader
 from knot.graph.rdf import (
     META,
     VOCAB,
@@ -31,7 +32,6 @@ from knot.graph.rdf import (
     term_value,
     values,
 )
-from knot.retrieval_engine.evidence import _Evidence
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import digest, managed_path
 from knot.writing.notes import (
@@ -130,7 +130,7 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
             if derivation:
                 try:
                     if reader is None:
-                        reader = _Evidence(root, graph.store, verify_derivation=False)
+                        reader = EvidenceReader(root, graph.store, verify_derivation=False)
                     validate_sources(root, derivation['sources'], reader=reader)
                     valid_derivations[revision] = derivation
                 except READ_ERRORS as error:
@@ -222,7 +222,7 @@ def _audit_evidence(
     except READ_ERRORS as error:
         report('errors', 'invalid_evidence_accounts', 'curation/evidence-accounts.json', error)
     try:
-        reader = _Evidence(root, store, verify_derivation=False)
+        reader = EvidenceReader(root, store, verify_derivation=False)
     except READ_ERRORS as error:
         report('errors', 'invalid_evidence_index', 'migration/conversion.json', error)
         reader = None

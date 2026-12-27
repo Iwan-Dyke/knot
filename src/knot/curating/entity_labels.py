@@ -43,8 +43,8 @@ def apply_entity_labels(
     scope: AccessScope | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
     """Copy display fields after access filtering; never infer or mutate identities."""
+    from knot.evidence.reader import EvidenceReader
     from knot.graph.query import identity_bindings
-    from knot.retrieval_engine.evidence import _Evidence
 
     path = managed_path(root, 'curation/entity-labels.json')
     if not path.exists():
@@ -89,7 +89,7 @@ def apply_entity_labels(
         # Profiles share a ledger and verified text only within this eligible view.
         # Each profile still has its own hashes, quotation and offsets to check.
         if reader is None:
-            reader = _Evidence(root, store, verify_derivation=False)
+            reader = EvidenceReader(root, store, verify_derivation=False)
         validate_sources(root, profile['sources'], reader=reader)
         profiles[entity] = profile
     if not profiles:

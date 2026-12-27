@@ -8,12 +8,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from knot.evidence.pins import Citation
+from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.query import identity_bindings
 from knot.graph.rdf import DERIVED, VOCAB, one, values
 from knot.retrieval_engine.context import Labels, _prepare
 from knot.retrieval_engine.discovery_score import DiscoveryQuestion
-from knot.retrieval_engine.evidence import Citation, _Evidence
 from knot.retrieval_engine.packages import Candidate
 from knot.retrieval_engine.policy import Policy
 from knot.retrieval_engine.ranking import Score
@@ -82,7 +83,7 @@ def _routes(records: list[Record]) -> dict[str, list[_Association]]:
 class _Discovery:
     """References and candidates for one question within its source grants."""
 
-    reader: _Evidence
+    reader: EvidenceReader
     labels: Labels
     canonical_targets: set[str]
     stats: Envelope
@@ -371,7 +372,7 @@ def discover(
         and (not accepted_only or r['status'] == 'Accepted')
     ]
     reader, scorer = (
-        _Evidence(root, store, max_revisions=limits.max_source_revisions),
+        EvidenceReader(root, store, max_revisions=limits.max_source_revisions),
         DiscoveryQuestion(question),
     )
     scorer.fit(' '.join(e['quote'] for e in r['evidence']) for r in records)
@@ -449,7 +450,7 @@ def gather(
             or not values(prepared[0], revision, VOCAB + 'snapshotPath')
         ):
             raise ValueError('Select an active canonical IRI or permitted source unit')
-    reader = _Evidence(root, prepared[0], max_revisions=limits.max_source_revisions)
+    reader = EvidenceReader(root, prepared[0], max_revisions=limits.max_source_revisions)
     count = min(
         max(1, len(subjects)),
         policy.max_expanded,

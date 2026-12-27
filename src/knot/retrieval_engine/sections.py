@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING, Any
 
 from pyoxigraph import NamedNode, Store
 
+from knot.evidence.pins import Citation
+from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, META, VOCAB, term_value, values
-from knot.retrieval_engine.evidence import Citation, _Evidence
 from knot.retrieval_engine.policy import Policy
 from knot.retrieval_engine.ranking import _Question, tokens
 from knot.retrieval_engine.response import Envelope, _citation_failure, _omit
@@ -85,7 +86,7 @@ class _TextSearch:
     records: list[Record]
     aliases: Collection[str]
     scorer: _Question
-    evidence: _Evidence
+    evidence: EvidenceReader
     policy: Policy
     limits: Limits
     cap: int

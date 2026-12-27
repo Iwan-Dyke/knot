@@ -13,8 +13,8 @@ from knot.graph.rdf import DERIVED, RDF_TYPE, VOCAB, one, values
 from knot.shared.storage import managed_path
 
 if TYPE_CHECKING:
+    from knot.evidence.reader import EvidenceReader
     from knot.interfaces.access import AccessScope
-    from knot.retrieval_engine.evidence import _Evidence
 
 
 CONTEXT_FIELDS = ('id', 'relationship', 'qualification', 'reviewer')
@@ -40,7 +40,7 @@ def _validate_group(group: dict[str, Any]) -> None:
         NamedNode(member)
 
 
-def _covered(reader: _Evidence, assertion: str, pins: list[SourcePin]) -> bool:
+def _covered(reader: EvidenceReader, assertion: str, pins: list[SourcePin]) -> bool:
     revisions = {pin['revision'] for pin in pins}
     for evidence in values(reader.store, assertion, DERIVED):
         if one(reader.store, evidence.value, VOCAB + 'revision').value not in revisions:
@@ -72,10 +72,10 @@ def annotate_accounts(
     records: list[dict[str, Any]],
     *,
     scope: AccessScope | None = None,
-    reader: _Evidence | None = None,
+    reader: EvidenceReader | None = None,
 ) -> list[dict[str, Any]]:
     """Copy qualified records after access filtering; never infer account equivalence."""
-    from knot.retrieval_engine.evidence import _Evidence
+    from knot.evidence.reader import EvidenceReader
 
     result = [
         {
@@ -136,7 +136,7 @@ def annotate_accounts(
                 raise ValueError('Unknown evidence account assertion')
         if not present:
             continue
-        reader = reader or _Evidence(root, store, verify_derivation=False)
+        reader = reader or EvidenceReader(root, store, verify_derivation=False)
         validate_sources(root, pins, store=store, reader=reader)
         context = {key: group[key] for key in CONTEXT_FIELDS}
         verified_spans = [

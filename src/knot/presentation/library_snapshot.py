@@ -18,6 +18,7 @@ from pyoxigraph import Literal, NamedNode, RdfFormat, Store
 
 from knot.curating.entity_labels import apply_entity_labels
 from knot.curating.evidence_accounts import annotate_accounts
+from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record, entries
 from knot.graph.query import identity_bindings, load_store
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
@@ -31,7 +32,6 @@ from knot.presentation.relationship_labels import (
     relationship_label,
 )
 from knot.retrieval_engine.context import _labels
-from knot.retrieval_engine.evidence import _Evidence
 from knot.reviewing.identities import history as identity_history
 from knot.reviewing.state import ReviewEvent, read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
@@ -162,7 +162,7 @@ class _SourceIndex:
                 self.pending.append((record, format))
         return sha
 
-    def source_record(self, revision: str, evidence_reader: _Evidence) -> Record:
+    def source_record(self, revision: str, evidence_reader: EvidenceReader) -> Record:
         if revision in self.sources:
             return self.sources[revision]
         text, verified = evidence_reader.revision(revision)
@@ -181,7 +181,7 @@ class _SourceIndex:
             self.source_record(pin['revision'], evidence_reader)
         return record
 
-    def evidence(self, aid: str, evidence_reader: _Evidence) -> list[Record]:
+    def evidence(self, aid: str, evidence_reader: EvidenceReader) -> list[Record]:
         pins = []
         for item in values(evidence_reader.store, aid, DERIVED):
             quote, source = evidence_reader.citation(item.value)
@@ -242,7 +242,7 @@ def _review_history(
         if projection:
             history_store.load(input=projection, format=RdfFormat.TRIG)
         add_note_sources(root, history_store, history_store, {})
-        history_reader = _Evidence(root, history_store)
+        history_reader = EvidenceReader(root, history_store)
         for aid in {e['target'] for e in events} | {
             e['replacement_id'] for e in events if 'replacement_id' in e
         }:
@@ -351,7 +351,7 @@ def build_snapshot(
     }
     records = displayed[: len(records)]
     records = annotate_accounts(root, store, records)
-    reader = _Evidence(root, store)
+    reader = EvidenceReader(root, store)
     payload = _verified_notes(reader, [], include_all=True)
     association_captions = association_labels(store)
     notes: dict[str, Record] = {}

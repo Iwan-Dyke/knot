@@ -14,9 +14,9 @@ from pyoxigraph import Store
 from knot.diagnostics.benchmark import Record, _assess, _distribution, _validate_labels
 from knot.evaluation import CoverageRequest, answer_question, answering, evaluate, explanations
 from knot.evaluation.snapshot import Snapshot, canonical_hash
+from knot.evidence.reader import EvidenceReader
 from knot.interfaces.access import AccessScope
 from knot.retrieval_engine.context import _prepare
-from knot.retrieval_engine.evidence import _Evidence
 from knot.retrieval_engine.policy import Policy
 from knot.retrieval_engine.response import Envelope
 from knot.retrieval_engine.service import retrieve
@@ -112,7 +112,7 @@ def _validate(root: Path, manifest: Record) -> None:
 def _evidence_package(root: Path, store: Store, receipt: Record) -> Envelope:
     # Reuse the retrieval benchmark's independent source/locator checks for both routes.
     package: Envelope = {'passages': {}, 'sources': {}}
-    reader = _Evidence(root, store)
+    reader = EvidenceReader(root, store)
     for source in receipt.get('sources', []):
         key = str(len(package['sources']))
         package['passages'][key] = source['quote']

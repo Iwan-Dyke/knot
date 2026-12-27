@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Literal, overload
 
 from pyoxigraph import NamedNode, Store
 
+from knot.evidence.pins import Citation
+from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, term_value, values
 from knot.retrieval_engine.context import Prepared, _prepare
-from knot.retrieval_engine.evidence import Citation, _Evidence
 from knot.retrieval_engine.graph import _iri
 from knot.retrieval_engine.packages import Candidate
 from knot.retrieval_engine.packages import _packages as _packages
@@ -96,7 +97,7 @@ def _direct_candidates(
     records: list[Record],
     scores: dict[str, Score],
     scorer: _Question,
-    evidence: _Evidence,
+    evidence: EvidenceReader,
     store: Store,
     policy: Policy,
     cap: int,
@@ -148,7 +149,7 @@ def _graph_candidates(
     adjacency: dict[str, list[_Edge]],
     scores: dict[str, Score],
     types: dict[str, set[str]],
-    evidence: _Evidence,
+    evidence: EvidenceReader,
     store: Store,
     policy: Policy,
     cap: int,
@@ -333,7 +334,7 @@ def _text_candidates(
     records: list[Record],
     aliases: Collection[str],
     scorer: _Question,
-    evidence: _Evidence,
+    evidence: EvidenceReader,
     policy: Policy,
     limits: Limits,
     cap: int,
@@ -406,7 +407,7 @@ def _fuse(
     graph: list[Candidate],
     text: list[Candidate],
     store: Store,
-    evidence: _Evidence,
+    evidence: EvidenceReader,
     scorer: _Question,
 ) -> list[Candidate]:
     """Fuse ranks using existing relevance and exact same-revision support."""
@@ -483,7 +484,7 @@ def _retrieve_ranked(
     prepared: Prepared,
     *,
     collect: Literal[False] = False,
-    reader: _Evidence | None = None,
+    reader: EvidenceReader | None = None,
     definition_order: bool = False,
 ) -> Envelope: ...
 
@@ -499,7 +500,7 @@ def _retrieve_ranked(
     prepared: Prepared,
     *,
     collect: Literal[True],
-    reader: _Evidence | None = None,
+    reader: EvidenceReader | None = None,
     definition_order: bool = False,
 ) -> _Collection: ...
 
@@ -514,7 +515,7 @@ def _retrieve_ranked(
     prepared: Prepared,
     *,
     collect: bool = False,
-    reader: _Evidence | None = None,
+    reader: EvidenceReader | None = None,
     definition_order: bool = False,
 ) -> Envelope | _Collection:
     if type(definition_order) is not bool or (
@@ -541,7 +542,7 @@ def _retrieve_ranked(
         labels.get(seed, []) if seed is not None else [],
         constrain_subject=seed is None and not definition_order,
     )
-    evidence = reader or _Evidence(root, store, max_revisions=limits.max_source_revisions)
+    evidence = reader or EvidenceReader(root, store, max_revisions=limits.max_source_revisions)
     types: defaultdict[str, set[str]] = defaultdict(set)
     adjacency: defaultdict[str, list[_Edge]] = defaultdict(list)
     outgoing = list(policy.outgoing) + (list(FRAMEWORK) if policy.include_frameworks else [])

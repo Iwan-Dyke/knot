@@ -39,6 +39,17 @@ def module_path(module):
     return SOURCE / (OWNERS.get(module, module).replace('.', '/') + '.py')
 
 
+def dependencies(path: Path) -> set[str]:
+    """Include deferred imports and both forms of absolute package import."""
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names.update(f'{node.module}.{name.name}' for name in node.names)
+        elif isinstance(node, ast.Import):
+            names.update(name.name for name in node.names)
+    return {name for name in names if name.startswith('knot.')}
+
+
 def responses(root):
     for mode in ('graph', 'text', 'hybrid'):
         for budget in (4000, 12000):
@@ -53,6 +64,20 @@ def responses(root):
 
 
 class TestArchitecture:
+    def test_evidence_verification_is_independent_of_clients(self):
+        for path in SOURCE.glob('*/*.py'):
+            if path.parent.name in {'_compat', 'retrieval_engine'}:
+                continue
+            imports = dependencies(path)
+            assert not any(name.startswith('knot.retrieval_engine.evidence') for name in imports), (
+                path
+            )
+        for path in (SOURCE / 'evidence').glob('*.py'):
+            assert all(
+                name.startswith(('knot.graph.rdf.', 'knot.shared.', 'knot.evidence.'))
+                for name in dependencies(path)
+            ), path
+
     def test_note_projection_cannot_reenter_the_query_adapter(self):
         for module in (
             'writing.notes',

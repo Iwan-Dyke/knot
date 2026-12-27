@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Any
 
 from pyoxigraph import Store
 
+from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, VOCAB, one, values
-from knot.retrieval_engine.evidence import _Evidence
 from knot.retrieval_engine.ranking import _Question
 from knot.retrieval_engine.response import Envelope
 
@@ -39,7 +39,7 @@ def select_revisions(
     store: Store,
     records: list[Record],
     scorer: _Question,
-    evidence: _Evidence,
+    evidence: EvidenceReader,
     limits: Limits,
     result: Envelope,
     aliases: Iterable[str],

@@ -74,7 +74,7 @@ def _verify_evidence(
 ) -> None:
     """Recheck acceptance evidence strictly and keep rejection available for bad locators."""
     if action in ('accept', 'correct'):
-        from knot.retrieval_engine.evidence import _Evidence
+        from knot.evidence.reader import EvidenceReader
         from knot.writing.notes import REVISION
         from knot.writing.sources import add_note_sources
 
@@ -95,7 +95,7 @@ def _verify_evidence(
         else:
             for revision in native:
                 add_note_sources(root, store, store, {}, note_revision=revision)
-        reader = _Evidence(root, store)
+        reader = EvidenceReader(root, store)
         for evidence in evidence_items:
             reader.citation(evidence['id'])
         if additional_sources:

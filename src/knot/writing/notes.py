@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 from pyoxigraph import BlankNode, NamedNode, Store, Triple
 
+from knot.evidence.pins import NATIVE_REVISION
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, Dataset, write_bytes
 from knot.shared.storage import atomic_json, digest, managed_path
 
@@ -56,7 +57,7 @@ _Keep = NewType('_Keep', object)
 
 
 NOTE = 'urn:knot:note:'
-REVISION = 'urn:knot:note-revision:'
+REVISION = NATIVE_REVISION
 HASH = re.compile(r'[0-9a-f]{64}')
 KEEP = _Keep(object())
 FIELDS = {

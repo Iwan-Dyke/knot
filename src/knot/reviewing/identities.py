@@ -12,17 +12,17 @@ from uuid import uuid4
 
 from pyoxigraph import NamedNode
 
+from knot.evidence.reader import EvidenceReader
 from knot.graph.query import identity_bindings, load_store
 from knot.graph.rdf import BASE, DERIVED, RDF_TYPE, VOCAB, one, values, write_bytes
 from knot.ingestion.identity import binding_outputs, catalogue, json_bytes
 from knot.ingestion.migrate import proposal_id, source_entity
-from knot.retrieval_engine.evidence import _Evidence
 from knot.shared.storage import managed_path
 
 type Record = dict[str, Any]
 
 
-def _pin(reader: _Evidence, key: str, sha: str) -> Record:
+def _pin(reader: EvidenceReader, key: str, sha: str) -> Record:
     quote, evidence = reader.citation(key)
     if evidence['sha256'] != sha or evidence['revision'] != BASE + 'revision:' + sha:
         raise ValueError('Identity source hash or revision mismatch')
@@ -46,7 +46,7 @@ def _evidence(root: Path, binding: Record, entity: str | None) -> list[Record]:
         or source.value == entity
     ):
         raise ValueError('An existing identity conflicts with this match. Check the catalogue.')
-    reader = _Evidence(root, store)
+    reader = EvidenceReader(root, store)
     links = {quad.graph_name for quad in store.quads_for_pattern(source, None, None, None)}
     links.update(quad.graph_name for quad in store.quads_for_pattern(None, None, source, None))
     pins = {}
@@ -154,7 +154,7 @@ def decide_identity(
         return {'id': event['id'], 'action': action, 'proposal': event['proposal']}
 
 
-def history(root: Path, reader: _Evidence) -> list[Record]:
+def history(root: Path, reader: EvidenceReader) -> list[Record]:
     """Read viewer decisions only. The catalogue remains authoritative for bindings."""
     events = []
     for path in managed_path(root, 'reviews/identities').glob('viewer-*.json'):
