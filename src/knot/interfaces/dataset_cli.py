@@ -1,4 +1,4 @@
-"""Create, select or clone a dataset; no automatic commits or pushes."""
+"""Create, select, clone or recover a local dataset."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from knot.writing.datasets import clone, initialise, select
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog='knot dataset', description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('init', 'use'):
         commands.add_parser(name).add_argument('path', type=Path)
@@ -20,9 +20,16 @@ def main(argv: list[str] | None = None) -> None:
     cloning.add_argument('path', type=Path, nargs='?')
     commands.add_parser('show')
     recovery = commands.add_parser(
-        'recover-identities', help='Finish or undo an interrupted identity publication'
+        'recover-identities',
+        help='Finish or undo an interrupted identity publication',
+        description='Check the journal and original event before retaining or undoing a decision.',
     )
-    recovery.add_argument('path', type=Path)
+    recovery.add_argument(
+        'path',
+        type=Path,
+        metavar='PATH',
+        help='Explicit dataset directory. Keeps the current selection.',
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == 'recover-identities':

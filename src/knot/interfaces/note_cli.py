@@ -60,7 +60,11 @@ DELEGATES = {
         False,
         'Serve MCP; use knot mcp --help for startup options',
     ),
-    'dataset': ('knot.interfaces.dataset_cli', False, 'Initialise, select or clone a dataset'),
+    'dataset': (
+        'knot.interfaces.dataset_cli',
+        False,
+        'Initialise, select, clone or recover a dataset',
+    ),
 }
 
 

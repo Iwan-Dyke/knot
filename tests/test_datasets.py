@@ -58,6 +58,12 @@ class TestDataset:
         self.git(root, 'config', 'user.name', 'Test')
         self.git(root, 'config', 'user.email', 'test@example.invalid')
 
+    def test_recovery_help_gives_the_full_path_without_selecting_a_dataset(self):
+        response = self.cli('dataset', 'recover-identities', '--help')
+        assert 'usage: knot dataset recover-identities' in response.stdout
+        assert 'PATH' in response.stdout
+        assert not self.config.exists()
+
     def test_init_is_repeatable_and_capture_uses_selected_folder(self):
         root = self.base / 'local notes'
         self.cli('dataset', 'init', root)
