@@ -7,6 +7,20 @@ const Pattern = require('../src/knot/presentation/library_question_pattern.js');
 const Sparql = require('../src/knot/presentation/library_sparql.js');
 const Files = require('../src/knot/presentation/library_question_files.js');
 
+test('Local editors use the versioned Library engines and exact passage identities', () => {
+  const client = require('../src/knot/presentation/text_client.js');
+  assert.equal(client.contract, 'knot.text/1');
+  assert.equal(client.questions.create, Questions.create);
+  assert.equal(client.pattern.valid, Pattern.valid);
+  assert.equal(client.select, Sparql.select);
+  const pin = { revision: 'first', quote: 'Text', locator: {} };
+  assert.equal(client.questions.passage(pin), null);
+  assert.deepEqual(
+    JSON.parse(client.questions.passage({ ...pin, locator: { characterOffset: 0 } })),
+    ['first', '0', 'Text'],
+  );
+});
+
 test('Exact names, aliases and identifiers stay reachable in long lists', () => {
   const matches = Array.from({ length: 150 }, (_, i) => ({
     key: 'urn:test:' + i,

@@ -29,7 +29,7 @@ from knot.reviewing.writer import ApprovalSession
 from knot.shared.datasets import cli_data_root
 from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
-from knot.writing.notes import create_note, read_note, save_note
+from knot.writing.notes import NoteExists, create_note, read_note, save_note
 
 MAX_REQUEST = 1024 * 1024
 AGENT = 'knot-library'
@@ -238,9 +238,7 @@ class LibraryServer(ThreadingHTTPServer):
                         **fields,
                     )
                 )
-            except ValueError as collision:
-                if str(collision) != 'Note identifier already exists':
-                    raise
+            except NoteExists:
                 saved = read_note(self.root, note_id)
         existing: Mapping[str, Any] = saved
         # Recognise a lost response even when the catalogue changed after the write.

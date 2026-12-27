@@ -149,6 +149,36 @@ bodies/manifests and assertion reviews are unchanged. MCP never runs this write.
 
 ## Owner-local text clients
 
+Trusted, local editors can use `knot.interfaces.text_client`. Require
+`CONTRACT == 'knot.text/1'` before reading or writing. This interface
+discloses the owner's full Library. It has no remote transport and grants
+no MCP access. Always supply an explicit, canonical, existing dataset root.
+
+- `snapshot(root, since=None)` returns `(signature, model)` or `None` for
+  a covered, unchanged signature from that same root. A null signature
+  requires a fresh read. `Changed` means retry. `Incompatible` requires a
+  compatible installation. `WATCH` supplies relative refresh hints.
+- The model is the schema 1 text snapshot below. Use `local_name` for
+  predicate labels and `passage(pin)` for revision, offset and quote.
+  Missing locations have no passage identity.
+- Pass `question_input(model)` unchanged to `questions.create` from
+  `ENGINE_DIRECTORY / 'text_client.js'`. Check its CommonJS `contract`
+  against the same identifier. `run`, `example`, `plan` and `all` use
+  the Library engines. The public `questions` helpers handle verb labels,
+  object and passage identity and choice filtering. `pattern` provides
+  step validation, removal, presets, review matching and the step limit.
+  `select` produces the same read-only query as the Library.
+- `create(root, body, note=…, format=…, title=…, agent=…)` and
+  `save(root, note, body, expected=…, agent=…)` return the saved revision.
+  Both accept a reason. Reuse the same note ID and fields after an uncertain
+  create. `IdentityTaken` rejects a different write. Keep the draft on
+  `Conflict` and compare `current` with the observed revision. `DerivedNote`
+  requires the curation workflow. Neither operation changes review status.
+
+Additive fields may appear within version 1. Incompatible changes to the
+snapshot projection, question surface or write semantics require a new
+identifier in both runtimes. The package version is independent.
+
 Use `knot.presentation.library_snapshot.build_snapshot(root, render_html=False)`
 to obtain the viewer's schema 1 model without invoking Pandoc. Each body retains
 its exact `text` and an empty `html` mapping. Source verification and the active

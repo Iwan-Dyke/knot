@@ -431,6 +431,10 @@ def index_note_revisions(root: str | Path) -> dict[str, int]:
         }
 
 
+class NoteExists(ValueError):
+    """A caller-supplied note identifier has already been committed."""
+
+
 def create_note(
     root: str | Path,
     body: str | bytes = '',
@@ -467,7 +471,7 @@ def create_note(
         registry = _registry(root)
         note = note_id or NOTE + str(uuid4())
         if note in registry['notes']:
-            raise ValueError('Note identifier already exists')
+            raise NoteExists('Note identifier already exists')
         if not _path(root, 'notes/registry.json').exists():
             atomic_json(_path(root, 'notes/registry.json'), registry)
         return _commit(
