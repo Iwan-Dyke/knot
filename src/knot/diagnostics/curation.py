@@ -16,6 +16,7 @@ from knot.diagnostics.benchmark import (
 from knot.evidence.reader import EvidenceReader
 from knot.retrieval_engine.context import _prepare
 from knot.shared.datasets import cli_data_root
+from knot.shared.generation import consistent_read
 from knot.shared.storage import digest
 from knot.writing.notes import list_notes
 
@@ -24,6 +25,7 @@ def _key(label: Record) -> JudgementKey:
     return label['path'], label['sha256'], label['character_offset'], label['quote']
 
 
+@consistent_read
 def diagnose(root: str | Path, manifest: Record, responses: list[Record]) -> Record:
     """Owner-local only: no writes, semantic approval, ranking changes or scoped fallback."""
     root = Path(root)

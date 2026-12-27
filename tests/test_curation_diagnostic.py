@@ -65,6 +65,21 @@ class TestCurationDiagnostic:
             if p.is_file()
         }
 
+    def test_change_after_preparation_invalidates_diagnostics(self, monkeypatch):
+        from knot.diagnostics import curation
+        from knot.shared.generation import DatasetChanged
+
+        prepare = curation._prepare
+
+        def change(*args, **kwargs):
+            result = prepare(*args, **kwargs)
+            create_note(self.root, 'Intervening capture')
+            return result
+
+        monkeypatch.setattr(curation, '_prepare', change)
+        with pytest.raises(DatasetChanged, match='retry'):
+            diagnose(self.root, self.manifest, self.results)
+
     def test_verified_repeated_failures_produce_reviewable_read_only_recommendations(self):
         before = self.inventory()
         report = diagnose(self.root, self.manifest, self.results)

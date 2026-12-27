@@ -73,6 +73,22 @@ class TestBenchmark:
         }
 
     @pytest.mark.integration
+    def test_scoring_must_finish_on_the_prepared_generation(self, monkeypatch):
+        from knot.diagnostics import benchmark
+        from knot.shared.generation import DatasetChanged
+        from knot.writing.notes import create_note
+
+        def change(*args, **kwargs):
+            monkeypatch.setattr(benchmark, '_assess', _assess)
+            result = _assess(*args, **kwargs)
+            create_note(self.root, 'Intervening capture')
+            return result
+
+        monkeypatch.setattr(benchmark, '_assess', change)
+        with pytest.raises(DatasetChanged, match='retry'):
+            evaluate(self.root, self.manifest, runs=1)
+
+    @pytest.mark.integration
     def test_shared_budget_comparison_measures_source_evidence_and_qualifications(self):
         report = evaluate(self.root, self.manifest, runs=2)
         assert 'retrieval_engine/search.py' in report['implementation_sha256']
