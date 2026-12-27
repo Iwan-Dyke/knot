@@ -19,8 +19,9 @@ from knot.graph.rdf import BASE, DERIVED, RDF_TYPE, VOCAB, one, values
 from knot.ingestion.identity import binding_outputs, catalogue, json_bytes
 from knot.ingestion.migrate import proposal_id, source_entity
 from knot.reviewing.publication import publish_identity
+from knot.shared.generation import selected_path
 from knot.shared.publication import dataset_lock
-from knot.shared.storage import managed_path
+from knot.shared.storage import managed_path, unique_fields
 
 type Record = dict[str, Any]
 
@@ -135,7 +136,8 @@ def history(root: Path, reader: EvidenceReader) -> list[Record]:
     """Read viewer decisions only. The catalogue remains authoritative for bindings."""
     events = []
     for path in managed_path(root, 'reviews/identities').glob('viewer-*.json'):
-        item = json.loads(managed_path(root, path.relative_to(root)).read_bytes())
+        raw = selected_path(root, path.relative_to(root).as_posix()).read_bytes()
+        item = json.loads(raw, object_pairs_hook=unique_fields)
         expected = 'urn:knot:identity-review:' + path.stem.removeprefix('viewer-')
         try:
             before, after = item['before'], item['after']

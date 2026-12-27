@@ -8,6 +8,14 @@ import tempfile
 from pathlib import Path
 
 
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """JSON object hook for decisions and immutable state. Never pick a last writer."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('Duplicate JSON field')
+    return fields
+
+
 def managed_path(root: str | Path, relative: str | Path) -> Path:
     """Resolve the chosen root, but never follow redirects inside a dataset."""
     return checked_child(Path(root).resolve(), relative)

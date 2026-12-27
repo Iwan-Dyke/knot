@@ -155,6 +155,45 @@ class TestReadGeneration:
         with pytest.raises(DatasetChanged, match='retry'):
             retrieve(tmp_path, saved['note'])
 
+    def test_first_graph_directory_cannot_appear_only_during_replay(self, tmp_path, monkeypatch):
+        create_note(tmp_path, 'No graph yet')
+        overlay = tmp_path / 'graph/transient.trig'
+        resolve, entries = assertions.GraphInputs.resolve, context.entries
+
+        def publish(path):
+            overlay.parent.mkdir()
+            overlay.write_bytes(b'<urn:knot:metadata> { <urn:a> <urn:b> "temporary" . }')
+            return resolve(path)
+
+        def withdraw(store):
+            assert len(store) == 1
+            overlay.unlink()
+            overlay.parent.rmdir()
+            return entries(store)
+
+        monkeypatch.setattr(assertions.GraphInputs, 'resolve', publish)
+        monkeypatch.setattr(context, 'entries', withdraw)
+        with pytest.raises(DatasetChanged, match='retry'):
+            context._prepare(tmp_path)
+
+    def test_first_registry_cannot_appear_only_during_projection(self, tmp_path, monkeypatch):
+        from knot.writing import sources
+
+        saved = create_note(tmp_path, 'Staged body')
+        registry = tmp_path / 'notes/registry.json'
+        contents = registry.read_bytes()
+        registry.unlink()
+        add = sources.add_note_sources
+
+        def transient(*args, **kwargs):
+            registry.write_bytes(contents)
+            add(*args, **kwargs)
+            registry.unlink()
+
+        monkeypatch.setattr(sources, 'add_note_sources', transient)
+        with pytest.raises(DatasetChanged, match='retry'):
+            retrieve(tmp_path, saved['note'])
+
     def test_checked_native_input_cannot_be_redirected(self, tmp_path):
         saved = create_note(tmp_path, 'Verified')
         path = tmp_path / 'notes/revisions' / (saved['revision'].split(':')[-1] + '.json')

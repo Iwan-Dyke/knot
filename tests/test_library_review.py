@@ -424,6 +424,32 @@ def interrupt(root: Path, boundary: str, *, rollback: bool = False) -> None:
 
 
 class TestRecoverIdentity:
+    def test_transient_identity_history_cannot_escape_the_snapshot(self, imported, monkeypatch):
+        from knot.ingestion.migrate import proposal_id
+        from knot.interfaces import text_client
+        from knot.presentation import library_snapshot
+
+        model = snapshot(imported)
+        review(imported, model, request(model, 'identity'))
+        path = next((imported / 'reviews/identities').glob('viewer-*.json'))
+        original = path.read_bytes()
+        read_history = library_snapshot.identity_history
+
+        def temporary(root, reader):
+            record = json.loads(original)
+            record['reviewer'] = record['after']['reviewer'] = 'Temporary reviewer'
+            record['proposal'] = proposal_id(record['after'])
+            path.write_text(json.dumps(record))
+            try:
+                return read_history(root, reader)
+            finally:
+                path.write_bytes(original)
+
+        monkeypatch.setattr(library_snapshot, 'identity_history', temporary)
+        with pytest.raises(text_client.Changed):
+            text_client.snapshot(imported)
+        assert path.read_bytes() == original
+
     def test_recovery_does_not_discard_staging_in_an_unrecognised_folder(self, tmp_path):
         stage = tmp_path / '.local-runtime/identity.part'
         stage.parent.mkdir()
@@ -511,6 +537,19 @@ class TestRecoverIdentity:
         with pytest.raises(ValueError, match='changed'):
             recover_identity(imported)
         assert all(p.read_bytes() == data for p, data in before.items())
+
+    def test_duplicate_journal_fields_cannot_determine_recovery(self, imported):
+        from knot.shared.storage import digest
+
+        interrupt(imported, 'event')
+        journal = imported / '.local-runtime/identity.json'
+        data = journal.read_bytes().split(b'\n', 1)[1]
+        ambiguous = b'{"version":0,' + data[1:]
+        raw = digest(ambiguous).encode() + b'\n' + ambiguous
+        journal.write_bytes(raw)
+        with pytest.raises(ValueError, match='Invalid identity recovery journal'):
+            recover_identity(imported)
+        assert journal.read_bytes() == raw
 
     def test_damaged_journal_or_event_is_never_replayed(self, imported):
         interrupt(imported, 'event')

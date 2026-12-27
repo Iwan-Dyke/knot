@@ -101,9 +101,12 @@ def read_generation(root: str | Path) -> Iterator[Path]:
         registry = managed_path(base, 'notes/registry.json')
         read.observed[registry] = file_version(registry)
         # A file could have appeared just for the replay, leaving identical
-        # before/after listings. Directory versions also detect these edits.
+        # before/after listings. Include parents even when the first registry
+        # or an entire top-level directory only exists during the read.
+        read.observed[base] = file_version(base)
         for directory in (
             'graph',
+            'notes',
             'reviews',
             'reviews/events',
             'reviews/joins',

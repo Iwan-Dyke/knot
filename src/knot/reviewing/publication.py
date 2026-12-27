@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 from knot.shared.publication import JOURNAL, STAGE, dataset_lock
-from knot.shared.storage import digest, managed_path
+from knot.shared.storage import digest, managed_path, unique_fields
 
 _OUTPUTS = {'graph/knowledge.trig', 'migration/conversion.json', 'migration/REPORT.md'}
 _CATALOGUES = {'curation/entities.json', 'migration/entities.json'}
@@ -69,7 +69,7 @@ def _decode(root: Path, raw: bytes) -> tuple[Path, str, dict[Path, tuple[bytes, 
         checksum, data = raw.split(b'\n', 1)
         if digest(data).encode() != checksum:
             raise ValueError
-        journal = json.loads(data)
+        journal = json.loads(data, object_pairs_hook=unique_fields)
         files = journal['files']
         event_hash = journal['event_hash']
         if (

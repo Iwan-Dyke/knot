@@ -28,6 +28,7 @@ from knot.presentation.styles import load_theme, selected_theme
 from knot.reviewing.writer import ApprovalSession
 from knot.shared.datasets import cli_data_root
 from knot.shared.generation import DatasetChanged, read_generation
+from knot.shared.storage import unique_fields
 from knot.writing.graph_priorities import PriorityConflict, save_priority
 from knot.writing.navigation import theme_choices, validate_navigation
 from knot.writing.notes import NoteExists, StaleRevision, create_note, read_note, save_note
@@ -377,7 +378,7 @@ class LibraryHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(size)
         if len(body) != size:
             raise RequestError(400, 'Incomplete request body')
-        return json.loads(body.decode('utf-8'))
+        return json.loads(body.decode('utf-8'), object_pairs_hook=unique_fields)
 
     def _handle(self) -> None:
         try:

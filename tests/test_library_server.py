@@ -55,7 +55,7 @@ class TestLibraryServer:
             body = None
             if payload is not None:
                 selected.update({'Origin': self.server.origin, 'Content-Type': 'application/json'})
-                body = json.dumps(payload).encode()
+                body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             selected.update(headers or {})
             connection.request(
                 method or ('POST' if payload is not None else 'GET'),
@@ -636,6 +636,24 @@ class TestLibraryServer:
         status, receipt, _ = self.approve(second, current['manifest']['fingerprint'])
         assert status == 200, receipt
         assert receipt['approval']['event']['target'] == second
+
+    def test_a_review_cannot_choose_between_duplicate_actions(self):
+        _, claim = self.pending_claim()
+        model = self.request('api/snapshot')[1]
+        body = json.dumps(
+            dict(
+                target=claim,
+                kind='claim',
+                action='accept',
+                reviewer='Example reviewer',
+                reason='Source checked.',
+                expected=model['manifest']['fingerprint'],
+            )
+        )
+        raw = body.replace('"action":', '"action": "reject", "action":')
+        before = self.files()
+        assert self.request('api/review', payload=raw.encode())[0] == 422
+        assert self.files() == before
 
     def test_review_requires_the_owner_session_and_a_lost_response_cannot_duplicate_a_write(self):
         _, claim = self.pending_claim()
