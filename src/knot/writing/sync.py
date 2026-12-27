@@ -2,35 +2,20 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
-from typing import Protocol
 
-from knot.shared.publication import require_published
+from knot.shared.publication import dataset_lock, require_published
 from knot.shared.storage import validate_dataset_paths
 from knot.writing.datasets import TRANSIENTS, is_dataset
+from knot.writing.git import Git
 
 
-class _Git(Protocol):
-    def __call__(self, *args: str, input: str | None = None) -> str: ...
-
-
-def _repository(data_root: str | Path) -> tuple[_Git, str, str, str, bool]:
+def _repository(data_root: str | Path) -> tuple[Git, str, str, str, bool]:
     data_root = validate_dataset_paths(data_root)
     require_published(data_root)
 
-    def git(*args: str, input: str | None = None) -> str:
-        result = subprocess.run(
-            ['git', '-C', str(data_root), '-c', 'status.relativePaths=false', *args],
-            capture_output=True,
-            text=True,
-            input=input,
-        )
-        if result.returncode:
-            raise ValueError(result.stderr.strip() or result.stdout.strip() or 'Git failed')
-        return result.stdout if '-z' in args else result.stdout.strip()
-
+    git = Git(data_root)
     root = Path(git('rev-parse', '--show-toplevel')).resolve()
     standalone = data_root == root and is_dataset(root)
     if not standalone and data_root != root / 'data':
@@ -59,12 +44,7 @@ def _repository(data_root: str | Path) -> tuple[_Git, str, str, str, bool]:
     return git, remote, destination, prefix, tracking
 
 
-def refresh(data_root: str | Path) -> None:
-    git, remote, destination, prefix, tracking = _repository(data_root)
-    if not tracking:
-        raise ValueError(
-            'No upstream commits available; use knot push for the initial dataset commit'
-        )
+def _clean(git: Git) -> None:
     changes = git('status', '--porcelain', '--untracked-files=all')
     if changes:
         raise ValueError(
@@ -72,13 +52,57 @@ def refresh(data_root: str | Path) -> None:
             '(knot push handles knowledge data; application edits need a separate commit).'
             f'\n{changes}'
         )
+
+
+def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
+    """Only a fast-forward can update this checkout without explicit reconciliation."""
+    if git('rev-list', '--max-count=1', f'{upstream}..{local}'):
+        return
+    immutable = (
+        'reviews/events/',
+        'reviews/joins/',
+        'reviews/identities/',
+        'notes/revisions/',
+        'sources/',
+    )
+    changed = git(
+        'diff',
+        '--no-relative',
+        '--no-renames',
+        '--name-only',
+        '--diff-filter=DMT',
+        '-z',
+        local,
+        upstream,
+        '--',
+    )
+    for path in changed.split('\0'):
+        if path.startswith(prefix) and path.removeprefix(prefix).startswith(immutable):
+            raise ValueError(f'Upstream would replace immutable history at {path!r}')
+
+
+def refresh(data_root: str | Path) -> None:
+    git, remote, destination, prefix, tracking = _repository(data_root)
+    if not tracking:
+        raise ValueError(
+            'No upstream commits available; use knot push for the initial dataset commit'
+        )
+    _clean(git)
+    branch = git('symbolic-ref', 'HEAD')
+    local = git('rev-parse', 'HEAD')
     print(f'Refreshing from: {remote} {destination}', file=sys.stderr)
     try:
-        result = git(
-            'pull', '--ff-only', '--no-rebase', '--no-autostash', '--', remote, destination
-        )
-        validate_dataset_paths(data_root)
-    except ValueError as exc:
+        git('fetch', '--no-tags', '--', remote, destination)
+        upstream = git('rev-parse', '--verify', 'FETCH_HEAD^{commit}')
+        target = upstream
+        _protect_history(git, prefix, local, upstream)
+        with dataset_lock(git.root, exclusive=True):
+            _clean(git)
+            if git('symbolic-ref', 'HEAD') != branch or git('rev-parse', 'HEAD') != local:
+                raise ValueError('Local branch changed. Refresh plan is stale.')
+            result = git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', target)
+            validate_dataset_paths(data_root)
+    except (ValueError, OSError, SyntaxError, KeyError) as exc:
         raise ValueError(
             f'Refresh failed. Resolve the Git issue before retrying knot refresh.\n{exc}'
         ) from exc
@@ -121,30 +145,36 @@ def push(data_root: str | Path) -> None:
         if not message:
             print('Cancelled; nothing staged or committed.', file=sys.stderr)
             return
-        # Enumerate actual changes: Git can reject ignored paths even when they
-        # appear as exclusions in an add pathspec. NULs preserve unusual names.
-        changed_files = git(
-            'ls-files',
-            '--full-name',
-            '-z',
-            '--modified',
-            '--deleted',
-            '--others',
-            '--exclude-standard',
-            '--',
-            *paths,
-        )
-        if changed_files:
-            git(
-                'add',
-                '-A',
-                '--pathspec-from-file=-',
-                '--pathspec-file-nul',
-                input=''.join(
-                    f':(top,literal){name}\0' for name in changed_files.split('\0') if name
-                ),
+        with dataset_lock(git.root, exclusive=True):
+            if (
+                git('diff', '--cached', '--no-relative', '--name-only', '-z').split('\0') != staged
+                or git('status', '--short', '--untracked-files=all', '--', *paths) != changes
+            ):
+                raise ValueError('Changes while awaiting confirmation. Inspect and retry.')
+            # Enumerate actual changes: Git can reject ignored paths even when they
+            # appear as exclusions in an add pathspec. NULs preserve unusual names.
+            changed_files = git(
+                'ls-files',
+                '--full-name',
+                '-z',
+                '--modified',
+                '--deleted',
+                '--others',
+                '--exclude-standard',
+                '--',
+                *paths,
             )
-        print(git('commit', '-m', message), file=sys.stderr)
+            if changed_files:
+                git(
+                    'add',
+                    '-A',
+                    '--pathspec-from-file=-',
+                    '--pathspec-file-nul',
+                    input=''.join(
+                        f':(top,literal){name}\0' for name in changed_files.split('\0') if name
+                    ),
+                )
+            print(git('commit', '-m', message), file=sys.stderr)
     elif not pending:
         print('No knowledge changes or pending commits to push.', file=sys.stderr)
         return

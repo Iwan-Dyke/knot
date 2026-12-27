@@ -152,3 +152,62 @@ class TestSync:
         self.git('branch', '--unset-upstream')
         with pytest.raises(ValueError, match='upstream'):
             refresh(self.root / 'data')
+
+    @pytest.mark.parametrize(
+        'directory',
+        ['reviews/events', 'reviews/joins', 'reviews/identities', 'notes/revisions', 'sources'],
+    )
+    def test_fast_forward_cannot_replace_immutable_history(self, directory):
+        path = 'data/' + directory + '/original'
+        target = self.root / path
+        target.parent.mkdir(parents=True)
+        target.write_text('Original bytes')
+        self.git('add', path)
+        self.git('commit', '-m', 'Preserve history')
+        self.git('push')
+        old = self.git('rev-parse', 'HEAD')
+        other = self.root.parent / 'other'
+        self.git('clone', '--branch', 'main', str(self.remote), str(other))
+        (other / path).write_text('Replacement bytes')
+        self.git(
+            '-C',
+            str(other),
+            '-c',
+            'user.name=Test',
+            '-c',
+            'user.email=test@example.invalid',
+            'commit',
+            '-am',
+            'Change history',
+        )
+        self.git('-C', str(other), 'push')
+        with pytest.raises(ValueError, match='immutable'):
+            refresh(self.root / 'data')
+        assert target.read_text() == 'Original bytes'
+        assert self.git('rev-parse', 'HEAD') == old
+
+    def test_new_staging_during_prompt_is_never_committed(self):
+        (self.root / 'data/note.txt').write_text('Updated')
+
+        def change_staging(prompt):
+            (self.root / 'app.py').write_text('Other work')
+            self.git('add', 'app.py')
+            return 'Owner message'
+
+        with patch('knot.note_cli._ask', side_effect=change_staging):
+            with pytest.raises(ValueError, match='awaiting confirmation'):
+                push(self.root / 'data')
+        assert self.git('diff', '--cached', '--name-only') == 'app.py'
+
+    def test_multi_file_publication_excludes_refresh_and_staging(self):
+        from knot.shared.publication import dataset_lock
+
+        self.advance_remote()
+        with dataset_lock(self.root / 'data', exclusive=True):
+            with pytest.raises(ValueError, match='publication'):
+                refresh(self.root / 'data')
+            (self.root / 'data/note.txt').write_text('Updated')
+            with patch('knot.note_cli._ask', return_value='Test'):
+                with pytest.raises(ValueError, match='publication'):
+                    push(self.root / 'data')
+        assert not self.git('diff', '--cached', '--name-only')

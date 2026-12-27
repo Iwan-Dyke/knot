@@ -27,6 +27,7 @@ from knot.graph.rdf import (
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.graph.themes import memberships, read_memberships, validate_reviews, write_memberships
 from knot.shared.datasets import cli_data_root
+from knot.shared.publication import dataset_lock
 from knot.shared.storage import digest, managed_path
 from knot.shared.theme_definitions import validate_themes
 from knot.shared.vocabulary import KINDS as KINDS
@@ -338,6 +339,11 @@ def entries(
 
 def rebuild(root: str | Path) -> Record:
     root = Path(root).resolve()
+    with dataset_lock(root, exclusive=True):
+        return _rebuild(root)
+
+
+def _rebuild(root: Path) -> Record:
     catalogue = json.loads(managed_path(root, 'organisation/catalogue.json').read_text())
     review_path = managed_path(root, 'organisation/theme-reviews.json')
     theme_reviews = json.loads(review_path.read_text()) if review_path.exists() else None
