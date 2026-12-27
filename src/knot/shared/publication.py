@@ -11,11 +11,12 @@ from pathlib import Path
 from knot.shared.storage import managed_path
 
 JOURNAL = '.local-runtime/identity.json'
+STAGE = '.local-runtime/identity.part'
 
 
 def require_published(root: Path) -> None:
     """Readers must never complete or silently consume an interrupted owner decision."""
-    if managed_path(root, JOURNAL).exists():
+    if managed_path(root, JOURNAL).exists() or managed_path(root, STAGE).exists():
         raise ValueError(
             'Incomplete identity publication. Retry after the writer stops or run '
             'knot dataset recover-identities PATH as the owner.'

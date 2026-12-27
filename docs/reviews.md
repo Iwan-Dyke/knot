@@ -52,7 +52,9 @@ journal prevents recovery, keep the files and reconcile with your backup.
 Do not delete the journal, rerun migration or repeat the review to clear it.
 Inspect History before deciding whether a review still needs attention.
 
-The temporary journal includes private pre-publication data. Keep it local.
+The temporary journal and reserved `.local-runtime/identity.part` staging file
+can include private pre-publication data. Keep both local. Recovery discards
+incomplete staging bytes. Only a published event establishes a decision.
 This protocol requires a single Linux filesystem supporting file locks,
 atomic replacement, hard links and directory sync. Readers, including MCP,
 never perform recovery.

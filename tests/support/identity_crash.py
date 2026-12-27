@@ -17,6 +17,8 @@ def main() -> None:
     replace, unlink = os.replace, os.unlink
 
     def interrupt_replace(source: Path, target: Path) -> None:
+        if boundary == 'staged:' + Path(target).name:
+            os._exit(73)
         replace(source, target)
         path = Path(target)
         if boundary == path.name or (boundary == 'event' and path.parent.name == 'identities'):
@@ -25,6 +27,8 @@ def main() -> None:
     link = os.link
 
     def interrupt_link(source: Path, target: Path) -> None:
+        if boundary == 'staged:' + ('event' if target.parent.name == 'identities' else target.name):
+            os._exit(73)
         link(source, target)
         if boundary == target.name or (boundary == 'event' and target.parent.name == 'identities'):
             os._exit(73)

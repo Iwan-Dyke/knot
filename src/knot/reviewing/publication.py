@@ -6,13 +6,12 @@ import base64
 import json
 import os
 import re
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from knot.shared.publication import JOURNAL, dataset_lock
+from knot.shared.publication import JOURNAL, STAGE, dataset_lock
 from knot.shared.storage import digest, managed_path
 
 _OUTPUTS = {'graph/knowledge.trig', 'migration/conversion.json', 'migration/REPORT.md'}
@@ -30,17 +29,15 @@ def _sync_directory(directory: Path) -> None:
 
 def _write(root: Path, path: Path, content: bytes, *, create: bool = False) -> None:
     """Stage outside the authoritative tree. Never overwrite a published event."""
-    runtime = managed_path(root, '.local-runtime')
-    with tempfile.NamedTemporaryFile(dir=runtime, delete=False) as file:
-        temporary = Path(file.name)
-        try:
+    # The exclusive dataset lock gives this transaction one reserved slot.
+    # A crash can leave it empty, partial, or linked to the journal/event.
+    temporary = managed_path(root, STAGE)
+    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as file:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
-        except OSError:
-            temporary.unlink(missing_ok=True)
-            raise
-    try:
         if create:
             os.link(temporary, path)
         else:
@@ -48,7 +45,7 @@ def _write(root: Path, path: Path, content: bytes, *, create: bool = False) -> N
         _sync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
-    _sync_directory(runtime)
+    _sync_directory(temporary.parent)
 
 
 def _clear(path: Path) -> None:
@@ -99,7 +96,16 @@ def _decode(root: Path, raw: bytes) -> tuple[Path, str, dict[Path, tuple[bytes, 
 
 def _recover(root: Path) -> Outcome:
     journal = managed_path(root, JOURNAL)
+    stage = managed_path(root, STAGE)
     if not journal.exists():
+        if stage.exists():
+            if not all(managed_path(root, name).is_file() for name in _OUTPUTS) or not any(
+                managed_path(root, name).is_file() for name in _CATALOGUES
+            ):
+                raise ValueError(
+                    'Missing identity import. Preserve staging and inspect the dataset.'
+                )
+            _clear(stage)
         return 'clean'
     event, event_hash, changes = _decode(root, journal.read_bytes())
     committed = event.exists()
@@ -116,6 +122,8 @@ def _recover(root: Path) -> Outcome:
             raise ValueError('An identity output changed. Manual reconciliation is required.')
         if not committed:
             undo.append((path, before, after))
+    if stage.exists():
+        _clear(stage)
     for path, before, after in reversed(undo):
         if event.exists() or digest(path.read_bytes()) != after:
             raise ValueError(

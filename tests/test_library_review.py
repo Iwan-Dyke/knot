@@ -424,6 +424,14 @@ def interrupt(root: Path, boundary: str, *, rollback: bool = False) -> None:
 
 
 class TestRecoverIdentity:
+    def test_recovery_does_not_discard_staging_in_an_unrecognised_folder(self, tmp_path):
+        stage = tmp_path / '.local-runtime/identity.part'
+        stage.parent.mkdir()
+        stage.write_bytes(b'Other data')
+        with pytest.raises(ValueError, match='Missing identity import'):
+            recover_identity(tmp_path)
+        assert stage.read_bytes() == b'Other data'
+
     @pytest.mark.parametrize(
         'boundary',
         [
@@ -447,6 +455,7 @@ class TestRecoverIdentity:
             assert (imported / '.local-runtime/identity.json').is_file()
         state = recover_identity(imported)
         assert recover_identity(imported) == 'clean'
+        assert not list((imported / '.local-runtime').iterdir())
         after = snapshot(imported)
         if boundary in {'event', 'cleanup'}:
             assert state == ('committed' if boundary == 'event' else 'clean')
@@ -459,6 +468,29 @@ class TestRecoverIdentity:
             assert input_signature(imported) == baseline
             assert not identity_bindings(load_store(imported / 'graph'))
             assert review(imported, after, request(after, 'identity'))['action'] == 'accept'
+
+    @pytest.mark.parametrize(
+        'next_write',
+        [
+            'identity.json',
+            'entities.json',
+            'knowledge.trig',
+            'conversion.json',
+            'REPORT.md',
+            'event',
+        ],
+    )
+    def test_owner_can_remove_interrupted_private_staging(self, imported, next_write):
+        baseline = input_signature(imported)
+        interrupt(imported, 'staged:' + next_write)
+        with pytest.raises(ValueError, match='recover-identities'):
+            load_store(imported / 'graph')
+        assert recover_identity(imported) == (
+            'clean' if next_write == 'identity.json' else 'rolled-back'
+        )
+        assert input_signature(imported) == baseline
+        assert not list((imported / '.local-runtime').iterdir())
+        assert snapshot(imported)['identity_reviews'] == []
 
     @pytest.mark.parametrize(
         'file', ['REPORT.md', 'conversion.json', 'knowledge.trig', 'entities.json']
