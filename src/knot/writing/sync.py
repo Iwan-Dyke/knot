@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+from knot.shared.generation import Version, file_version
 from knot.shared.publication import dataset_lock, require_published
 from knot.shared.storage import DATASET_DIRECTORIES, validate_dataset_paths
 from knot.writing.datasets import TRANSIENTS, is_dataset
@@ -154,6 +155,30 @@ def refresh(
     print(result or 'Refresh complete.')
 
 
+def _proposal(git: Git, prefix: str, paths: list[str]) -> tuple[str, dict[str, Version]]:
+    """Bind the prompt to the branch, exact index entries and dirty file versions."""
+    state = git('status', '--porcelain=v2', '--branch', '--untracked-files=all', '-z', '--', *paths)
+    # Git can reject ignored paths even when they appear as exclusions in
+    # an add pathspec. Enumerate only actual changes, preserving unusual names.
+    changed = git(
+        'ls-files',
+        '--full-name',
+        '-z',
+        '--modified',
+        '--deleted',
+        '--others',
+        '--exclude-standard',
+        '--',
+        *paths,
+    )
+    files = {
+        name: file_version(git.root / name.removeprefix(prefix))
+        for name in changed.split('\0')
+        if name
+    }
+    return state, files
+
+
 def push(data_root: str | Path) -> None:
     from knot.interfaces.note_cli import _ask
 
@@ -173,14 +198,18 @@ def push(data_root: str | Path) -> None:
         ':(top)' + (prefix.rstrip('/') or '*'),
         *[f':(top,exclude){p.rstrip("/")}' for p in excluded],
     ]
+    branch = git('symbolic-ref', '--quiet', '--short', 'HEAD')
+    proposal = _proposal(git, prefix, paths)
     changes = git('status', '--short', '--untracked-files=all', '--', *paths)
     if tracking:
-        pending = git('log', '--oneline', '@{upstream}..HEAD')
+        tip = git('rev-parse', 'HEAD')
+        pending = git('log', '--oneline', f'@{{upstream}}..{tip}')
     else:
         try:
-            pending = git('log', '--oneline', 'HEAD')
+            tip = git('rev-parse', 'HEAD')
+            pending = git('log', '--oneline', tip)
         except ValueError:
-            pending = ''
+            tip = pending = ''
     print(f'Push destination: {remote} {destination}', file=sys.stderr)
     if pending:
         print(f'Pending commits (all will be pushed):\n{pending}', file=sys.stderr)
@@ -191,43 +220,38 @@ def push(data_root: str | Path) -> None:
             print('Cancelled; nothing staged or committed.', file=sys.stderr)
             return
         with dataset_lock(git.root, exclusive=True):
-            if (
-                git('diff', '--cached', '--no-relative', '--name-only', '-z').split('\0') != staged
-                or git('status', '--short', '--untracked-files=all', '--', *paths) != changes
-            ):
+            index = git('diff', '--cached', '--no-relative', '--name-only', '-z')
+            if index.split('\0') != staged or proposal != _proposal(git, prefix, paths):
                 raise ValueError('Changes while awaiting confirmation. Inspect and retry.')
-            # Enumerate actual changes: Git can reject ignored paths even when they
-            # appear as exclusions in an add pathspec. NULs preserve unusual names.
-            changed_files = git(
-                'ls-files',
-                '--full-name',
-                '-z',
-                '--modified',
-                '--deleted',
-                '--others',
-                '--exclude-standard',
-                '--',
-                *paths,
-            )
+            changed_files = proposal[1]
             if changed_files:
                 git(
                     'add',
                     '-A',
                     '--pathspec-from-file=-',
                     '--pathspec-file-nul',
-                    input=''.join(
-                        f':(top,literal){name}\0' for name in changed_files.split('\0') if name
-                    ),
+                    input=''.join(f':(top,literal){name}\0' for name in changed_files),
                 )
             print(git('commit', '-m', message), file=sys.stderr)
+            tip = git('rev-parse', 'HEAD')
     elif not pending:
         print('No knowledge changes or pending commits to push.', file=sys.stderr)
         return
     try:
-        git('push', '--set-upstream', '--', remote, f'HEAD:{destination}')
+        # A writer advancing the local branch after confirmation stays local.
+        git('push', '--', remote, f'{tip}:{destination}')
     except ValueError as exc:
         raise ValueError(
             f'Push failed; local commits are retained. Resolve the Git error and retry '
             f'knot push.\n{exc}'
         ) from exc
+    if not tracking:
+        # Pushing an object ID cannot set branch tracking via --set-upstream.
+        upstream = remote + '/' + destination.removeprefix('refs/heads/')
+        try:
+            git('branch', f'--set-upstream-to={upstream}', '--', branch)
+        except ValueError as error:
+            raise ValueError(
+                'Pushed the commit. Configure branch tracking before refreshing.'
+            ) from error
     print('Knowledge committed and pushed.' if changes else 'Pending commits pushed.')

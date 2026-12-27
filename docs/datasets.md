@@ -320,7 +320,11 @@ repository. Legacy mixed repositories still update their whole branch.
 
 `knot push` displays changes and pending commits, asks for a commit message when
 there are changes, and excludes drafts, views, local runtimes and locks. Staged
-transient files cause it to stop. A standalone dataset repository should contain
+transient files cause it to stop. If the branch, index or changed files move
+while you confirm, inspect the new state and retry. KNOT pushes a specific
+commit ID so later local commits remain pending. Keep other Git clients out
+of the checkout while staging and committing. Their writes do not follow
+KNOT's local locks. A standalone dataset repository should contain
 only dataset material; all other committed files and pending commits on its branch
 are pushed too. No operation silently accepts claims or resolves note conflicts.
 A failed push retains local commits, and retry does not create duplicate commits.

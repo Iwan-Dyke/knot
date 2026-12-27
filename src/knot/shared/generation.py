@@ -28,7 +28,8 @@ def _changed() -> DatasetChanged:
 type Version = tuple[int, int, int, int, int] | None
 
 
-def _version(path: Path) -> Version:
+def file_version(path: Path) -> Version:
+    """Detect replacement or an intervening edit, without following the final link."""
     try:
         info = path.stat(follow_symlinks=False)
     except FileNotFoundError:
@@ -51,7 +52,7 @@ def _controls(root: Path) -> dict[Path, tuple[Version, bytes]]:
     paths.extend(managed_path(root, 'reviews/joins').glob('*.json'))
     result = {}
     for path in paths:
-        version = _version(path)
+        version = file_version(path)
         if version is None:
             continue
         if path.is_symlink():
@@ -81,7 +82,7 @@ def selected_path(root: str | Path, relative: str) -> Path:
         return managed_path(root, relative)
     path = checked_child(current.root, relative)
     if path not in current.observed:
-        current.observed[path] = _version(path)
+        current.observed[path] = file_version(path)
     return path
 
 
@@ -98,7 +99,7 @@ def read_generation(root: str | Path) -> Iterator[Path]:
         # The registry is a single atomic commit point. A grant for archive
         # evidence alone must not cause any native revision input to be read.
         registry = managed_path(base, 'notes/registry.json')
-        read.observed[registry] = _version(registry)
+        read.observed[registry] = file_version(registry)
         # A file could have appeared just for the replay, leaving identical
         # before/after listings. Directory versions also detect these edits.
         for directory in (
@@ -111,7 +112,7 @@ def read_generation(root: str | Path) -> Iterator[Path]:
             'migration',
         ):
             path = checked_child(base, directory)
-            read.observed[path] = _version(path)
+            read.observed[path] = file_version(path)
         try:
             before = _controls(base)
         except FileNotFoundError as error:
@@ -123,7 +124,7 @@ def read_generation(root: str | Path) -> Iterator[Path]:
             _active.reset(token)
             try:
                 if before != _controls(base) or any(
-                    _version(path) != version for path, version in read.observed.items()
+                    file_version(path) != version for path, version in read.observed.items()
                 ):
                     raise _changed()
             except OSError as error:

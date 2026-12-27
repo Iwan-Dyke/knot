@@ -206,6 +206,30 @@ class TestSync:
                 push(self.root / 'data')
         assert self.git('diff', '--cached', '--name-only') == 'app.py'
 
+    @pytest.mark.parametrize('change', ['body', 'index', 'tip'])
+    def test_same_paths_while_confirming_do_not_authorise_other_writes(self, change):
+        path = self.root / 'data/note.txt'
+        before = self.git('rev-parse', '@{upstream}')
+        path.write_text('Changed.')
+        if change == 'index':
+            self.git('add', 'data/note.txt')
+
+        def publish_during_prompt(prompt):
+            if change == 'tip':
+                self.git('commit', '--allow-empty', '-m', 'Another writer')
+            else:
+                path.write_text('Revised.')
+                if change == 'index':
+                    self.git('add', 'data/note.txt')
+            return 'Owner confirmation'
+
+        with patch('knot.note_cli._ask', side_effect=publish_during_prompt):
+            with pytest.raises(ValueError, match='awaiting confirmation'):
+                push(self.root / 'data')
+        assert self.git('rev-parse', '@{upstream}') == before
+        assert self.git('status', '--porcelain')
+        assert path.read_text() == ('Changed.' if change == 'tip' else 'Revised.')
+
     def test_multi_file_publication_excludes_refresh_and_staging(self):
         from knot.shared.publication import dataset_lock
 
@@ -218,6 +242,23 @@ class TestSync:
                 with pytest.raises(ValueError, match='publication'):
                     push(self.root / 'data')
         assert not self.git('diff', '--cached', '--name-only')
+
+    def test_commit_after_confirmation_stays_local(self, monkeypatch):
+        from knot.writing.git import Git
+
+        (self.root / 'data/note.txt').write_text('Owner edit')
+        run = Git.__call__
+
+        def another_writer(repo, *args, **opts):
+            if args[0] == 'push':
+                self.git('commit', '--allow-empty', '-m', 'Another writer')
+            return run(repo, *args, **opts)
+
+        monkeypatch.setattr(Git, '__call__', another_writer)
+        with patch('knot.note_cli._ask', return_value='Owner message'):
+            push(self.root / 'data')
+        assert self.git('log', '-1', '--format=%s', '@{upstream}') == 'Owner message'
+        assert self.git('log', '-1', '--format=%s', 'HEAD') == 'Another writer'
 
     def test_refresh_cannot_import_private_recovery_journals(self):
         from knot.writing.datasets import clone
