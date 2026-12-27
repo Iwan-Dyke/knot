@@ -14,7 +14,8 @@ from knot.diagnostics.quality import audit
 from knot.graph.assertions import GraphInputs
 from knot.graph.knowledge import rebuild
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one
-from knot.reviewing.state import EVENTS, ReviewEvent, join_receipt, read_events
+from knot.reviewing.incoming import validate_incoming
+from knot.reviewing.state import ReviewEvent, join_receipt, read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest
 from knot.writing.git import Git
 from knot.writing.notes import REVISION, verify_note_lineage
@@ -75,7 +76,7 @@ def check_forward(git: Git, prefix: str, upstream: str, *, graph: bool, registry
         candidate = Path(directory)
         git.materialise(files, candidate)
         if graph:
-            GraphInputs.resolve(candidate / 'graph').load(history=True)
+            _checked_events(candidate, {e['id'] for e in read_events(git.root)})
         if registry:
             verify_note_lineage(git.root, candidate)
 
@@ -143,34 +144,19 @@ def _new_metadata(base: Path, delta: Store, assertions: set[NamedNode]) -> None:
             raise ValueError('Unexpected metadata outside new assertions')
 
 
-def _suffix(root: Path, common: list[str]) -> list[ReviewEvent]:
+def _checked_events(root: Path, known: set[str]) -> list[ReviewEvent]:
     events = read_events(root)
+    history = GraphInputs.resolve(root / 'graph').load(history=True, review_events=events)
+    for event in events:
+        if event['id'] not in known:
+            validate_incoming(history, event)
+    return events
+
+
+def _suffix(root: Path, common: list[str]) -> list[ReviewEvent]:
+    events = _checked_events(root, set(common))
     if [e['id'] for e in events[: len(common)]] != common:
         raise ValueError('Review history no longer extends the common ancestor')
-    for e in events[len(common) :]:
-        # An event cannot be used as an overlay on unrelated claims or sources.
-        replacement = e.get('replacement_id')
-        if (e['action'] == 'correct') != (replacement is not None) or (
-            replacement and replacement != e['id'] + ':replacement'
-        ):
-            raise ValueError('Invalid correction in review history')
-        if not all(e[key].strip() for key in ('reviewer', 'time', 'reason')):
-            raise ValueError('Missing review attribution')
-        for q in e['store']:
-            if q.graph_name == EVENTS and q.subject == NamedNode(e['id']):
-                continue
-            if replacement and (
-                q.graph_name == NamedNode(replacement)
-                or (
-                    q.graph_name == META
-                    and (
-                        q.subject == NamedNode(replacement)
-                        or q.subject.value.startswith(e['id'] + ':evidence:')
-                    )
-                )
-            ):
-                continue
-            raise ValueError('Unexpected graph data in a review event')
     return events[len(common) :]
 
 

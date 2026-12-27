@@ -12,7 +12,7 @@ from knot.curating.candidates import publish_candidate
 from knot.curating.provenance import source_pin
 from knot.graph.knowledge import rebuild
 from knot.graph.query import load_store
-from knot.graph.rdf import VOCAB
+from knot.graph.rdf import DERIVED, VOCAB, one
 from knot.reviewing.state import inspect_assertion, read_events
 from knot.reviewing.writer import decide
 from knot.writing.datasets import initialise
@@ -216,14 +216,16 @@ class TestReconciliation:
             refresh(self.local, reconcile=tips)
         self.unchanged()
 
-    def test_correction_retains_old_evidence_and_needs_its_own_review(self):
-        corrected = decide(
+    def correction(self, *, accepted=False, pins=None):
+        return decide(
             self.cloud,
             B,
             'correct',
             reviewer='Other reviewer',
             reason='Narrow the claim',
+            accept_replacement=accepted,
             replacement={
+                'additional_sources': pins or [],
                 'subject': 'urn:station:beta',
                 'predicate': VOCAB + 'dependsOn',
                 'object': 'urn:service:daily',
@@ -232,6 +234,9 @@ class TestReconciliation:
                 'rationale': 'Specify the daily feed.',
             },
         )
+
+    def test_correction_retains_old_evidence_and_needs_its_own_review(self):
+        corrected = self.correction()
         self.send()
         refresh(self.local, reconcile=(self.left, self.right))
         store = load_store(self.local / 'graph', history=True)
@@ -241,6 +246,59 @@ class TestReconciliation:
         assert new['status'] == 'Unreviewed'
         assert old['evidence'] == new['evidence']
         assert {e['id'] for e in read_events(self.local)} == {self.first, corrected['id']}
+
+    def test_explicit_replacement_decision_with_added_context_survives_both_paths(self):
+        store = load_store(self.cloud / 'graph', history=True)
+        source = inspect_assertion(store, A)['evidence'][0]
+        revision = one(store, source['id'], VOCAB + 'revision').value
+        pin = source_pin(self.cloud, revision, source['quote'], 0)
+        change = self.correction(accepted=True, pins=[pin])
+        event = next((self.cloud / 'reviews/events').glob('*.trig'))
+        original = event.read_bytes()
+        self.send()
+        refresh(self.local, reconcile=(self.left, self.right))
+        git(self.local, 'push')
+        refresh(self.cloud)
+        for root in (self.local, self.cloud):
+            assert (root / 'reviews/events' / event.name).read_bytes() == original
+            store = load_store(root / 'graph', history=True)
+            revised = inspect_assertion(store, change['replacement_id'])
+            assert revised['status'] == 'Accepted'
+            assert {pin['id'] for pin in revised['evidence']} == {
+                one(store, B, DERIVED).value,
+                change['id'] + ':evidence:0',
+            }
+
+    @pytest.mark.parametrize('forward', [False, True])
+    @pytest.mark.parametrize('altered', ['identity', 'scope', 'evidence', 'supersedes'])
+    def test_correction_cannot_change_identity_scope_or_replace_evidence(self, altered, forward):
+        if forward:
+            git(self.local, 'push')
+            refresh(self.cloud)
+        change = self.correction(accepted=True)
+        event = self.cloud / 'reviews/events' / (change['id'].rsplit(':', 1)[1] + '.trig')
+        replacement = change['replacement_id']
+        record = event.read_text()
+        if altered == 'evidence':
+            store = load_store(self.cloud / 'graph', history=True)
+            record = record.replace(one(store, B, DERIVED).value, one(store, A, DERIVED).value)
+        elif altered == 'supersedes':
+            record = record.replace(f'<{VOCAB}supersedes> <{B}>', f'<{VOCAB}supersedes> <{A}>')
+        else:
+            extra = (
+                f'<{VOCAB}sourceEntity> <urn:station:alpha> ; <{VOCAB}entity> <urn:station:beta>'
+                if altered == 'identity'
+                else f'<{VOCAB}recordKind> <{VOCAB}FrameworkDefinition>'
+            )
+            record += f'<urn:knot:metadata> {{ <{replacement}> {extra} . }}\n'
+        assert record != event.read_text()
+        event.write_text(record)
+        self.send()
+        options = [{}] if forward else [{'plan': True}, {'reconcile': (self.left, self.right)}]
+        for request in options:
+            with pytest.raises(ValueError, match='correction'):
+                refresh(self.local, **request)
+            self.unchanged()
 
     @pytest.mark.parametrize('side', ['local', 'cloud'])
     def test_tip_changes_during_expensive_validation(self, side, monkeypatch):

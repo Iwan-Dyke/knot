@@ -351,6 +351,12 @@ commit. Inspect the result before separately authorising a push. If a writer
 advances either tip, obtain a fresh plan. A remote can advance again after the
 last check. An ordinary non-forced push will stop on that divergence.
 
+Both fast-forward and divergent refreshes check incoming assertion reviews.
+A correction must name the original target and retain its citations, record
+kind and framework. It can add exact context using its own evidence records.
+An assertion event cannot publish an identity binding. KNOT keeps an explicit
+replacement decision as recorded and never infers one from the old assertion.
+
 One side must contain only new assertion reviews, apart from reproducible
 organisation files. The other can also append native notes, immutable revisions,
 sources or new Unreviewed assertions. Generated organisation files are rebuilt.
