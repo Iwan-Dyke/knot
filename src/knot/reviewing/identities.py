@@ -13,7 +13,8 @@ from uuid import uuid4
 from pyoxigraph import NamedNode
 
 from knot.evidence.reader import EvidenceReader
-from knot.graph.query import identity_bindings, load_store
+from knot.graph.assertions import identity_bindings
+from knot.graph.query import load_store
 from knot.graph.rdf import BASE, DERIVED, RDF_TYPE, VOCAB, one, values
 from knot.ingestion.identity import binding_outputs, catalogue, json_bytes
 from knot.ingestion.migrate import proposal_id, source_entity

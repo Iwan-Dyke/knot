@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 from knot.evidence.pins import Citation
 from knot.evidence.reader import EvidenceReader
+from knot.graph.assertions import identity_bindings
 from knot.graph.knowledge import Record
-from knot.graph.query import identity_bindings
 from knot.graph.rdf import DERIVED, VOCAB, one, values
 from knot.retrieval_engine.context import Labels, _prepare
 from knot.retrieval_engine.discovery_score import DiscoveryQuestion

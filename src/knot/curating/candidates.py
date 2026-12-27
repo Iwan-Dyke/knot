@@ -13,7 +13,7 @@ from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
 from knot.curating.provenance import SourcePin, _Sources, _validate_pins
 from knot.curating.rules import relationship_warnings, validate_relationship
-from knot.graph.query import identity_bindings
+from knot.graph.assertions import identity_bindings
 from knot.graph.rdf import (
     ATTRIBUTED,
     DERIVED,

@@ -44,7 +44,7 @@ def apply_entity_labels(
 ) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
     """Copy display fields after access filtering; never infer or mutate identities."""
     from knot.evidence.reader import EvidenceReader
-    from knot.graph.query import identity_bindings
+    from knot.graph.assertions import identity_bindings
 
     path = managed_path(root, 'curation/entity-labels.json')
     if not path.exists():

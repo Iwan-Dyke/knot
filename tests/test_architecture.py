@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -39,15 +40,21 @@ def module_path(module):
     return SOURCE / (OWNERS.get(module, module).replace('.', '/') + '.py')
 
 
-def dependencies(path: Path) -> set[str]:
-    """Include deferred imports and both forms of absolute package import."""
+def _imports(tree: ast.AST, package: str) -> set[str]:
+    """Include deferred imports, module imports and relative import forms."""
     names = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            names.update(f'{node.module}.{name.name}' for name in node.names)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            base = importlib.util.resolve_name('.' * node.level + (node.module or ''), package)
+            names.update(f'{base}.{name.name}' for name in node.names)
         elif isinstance(node, ast.Import):
             names.update(name.name for name in node.names)
     return {name for name in names if name.startswith('knot.')}
+
+
+def dependencies(path: Path) -> set[str]:
+    package = '.'.join(path.parent.relative_to(SOURCE.parent).parts)
+    return _imports(ast.parse(path.read_text()), package)
 
 
 def responses(root):
@@ -64,8 +71,37 @@ def responses(root):
 
 
 class TestArchitecture:
+    def test_dependency_checks_resolve_aliases_and_deferred_imports(self):
+        tree = ast.parse(
+            'import knot.graph.query as adapter\n'
+            'from ..graph import query\n'
+            'def load():\n'
+            '    from ..graph.query import load_store as fetch\n'
+            '    from . import notes\n'
+        )
+        assert _imports(tree, 'knot.writing') == {
+            'knot.graph.query',
+            'knot.graph.query.load_store',
+            'knot.writing.notes',
+        }
+
+    def test_text_client_is_an_outward_facing_adapter(self):
+        client = 'knot.interfaces.text_client'
+        for path in SOURCE.rglob('*.py'):
+            imports = dependencies(path)
+            if path == SOURCE / 'interfaces/text_client.py':
+                assert not any(
+                    name.split('.')[1] in {'interfaces', '_compat'}
+                    or name.rsplit('.', 1)[-1].startswith('_')
+                    for name in imports
+                ), path
+            else:
+                assert not any(
+                    name == client or name.startswith(client + '.') for name in imports
+                ), path
+
     def test_evidence_verification_is_independent_of_clients(self):
-        for path in SOURCE.glob('*/*.py'):
+        for path in SOURCE.rglob('*.py'):
             if path.parent.name in {'_compat', 'retrieval_engine'}:
                 continue
             imports = dependencies(path)
@@ -80,18 +116,18 @@ class TestArchitecture:
             ), path
 
     def test_note_projection_cannot_reenter_the_query_adapter(self):
+        for path in SOURCE.rglob('*.py'):
+            assert 'knot.graph.query.identity_bindings' not in dependencies(path), path
         for module in (
             'writing.notes',
             'writing.sources',
             'writing.navigation',
             'graph.assertions',
         ):
-            tree = ast.parse(module_path(module).read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    assert node.module != 'knot.graph.query', module
-                    if module == 'graph.assertions':
-                        assert not node.module.startswith('knot.writing'), module
+            for name in dependencies(module_path(module)):
+                assert not (name + '.').startswith('knot.graph.query.'), module
+                if module == 'graph.assertions':
+                    assert name.split('.')[1] != 'writing', module
 
     def test_authoring_core_does_not_depend_on_terminal_interfaces(self):
         # Historical workflow entry points remain thin compatibility delegates.
