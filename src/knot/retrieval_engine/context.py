@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
@@ -10,15 +9,15 @@ from pyoxigraph import Store
 
 from knot.curating.entity_labels import apply_entity_labels
 from knot.graph.assertions import GraphInputs
+from knot.graph.knowledge import Labels as Labels
 from knot.graph.knowledge import Record, entries
-from knot.graph.rdf import LABEL, values
+from knot.graph.knowledge import record_labels as _labels
 from knot.shared.generation import consistent_read
 
 if TYPE_CHECKING:
     from knot.interfaces.access import AccessScope
 
 
-type Labels = dict[str, set[str]]
 type Prepared = tuple[Store, Store, list[Record], Labels]
 
 
@@ -31,18 +30,6 @@ class Match(TypedDict):
 class Lookup(TypedDict):
     candidates: list[Match]
     truncated: bool
-
-
-def _labels(store: Store, records: list[Record]) -> Labels:
-    labels: defaultdict[str, set[str]] = defaultdict(set)
-    for record in records:
-        for end in ('subject', 'object'):
-            entity = record[end]
-            if entity.get('literal'):
-                continue
-            labels[entity['id']].add(entity['label'])
-            labels[entity['id']].update(v.value for v in values(store, entity['id'], LABEL))
-    return labels
 
 
 @consistent_read

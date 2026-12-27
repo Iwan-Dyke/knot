@@ -72,6 +72,7 @@ class TestArchitecture:
             assert not any(name.startswith('knot.retrieval_engine.evidence') for name in imports), (
                 path
             )
+            assert 'knot.retrieval_engine.context._labels' not in imports, path
         for path in (SOURCE / 'evidence').glob('*.py'):
             assert all(
                 name.startswith(('knot.graph.rdf.', 'knot.shared.', 'knot.evidence.'))

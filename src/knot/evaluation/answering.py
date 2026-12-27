@@ -13,9 +13,9 @@ from knot.evaluation import explanations, questions
 from knot.evaluation.access import ScopedSnapshot, View
 from knot.evaluation.revalidation import revalidation_report
 from knot.evaluation.snapshot import canonical_hash
+from knot.graph.knowledge import record_labels
 from knot.graph.rdf import LABEL, META, VOCAB, term_value
 from knot.interfaces.access import AccessScope
-from knot.retrieval_engine.context import _labels
 from knot.retrieval_engine.discovery_score import terms
 from knot.writing.notes import _revision_hash
 
@@ -105,7 +105,7 @@ def _track_sources(snapshot: ScopedSnapshot, result: explanations.Receipt) -> No
 
 
 def _decision_labels(view: View) -> dict[str, set[str]]:
-    labels = _labels(view.store, view.records)
+    labels = record_labels(view.store, view.records)
     # Native declarations and alternate labels must come from the scoped projection.
     for quad in view.store.quads_for_pattern(None, NamedNode(LABEL), None, None):
         labels.setdefault(term_value(quad.subject), set()).add(term_value(quad.object))

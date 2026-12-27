@@ -14,9 +14,9 @@ from knot.evaluation.access import ScopedSnapshot
 from knot.evaluation.engine import DEFINITION, evaluate
 from knot.evaluation.request import CoverageRequest
 from knot.evaluation.snapshot import canonical_hash
+from knot.graph.knowledge import record_labels
 from knot.graph.rdf import DERIVED, VOCAB, one, values
 from knot.interfaces.access import AccessScope
-from knot.retrieval_engine.context import _labels
 
 TEMPLATE = 'Does project "PROJECT" have reviewed support for criterion "CRITERION"?'
 CONTRACT = 'reviewed-support-question/1'
@@ -122,7 +122,7 @@ def answer_question(
         raise TypeError('Supply an AccessScope')
     snapshot = ScopedSnapshot(Path(root), scope if scope is not None else AccessScope.all())
     store, records = snapshot.view.store, snapshot.view.records
-    labels = _labels(store, records)
+    labels = record_labels(store, records)
     subjects = _matches(parsed['subject'], labels)
     criteria = _matches(parsed['criterion'], labels)
 

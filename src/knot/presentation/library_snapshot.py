@@ -20,7 +20,7 @@ from knot.curating.entity_labels import apply_entity_labels
 from knot.curating.evidence_accounts import annotate_accounts
 from knot.evidence.reader import EvidenceReader
 from knot.graph.assertions import GraphInputs, current_projection, identity_bindings
-from knot.graph.knowledge import Record, entries
+from knot.graph.knowledge import Record, entries, record_labels
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.presentation.library_folders import ThemeFolder, theme_folders
 from knot.presentation.library_review import pending_identities, resolved_names
@@ -31,7 +31,6 @@ from knot.presentation.relationship_labels import (
     note_link_label,
     relationship_label,
 )
-from knot.retrieval_engine.context import _labels
 from knot.reviewing.identities import history as identity_history
 from knot.reviewing.state import ReviewEvent, read_events
 from knot.shared.generation import consistent_read
@@ -337,7 +336,7 @@ def build_snapshot(
             history_store.load(input=projection, format=RdfFormat.TRIG)
     records = entries(store)
     query_types = _query_types(store, records)
-    labels = _labels(store, records)
+    labels = record_labels(store, records)
     add_note_sources(root, store, history_store if chain else store, labels)
     # Label overlays also apply to associated entities without active claims. Use
     # the existing verifier rather than reading presentation profiles independently.

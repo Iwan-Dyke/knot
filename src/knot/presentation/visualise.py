@@ -16,7 +16,7 @@ from pyoxigraph import Literal, NamedNode, Store
 from pyvis.network import Network
 
 from knot.curating.entity_labels import apply_entity_labels
-from knot.graph.knowledge import Record, entries
+from knot.graph.knowledge import Labels, Record, entries, record_labels
 from knot.graph.query import load_store
 from knot.presentation.browser import open_view as open_view  # Compatibility for Python callers.
 from knot.presentation.note_records import NoteRecords, curated_notes
@@ -34,7 +34,6 @@ from knot.presentation.styles import (
     stylesheet,
 )
 from knot.presentation.viewer_assets import load_viewer_assets, software_notices
-from knot.retrieval_engine.context import Labels, _labels
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import managed_path
 from knot.shared.vocabulary import KINDS, local_name
@@ -399,7 +398,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         store = load_store(args.graph, allow_empty=True)
         records = entries(store, themes=args.theme, kind=args.kind)
-        labels = _labels(store, records)
+        labels = record_labels(store, records)
         from knot.writing.sources import add_note_sources
 
         add_note_sources(args.graph.parent, store, store, labels)

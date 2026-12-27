@@ -35,6 +35,7 @@ from knot.shared.vocabulary import TYPES as TYPES
 from knot.shared.vocabulary import local_name as local_name
 
 type Record = dict[str, Any]
+type Labels = dict[str, set[str]]
 
 
 class _AssertionRow(Protocol):
@@ -47,6 +48,18 @@ ORG = NamedNode(BASE + 'organisation')
 SCHEMA = BASE + 'ontology'
 METHOD = 'catalogue-and-keywords-v1'
 TYPE_MAP = {'Competency': 'Capability', 'MasteryCriterion': 'Concept', 'RoleGrade': 'RoleGrade'}
+
+
+def record_labels(store: Store, records: list[Record]) -> Labels:
+    labels: defaultdict[str, set[str]] = defaultdict(set)
+    for record in records:
+        for end in ('subject', 'object'):
+            entity = record[end]
+            if entity.get('literal'):
+                continue
+            labels[entity['id']].add(entity['label'])
+            labels[entity['id']].update(v.value for v in values(store, entity['id'], LABEL))
+    return labels
 
 
 def _records(store: Store) -> list[Record]:
