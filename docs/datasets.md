@@ -55,9 +55,11 @@ from redirecting graph, source, review or catalogue operations outside its root.
 Default viewer outputs and authoring drafts follow the same rule; an explicit
 `--output` can still select an external export destination.
 
-If refresh reports an unsafe path, the Git update has already occurred. Inspect
-and repair the offending link before using the dataset; KNOT leaves the checkout
-available for that repair and rejects subsequent operations through the link.
+Refresh checks incoming managed directories for Git symlinks and submodules
+before checkout. It also inspects the actual paths after checkout. A local
+hook or external edit could still introduce a link during the update. Check
+`git status` and repair the link before using the dataset. KNOT rejects
+subsequent operations through the link.
 
 ### Configuration and precedence
 
@@ -307,8 +309,14 @@ uses the current branch; ambiguous remotes need explicit Git upstream configurat
 `knot refresh` requires a clean checkout and fast-forwards only. It never
 automatically stashes, creates a merge or rebases. A fast-forward that would
 replace committed sources, revisions, review events or receipts stops before
-checkout. In a standalone data repository, it cannot update the separate
-application repository. Legacy mixed repositories still pull their whole branch.
+checkout. Clone and refresh reject incoming `.local-runtime` files, including
+identity recovery journals. For changes to graph or review files, refresh
+replays the proposed chain against the incoming assertions. For registry
+changes, it checks that every previous head remains in its note's verified
+ancestry. These checks run against temporary Git blobs. They do not verify
+the authorship of Git commits or replace the full `just quality` audit.
+In a standalone data repository, refresh cannot update the separate application
+repository. Legacy mixed repositories still update their whole branch.
 
 `knot push` displays changes and pending commits, asks for a commit message when
 there are changes, and excludes drafts, views, local runtimes and locks. Staged

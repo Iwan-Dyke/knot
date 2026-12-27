@@ -341,3 +341,54 @@ class TestReconciliation:
         with pytest.raises(ValueError, match='reviews/events'):
             refresh(self.local, reconcile=(self.left, self.right))
         self.unchanged()
+
+    @pytest.mark.parametrize(
+        'change', ['fork', 'evidence', 'rewind', 'drop', 'missing-manifest', 'false-history']
+    )
+    def test_fast_forward_rejects_invalid_history_before_checkout(self, change):
+        # An ordinary Git merge can leave a perfectly fast-forwardable tree
+        # with two predecessors competing for the same review position.
+        review(self.cloud, B)
+        fork = next((self.cloud / 'reviews/events').glob('*.trig'))
+        event = fork.read_bytes()
+        fork.unlink()
+        registry = self.local / 'notes/registry.json'
+        previous = registry.read_bytes()
+        save_note(self.local, self.note['note'], 'New head', expected=self.note['revision'])
+        self.left = commit(self.local)
+        git(self.local, 'push')
+        refresh(self.cloud)
+        incoming = self.cloud / 'notes/registry.json'
+        if change == 'fork':
+            fork.write_bytes(event)
+        elif change == 'evidence':
+            path = self.cloud / 'graph/additions.trig'
+            text = path.read_text()
+            path.write_text(text.replace('alpha station', 'another station'))
+        elif change == 'rewind':
+            incoming.write_bytes(previous)
+        elif change in ('missing-manifest', 'false-history'):
+            note = self.note['note']
+            data = json.loads(incoming.read_bytes())
+            if change == 'false-history':
+                # Keep the real head and insert an invented middle revision.
+                data['history'][note].append('urn:knot:note-revision:' + '1' * 64)
+            updated = save_note(self.cloud, note, 'Later', expected=data['notes'][note])
+            data['history'][note].append(updated['revision'])
+            data['notes'][note] = updated['revision']
+            incoming.write_text(json.dumps(data))
+            if change == 'missing-manifest':
+                path = (
+                    self.cloud
+                    / 'notes/revisions'
+                    / (updated['revision'].rsplit(':', 1)[-1] + '.json')
+                )
+                path.unlink()
+        else:
+            incoming.unlink()
+        self.send()
+        with pytest.raises(ValueError, match='Refresh failed'):
+            refresh(self.local)
+        self.unchanged()
+        assert read_note(self.local, self.note['note'])['body'] == 'New head'
+        assert [e['id'] for e in read_events(self.local)] == [self.first]

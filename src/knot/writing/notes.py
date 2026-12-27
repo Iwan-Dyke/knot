@@ -331,18 +331,32 @@ def _read_revision(
     return cast(NoteRevision[Any], saved)
 
 
-def _history(root: str | Path, note: str, registry: _Registry) -> list[Note]:
+@overload
+def _history(
+    root: str | Path, note: str, registry: _Registry, *, verify_body: Literal[True] = True
+) -> list[Note]: ...
+
+
+@overload
+def _history(
+    root: str | Path, note: str, registry: _Registry, *, verify_body: Literal[False]
+) -> list[NoteRevision[None]]: ...
+
+
+def _history(
+    root: str | Path, note: str, registry: _Registry, *, verify_body: bool = True
+) -> list[NoteRevision[Any]]:
     _note_id(note)
     head = registry['notes'].get(note)
     if head is None:
         raise ValueError(f'Unknown note: {note}')
-    revisions: list[Note] = []
+    revisions: list[NoteRevision[Any]] = []
     seen: set[str] = set()
     while head is not None:
         if head in seen:
             raise ValueError('Cyclic note revision history')
         seen.add(head)
-        revision = _read_revision(root, note, head)
+        revision = _read_revision(root, note, head, verify_body=verify_body)
         if revisions and revision['created_at'] != revisions[0]['created_at']:
             raise ValueError('Note creation time changed across revisions')
         revisions.append(revision)
@@ -354,6 +368,21 @@ def _history(root: str | Path, note: str, registry: _Registry) -> list[Note]:
     ):
         raise ValueError('Committed note history does not match its ancestry')
     return result
+
+
+def verify_note_lineage(base: Path, candidate: Path) -> None:
+    """Check changed Git heads against immutable manifests before moving a branch."""
+    old, new = _registry(base), _registry(candidate)
+    if old['notes'].keys() - new['notes'].keys():
+        raise ValueError('Cannot delete a committed note history')
+    old_index, new_index = old.get('history', {}), new.get('history', {})
+    for note, head in new['notes'].items():
+        previous = old['notes'].get(note)
+        if previous == head and old_index.get(note) == new_index.get(note):
+            continue
+        chain = _history(candidate, note, new, verify_body=False)
+        if previous is not None and not any(r['revision'] == previous for r in chain):
+            raise ValueError('Cannot rewind a note history')
 
 
 @contextmanager

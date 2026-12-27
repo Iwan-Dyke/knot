@@ -80,6 +80,7 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
     # Without rename detection every raw header is followed by exactly one
     # pathname. NUL delimiters also cover paths with whitespace or newlines.
     fields = iter(changed.split('\0')[:-1])
+    check_graph = check_registry = False
     for header, path in zip(fields, fields, strict=True):
         if not path.startswith(prefix):
             continue
@@ -92,6 +93,16 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
             raise ValueError(f'Unsafe dataset path in upstream at {path!r}')
         if status != 'A' and name.startswith(immutable):
             raise ValueError(f'Upstream would replace immutable history at {path!r}')
+        if name == 'notes/registry.json':
+            if status == 'D':
+                raise ValueError('Upstream would delete the note registry')
+            check_registry = True
+        if name.startswith(('graph/', 'reviews/events/', 'reviews/joins/')):
+            check_graph = True
+    if check_graph or check_registry:
+        from knot.writing.reconciliation import check_forward
+
+        check_forward(git, prefix, upstream, graph=check_graph, registry=check_registry)
 
 
 def refresh(

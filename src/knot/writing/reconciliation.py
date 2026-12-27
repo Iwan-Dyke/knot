@@ -17,7 +17,7 @@ from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one
 from knot.reviewing.state import EVENTS, ReviewEvent, join_receipt, read_events
 from knot.shared.storage import DATASET_DIRECTORIES, digest
 from knot.writing.git import Git
-from knot.writing.notes import REVISION, _registry
+from knot.writing.notes import REVISION, verify_note_lineage
 
 _GENERATED = {'graph/organisation.trig', 'graph/ontology.trig', 'organisation/generated.json'}
 _REGISTRY = 'notes/registry.json'
@@ -58,13 +58,31 @@ def _changes(
     return changed
 
 
+def check_forward(git: Git, prefix: str, upstream: str, *, graph: bool, registry: bool) -> None:
+    """Preflight the affected histories without checking out or copying source bodies."""
+    files = {}
+    for path, (mode, oid) in git.tree(upstream).items():
+        if not path.startswith(prefix):
+            continue
+        name = path.removeprefix(prefix)
+        if (graph and name.startswith(('graph/', 'reviews/events/', 'reviews/joins/'))) or (
+            registry and (name == _REGISTRY or name.startswith('notes/revisions/'))
+        ):
+            if mode not in ('100644', '100755'):
+                raise ValueError('Unsafe Git dataset entry')
+            files[name] = oid
+    with TemporaryDirectory(prefix='knot-refresh-') as directory:
+        candidate = Path(directory)
+        git.materialise(files, candidate)
+        if graph:
+            GraphInputs.resolve(candidate / 'graph').load(history=True)
+        if registry:
+            verify_note_lineage(git.root, candidate)
+
+
 def _append_only(base: Path, updated: Path, changes: dict[str, str]) -> None:
-    if _REGISTRY in changes and (base / _REGISTRY).exists():
-        old = _registry(base)
-        current = _registry(updated)
-        for note, head in old['notes'].items():
-            if head not in current.get('history', {}).get(note, []):
-                raise ValueError('Reconciliation cannot remove or rewind a note history')
+    if _REGISTRY in changes:
+        verify_note_lineage(base, updated)
     if _ADDITIONS in changes:
         before = (base / _ADDITIONS).read_bytes() if (base / _ADDITIONS).exists() else b''
         after = (updated / _ADDITIONS).read_bytes()
