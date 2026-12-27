@@ -15,7 +15,7 @@ from knot.graph.query import load_store
 from knot.graph.rdf import DERIVED, VOCAB, one
 from knot.reviewing.state import inspect_assertion, read_events
 from knot.reviewing.writer import decide
-from knot.writing.datasets import initialise
+from knot.writing.datasets import clone, initialise
 from knot.writing.notes import create_note, read_note, save_note
 from knot.writing.sync import refresh
 
@@ -253,6 +253,46 @@ class TestReconciliation:
         assert old['evidence'] == new['evidence']
         assert {e['id'] for e in read_events(self.local)} == {self.first, corrected['id']}
 
+    @pytest.mark.parametrize('value', ['false', 1, None])
+    def test_only_a_boolean_can_authorise_a_replacement(self, value):
+        with pytest.raises(ValueError, match='boolean'):
+            self.correction(accepted=value)
+        assert not read_events(self.cloud)
+
+    @pytest.mark.parametrize('change', ['metadata', 'typed-action', 'time'])
+    def test_direct_load_cannot_apply_a_malformed_review(self, change):
+        event = next((self.local / 'reviews/events').glob('*.trig'))
+        raw = event.read_text()
+        if change == 'metadata':
+            raw += f'<urn:knot:metadata> {{ <{B}> <{VOCAB}unrelated> "injected" . }}'
+        elif change == 'typed-action':
+            raw = raw.replace('"accept"', '"accept"@en')
+        else:
+            raw = raw.replace(read_events(self.local)[0]['time'], 'invalid timestamp')
+        assert raw != event.read_text()
+        event.write_text(raw)
+        with pytest.raises(ValueError, match='review'):
+            load_store(self.local / 'graph', history=True)
+
+    def test_forward_cannot_accept_a_correction_using_a_changed_locator(self):
+        git(self.local, 'push')
+        refresh(self.cloud)
+        store = load_store(self.cloud / 'graph', history=True)
+        source = inspect_assertion(store, A)['evidence'][0]
+        revision = one(store, source['id'], VOCAB + 'revision').value
+        change = self.correction(
+            accepted=True, pins=[source_pin(self.cloud, revision, source['quote'], 0)]
+        )
+        event = self.cloud / 'reviews/events' / (change['id'].rsplit(':', 1)[1] + '.trig')
+        raw = event.read_text()
+        marker = f'<{VOCAB}characterOffset> "0"'
+        assert marker in raw
+        event.write_text(raw.replace(marker, f'<{VOCAB}characterOffset> "7"'))
+        self.send()
+        with pytest.raises(ValueError, match='Locator'):
+            refresh(self.local)
+        self.unchanged()
+
     def test_explicit_replacement_decision_with_added_context_survives_both_paths(self):
         store = load_store(self.cloud / 'graph', history=True)
         source = inspect_assertion(store, A)['evidence'][0]
@@ -276,7 +316,9 @@ class TestReconciliation:
             }
 
     @pytest.mark.parametrize('forward', [False, True])
-    @pytest.mark.parametrize('altered', ['identity', 'scope', 'evidence', 'supersedes'])
+    @pytest.mark.parametrize(
+        'altered', ['identity', 'scope', 'evidence', 'supersedes', 'extra-triple', 'lifecycle']
+    )
     def test_correction_cannot_change_identity_scope_or_replace_evidence(self, altered, forward):
         if forward:
             git(self.local, 'push')
@@ -290,6 +332,10 @@ class TestReconciliation:
             record = record.replace(one(store, B, DERIVED).value, one(store, A, DERIVED).value)
         elif altered == 'supersedes':
             record = record.replace(f'<{VOCAB}supersedes> <{B}>', f'<{VOCAB}supersedes> <{A}>')
+        elif altered == 'extra-triple':
+            record += f'<{replacement}> {{ <urn:a> <{VOCAB}supports> <urn:b> . }}\n'
+        elif altered == 'lifecycle':
+            record = record.replace(f'<{VOCAB}Active>', f'<{VOCAB}Superseded>')
         else:
             extra = (
                 f'<{VOCAB}sourceEntity> <urn:station:alpha> ; <{VOCAB}entity> <urn:station:beta>'
@@ -302,7 +348,7 @@ class TestReconciliation:
         self.send()
         options = [{}] if forward else [{'plan': True}, {'reconcile': (self.left, self.right)}]
         for request in options:
-            with pytest.raises(ValueError, match='correction'):
+            with pytest.raises(ValueError, match='correction|invalid_domain_triple'):
                 refresh(self.local, **request)
             self.unchanged()
 
@@ -338,12 +384,94 @@ class TestReconciliation:
             refresh(self.local, reconcile=(self.left, self.right))
         self.unchanged()
 
-    def test_legacy_data_root_does_not_merge_application_files(self, tmp_path):
+    @pytest.mark.parametrize(
+        'change', ['accepted', 'other-graph', 'rewrite', 'missing-body', 'wrong-body']
+    )
+    def test_fast_forward_must_preserve_candidate_and_note_evidence(self, change):
+        git(self.local, 'push')
+        refresh(self.cloud)
+        path = self.cloud / 'graph/additions.trig'
+        before = path.read_bytes()
+        if change in {'accepted', 'other-graph'}:
+            publish(self.cloud, 'urn:knot:assertion:gamma')
+            delta = path.read_bytes()[len(before) :]
+            assert b'Unreviewed' in delta
+            if change == 'other-graph':
+                path.write_bytes(before)
+                path = self.cloud / 'graph/supplement.trig'
+                before = b''
+            path.write_bytes(before + delta.replace(b'Unreviewed', b'Accepted'))
+        elif change == 'rewrite':
+            assert b'beta station' in before
+            path.write_bytes(before.replace(b'beta station', b'other station'))
+        else:
+            revision = save_note(
+                self.cloud, self.note['note'], 'Missing middle', expected=self.note['revision']
+            )
+            save_note(self.cloud, self.note['note'], 'Latest', expected=revision['revision'])
+            body = self.cloud / revision['body_path']
+            if change == 'missing-body':
+                body.unlink()
+            else:
+                body.write_bytes(b'wrong content')
+        self.send()
+        with pytest.raises(ValueError, match='Refresh failed'):
+            refresh(self.local)
+        self.unchanged()
+        assert read_note(self.local, self.note['note'])['body'] == 'Draft'
+
+    def test_a_fast_forward_cannot_reassign_an_accepted_endpoint_without_a_catalogue(self):
+        git(self.local, 'push')
+        refresh(self.cloud)
+        (self.cloud / 'graph/supplement.trig').write_text(
+            f'<urn:knot:metadata> {{ <urn:proposal> <{VOCAB}sourceEntity> <urn:station:alpha>; '
+            f'<{VOCAB}entity> <urn:station:beta>; <{VOCAB}reviewStatus> <{VOCAB}Accepted> . }}'
+        )
+        self.send()
+        with pytest.raises(ValueError, match='identity catalogue'):
+            refresh(self.local)
+        self.unchanged()
+        assert (
+            'urn:station:alpha'
+            in inspect_assertion(load_store(self.local / 'graph'), A)['triples'][0]
+        )
+
+    def test_a_fast_forward_cannot_hide_a_legacy_accepted_assertion(self, tmp_path):
+        path = self.local / 'graph/additions.trig'
+        before = path.read_bytes()
+        publish(self.local, 'urn:knot:assertion:legacy')
+        legacy = self.local / 'graph/import.trig'
+        legacy.write_bytes(path.read_bytes()[len(before) :].replace(b'Unreviewed', b'Accepted'))
+        path.write_bytes(before)
+        old = commit(self.local)
+        peer = clone(str(self.local), tmp_path / 'reader')
+        legacy.write_bytes(legacy.read_bytes().replace(b'Active', b'Superseded'))
+        commit(self.local)
+        with pytest.raises(ValueError, match='review decision'):
+            refresh(peer)
+        assert git(peer, 'rev-parse', 'HEAD') == old
+
+    def test_fast_forward_preserves_unindexed_native_history(self):
+        registry = self.local / 'notes/registry.json'
+        data = json.loads(registry.read_bytes())
+        registry.write_text(json.dumps({'schema_version': 1, 'notes': data['notes']}))
+        commit(self.local)
+        git(self.local, 'push')
+        refresh(self.cloud)
+        decision = review(self.cloud, B)
+        self.send()
+        refresh(self.local)
+        assert read_events(self.local)[-1]['id'] == decision
+        assert read_note(self.local, self.note['note'])['body'] == 'Draft'
+
+    @pytest.mark.parametrize('joined', [False, True])
+    def test_legacy_data_root_does_not_merge_application_files(self, tmp_path, joined):
         root = tmp_path / 'legacy'
         data = initialise(root / 'data')
         git(root, 'init', '-b', 'main')
         configure(root)
         publish(data, A)
+        publish(data, B)
         (root / 'app').write_bytes(b'original')
         commit(root)
         remote = tmp_path / 'legacy.git'
@@ -356,12 +484,20 @@ class TestReconciliation:
         review(clone / 'data', A)
         right = commit(clone)
         git(clone, 'push')
-        saved = create_note(data, 'Unrelated note')
+        if joined:
+            review(data, B, 'reject')
+        else:
+            saved = create_note(data, 'Unrelated note')
         left = commit(root)
         refresh(data, reconcile=(left, right))
         assert git(root, 'status', '--porcelain') == ''
-        assert read_note(data, saved['note'])['body'] == 'Unrelated note'
-        assert read_events(data)[0]['target'] == A
+        if joined:
+            git(root, 'push')
+            refresh(clone / 'data')
+            assert len(read_events(clone / 'data')) == 2
+        else:
+            assert read_note(data, saved['note'])['body'] == 'Unrelated note'
+            assert read_events(data)[0]['target'] == A
         assert (root / 'app').read_bytes() == b'original'
 
     def test_cli_and_repeated_joins_preserve_common_history(self, capsys):
@@ -391,6 +527,51 @@ class TestReconciliation:
         assert len(list((self.local / 'reviews/joins').glob('*.json'))) == 2
         assert (
             inspect_assertion(load_store(self.local / 'graph', history=True), B)['status']
+            == 'Rejected'
+        )
+
+    def test_join_cannot_hide_a_concurrent_conflict_in_an_apparent_later_event(self, monkeypatch):
+        from uuid import UUID
+
+        from knot.reviewing import writer
+        from knot.reviewing.state import join_receipt
+
+        # Ensure B sorts after the local review. Cloud also rejected A before
+        # seeing our acceptance, but the proposed receipt omits that last event.
+        with monkeypatch.context() as guard:
+            guard.setattr(writer, 'uuid4', lambda: UUID(int=2**128 - 1))
+            other = review(self.cloud, B)
+        review(self.cloud, A, 'reject')
+        commit(self.cloud)
+        git(self.cloud, 'fetch', str(self.local), 'main')
+        git(self.cloud, 'merge', '--no-ff', '--no-commit', 'FETCH_HEAD')
+        receipt, raw = join_receipt(self.cloud, [self.first], [other])
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_bytes(raw)
+        self.send()
+        destination = self.local.parent / 'new-checkout'
+        with pytest.raises(ValueError, match='join'):
+            clone(str(self.remote), destination)
+        assert not destination.exists()
+        with pytest.raises(ValueError, match='join'):
+            refresh(self.local)
+        self.unchanged()
+
+    def test_valid_join_followed_by_a_later_decision_is_fast_forwardable(self):
+        review(self.cloud, B)
+        self.send()
+        refresh(self.local, reconcile=(self.left, self.right))
+        review(self.local, A, 'reject')
+        commit(self.local)
+        git(self.local, 'push')
+        refresh(self.cloud)
+        new = clone(str(self.remote), self.local.parent / 'new-checkout')
+        assert len(read_events(new)) == 3
+        assert [e['id'] for e in read_events(self.local)] == [
+            e['id'] for e in read_events(self.cloud)
+        ]
+        assert (
+            inspect_assertion(load_store(self.cloud / 'graph', history=True), A)['status']
             == 'Rejected'
         )
 

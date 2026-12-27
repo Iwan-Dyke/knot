@@ -26,9 +26,9 @@ class Git:
             raise ValueError(result.stderr.strip() or result.stdout.strip() or 'Git failed')
         return result.stdout if '-z' in args else result.stdout.strip()
 
-    def tree(self, commit: str) -> dict[str, tuple[str, str]]:
+    def tree(self, commit: str, *paths: str) -> dict[str, tuple[str, str]]:
         files = {}
-        for entry in self('ls-tree', '--full-tree', '-r', '-z', commit).split('\0'):
+        for entry in self('ls-tree', '--full-tree', '-r', '-z', commit, '--', *paths).split('\0'):
             if entry:
                 info, name = entry.split('\t', 1)
                 mode, _, oid = info.split()

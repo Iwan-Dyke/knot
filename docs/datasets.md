@@ -310,12 +310,18 @@ uses the current branch; ambiguous remotes need explicit Git upstream configurat
 
 `knot refresh` requires a clean checkout and fast-forwards only. It never
 automatically stashes, creates a merge or rebases. A fast-forward that would
-replace committed sources, revisions, review events or receipts stops before
+replace committed sources, extracted text, revisions, review events or receipts stops before
 checkout. Clone and refresh reject incoming `.local-runtime` files, including
 identity recovery journals. For changes to graph or review files, refresh
-replays the proposed chain against the incoming assertions. For registry
-changes, it checks that every previous head remains in its note's verified
-ancestry. These checks run against temporary Git blobs. They do not verify
+checks append-only candidates, rejects decisions inserted through assertion
+data and compares changed identity proposals with the importer's projection
+of the incoming catalogue. New accepted or rejected bindings require reviewer
+and time fields. Unchanged historical entries remain readable. It replays the
+proposed chain and verifies the exact passages supporting incoming acceptances
+and corrections. For registry changes, every previous head must remain in its
+note's verified ancestry. Every newly reachable
+revision needs a present, matching UTF-8 body, including intermediate edits.
+These checks run against temporary Git blobs. They do not verify
 the authorship of Git commits or replace the full `just quality` audit.
 In a standalone data repository, refresh cannot update the separate application
 repository. Legacy mixed repositories still update their whole branch.
@@ -352,6 +358,13 @@ This repeats validation, checks the tips again and creates a local two-parent
 commit. Inspect the result before separately authorising a push. If a writer
 advances either tip, obtain a fresh plan. A remote can advance again after the
 last check. An ordinary non-forced push will stop on that divergence.
+
+Keep the original two-parent merge when distributing a join. Clone and
+fast-forward refresh compare each incoming receipt with the complete event
+sets of both parents at the merge that introduced it. Squashing the merge or
+removing its ancestry loses that proof. A later, separate decision can still
+change an assertion after a complete join. An exported offline snapshot has
+no Git ancestry and cannot independently verify how a receipt was created.
 
 Both fast-forward and divergent refreshes check incoming assertion reviews.
 A correction must name the original target and retain its citations, record

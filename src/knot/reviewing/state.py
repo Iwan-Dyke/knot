@@ -8,11 +8,11 @@ from typing import Any, cast
 from pyoxigraph import NamedNode, Quad, RdfFormat, Store
 
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
+from knot.reviewing.incoming import EVENTS as EVENTS
+from knot.reviewing.incoming import validate_incoming
 from knot.reviewing.order import START, ordered_events, receipt, review_token
 from knot.reviewing.order import ReviewEvent as ReviewEvent
 from knot.shared.storage import digest, managed_path
-
-EVENTS = NamedNode('urn:knot:review-events')
 
 
 def fingerprint(store: Store, target: str) -> str:
@@ -98,6 +98,7 @@ def replay_reviews(store: Store, events: list[ReviewEvent], *, history: bool) ->
             raise ValueError(f'Reviewed assertion changed; reconcile before querying: {target}')
         if one(store, target, VOCAB + 'lifecycle').value != VOCAB + 'Active':
             raise ValueError(f'Review targets a superseded assertion: {target}')
+        validate_incoming(store, event)
         for quad in event['store']:
             store.add(quad)
         if event['action'] == 'correct':

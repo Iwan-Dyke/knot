@@ -317,6 +317,117 @@ class TestIdentityReview:
 
 
 class TestIdentityIntegrity:
+    @pytest.fixture
+    def identity_fork(self, imported, tmp_path_factory):
+        from knot.writing.datasets import clone
+
+        def git(*args):
+            subprocess.run(
+                [
+                    'git',
+                    '-C',
+                    str(imported),
+                    '-c',
+                    'user.name=Synthetic',
+                    '-c',
+                    'user.email=test@example.invalid',
+                    *args,
+                ],
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+
+        git('init', '-b', 'main')
+        git('add', '.')
+        git('commit', '-m', 'Pending identity')
+        peer = clone(str(imported), tmp_path_factory.mktemp('reader') / 'dataset')
+        return peer, git
+
+    @pytest.mark.parametrize('tamper', [False, True])
+    def test_identity_fast_forward_matches_the_reviewed_catalogue(
+        self, imported, identity_fork, tamper
+    ):
+        from knot.writing.sync import refresh
+
+        peer, git = identity_fork
+        model = snapshot(imported)
+        receipt = review(imported, model, request(model, 'identity'))
+        if tamper:
+            graph = imported / 'graph/knowledge.trig'
+            graph.write_bytes(
+                graph.read_bytes().replace(b'urn:example:atlas', b'urn:example:other')
+            )
+        git('add', '.')
+        git('commit', '-m', 'Identity decision')
+        if tamper:
+            with pytest.raises(ValueError, match='identity catalogue'):
+                refresh(peer)
+            assert not snapshot(peer)['identity_reviews']
+        else:
+            refresh(peer)
+            assert snapshot(peer)['identity_reviews'][0]['id'] == receipt['id']
+            assert input_signature(peer) == input_signature(imported)
+
+    @pytest.mark.parametrize('missing', ['reviewer', 'time', None])
+    def test_new_identity_decision_needs_attribution(self, imported, identity_fork, missing):
+        from knot.writing.sync import refresh
+
+        peer, git = identity_fork
+        model = snapshot(imported)
+        review(imported, model, request(model))
+        git('add', '.')
+        git('commit', '-m', 'Review the original claim')
+        refresh(peer)
+        original = input_signature(peer)
+        path = imported / 'curation/entities.json'
+        catalogue = json.loads(path.read_bytes())
+        binding = catalogue['bindings'][0]
+        binding.update(status='accepted', reviewer='Synthetic', time='2026-01-01T10:00:00Z')
+        if missing:
+            del binding[missing]
+        path.write_text(json.dumps(catalogue))
+        migrate(imported)
+        git('add', '.')
+        git('commit', '-m', 'Reproduce the manual binding in the graph')
+        if missing:
+            with pytest.raises(ValueError, match='identity decision'):
+                refresh(peer)
+            assert input_signature(peer) == original
+            assert not identity_bindings(load_store(peer / 'graph', history=True))
+        else:
+            refresh(peer)
+            assert identity_bindings(load_store(peer / 'graph', history=True))
+        assert next(iter(snapshot(peer)['claims'].values()))['status'] == 'Accepted'
+
+    def test_historical_binding_without_attribution_survives_new_proposals(self, imported):
+        from knot.ingestion.identity import verify_identity_changes
+
+        path = imported / 'curation/entities.json'
+        catalogue = json.loads(path.read_bytes())
+        binding = catalogue['bindings'][0]
+        binding['status'] = 'accepted'
+        path.write_text(json.dumps(catalogue))
+        migrate(imported)
+        original = load_store(imported / 'graph', history=True)
+        catalogue['bindings'].append({**binding, 'label': 'Another', 'status': 'unreviewed'})
+        path.write_text(json.dumps(catalogue))
+        migrate(imported)
+        verify_identity_changes(imported, original, load_store(imported / 'graph', history=True))
+
+    def test_duplicate_conversion_ledger_cannot_supply_evidence_or_identity(self, imported):
+        from knot.ingestion.identity import binding_outputs, catalogue
+
+        ledger = imported / 'migration/conversion.json'
+        raw = b'{"outputs":{},' + ledger.read_bytes()[1:]
+        ledger.write_bytes(raw)
+        with pytest.raises(ValueError, match='Duplicate'):
+            snapshot(imported)
+        path, data = catalogue(imported)
+        with pytest.raises(ValueError, match='Duplicate'):
+            binding_outputs(imported, path, data, data['bindings'])
+        assert ledger.read_bytes() == raw
+
     def test_remote_catalogue_edit_or_unreproducible_migration_stops_review(self, imported):
         before = snapshot(imported)
         path = imported / 'curation/entities.json'

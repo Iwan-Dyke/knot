@@ -167,6 +167,12 @@ append-only. [Explicit reconciliation](datasets.md#when-reviews-and-curation-div
 can add a receipt for two independent histories without rewriting either
 event chain. Existing histories need no conversion.
 
+`reviewing.incoming` constrains the RDF each event can contribute before
+`reviewing.state` applies it, including on a direct local load. `reviewing.order`
+checks receipt contents and keeps the frontier of the original predecessors.
+`writing.reconciliation` checks the Git parents and incoming evidence before
+checkout. The review reader never needs Git to reconstruct a local projection.
+
 [ADR 0047](../design_decisions/0047-unified-knowledge-library-and-graph-exploration.md)
 adds one offline snapshot opening in Graph View, with a Library button
 for reading and browsing. [ADR 0061](../design_decisions/0061-continuous-graph-exploration.md)

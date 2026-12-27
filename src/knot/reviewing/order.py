@@ -111,3 +111,13 @@ def ordered_events(
         ordered.append(event)
         previous = event['id']
     return ordered
+
+
+def verify_join_branches(path: Path, left: set[str], right: set[str]) -> None:
+    """Compare a validated receipt with the event digests exclusive to each Git parent."""
+    receipt = json.loads(path.read_bytes())
+    recorded = {
+        frozenset(receipt['hashes'][key] for key in branch) for branch in receipt['branches']
+    }
+    if recorded != {frozenset(left), frozenset(right)}:
+        raise ValueError('Review join must cover both complete parent histories')

@@ -121,7 +121,13 @@ def clone(url: str, destination: str | Path | None = None) -> Path:
             )
         if managed_path(destination, '.local-runtime').exists():
             raise ValueError('Cloned dataset must not contain local runtime files')
-        return initialise(destination)
+        root = initialise(destination)
+        if managed_path(root, 'reviews/joins').exists():
+            from knot.writing.git import Git
+            from knot.writing.reconciliation import checked_history
+
+            checked_history(Git(root), '', 'HEAD', root)
+        return root
     except BaseException:
         shutil.rmtree(destination)
         raise

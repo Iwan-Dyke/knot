@@ -255,7 +255,9 @@ class TestArchitecture:
             'vocabulary': set(),
             'response': set(),
             'ranking': {'vocabulary'},
-            'review_state': {'rdf', 'storage', 'reviewing.order'},
+            'review_state': {'rdf', 'storage', 'reviewing.order', 'reviewing.incoming'},
+            'reviewing.incoming': {'rdf', 'reviewing.order', 'curating.rules'},
+            'curating.rules': {'rdf'},
             'reviewing.order': {'storage'},
             'retrieval_policy': set(),
         }

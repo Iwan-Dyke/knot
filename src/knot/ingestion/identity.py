@@ -6,18 +6,18 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pyoxigraph import Literal, NamedNode, RdfFormat, Store
+from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
 from knot.graph.rdf import META, VOCAB, Dataset, term_value
-from knot.ingestion.migrate import _add_bindings, _report, curation_directory
-from knot.shared.storage import digest, managed_path
+from knot.ingestion.migrate import _add_bindings, _report, curation_directory, proposal_id
+from knot.shared.storage import digest, managed_path, unique_fields
 
 
 def catalogue(root: Path) -> tuple[Path, dict[str, Any]]:
     path = managed_path(root, curation_directory(root).relative_to(root) / 'entities.json')
     if not path.is_file():
         raise ValueError('This proposal has no imported identity catalogue')
-    data = json.loads(path.read_bytes())
+    data = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
     if not isinstance(data, dict) or not isinstance(data.get('bindings'), list):
         raise ValueError('Invalid identity catalogue')
     for entry in data['bindings']:
@@ -35,6 +35,38 @@ def catalogue(root: Path) -> tuple[Path, dict[str, Any]]:
 
 def json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode()
+
+
+def verify_identity_changes(root: Path, original: Store, incoming: Store) -> None:
+    """A changed binding must reproduce the catalogue, even in supplementary RDF."""
+
+    def proposals(store: Store) -> set[Quad]:
+        return {
+            field
+            for row in store.quads_for_pattern(None, NamedNode(VOCAB + 'sourceEntity'), None, META)
+            for field in store.quads_for_pattern(row.subject, None, None, META)
+        }
+
+    before, after = proposals(original), proposals(incoming)
+    if before == after:
+        return
+    _, data = catalogue(root)
+    dataset = Dataset()
+    _add_bindings(dataset, data['bindings'])
+    expected = Store()
+    expected.load(input=dataset.text(), format=RdfFormat.TRIG)
+    if after != set(expected):
+        raise ValueError('Incoming bindings disagree with the identity catalogue')
+    # The proposal ID covers the entire binding. Leave historical imports
+    # intact, but never infer attribution for a new decision on refresh.
+    existing = {field.subject for field in before}
+    for item in data['bindings']:
+        if (
+            item.get('status', 'unreviewed').lower() in ('accepted', 'rejected')
+            and NamedNode(proposal_id(item)) not in existing
+            and not {'reviewer', 'time'} <= item.keys()
+        ):
+            raise ValueError('An incoming identity decision needs a reviewer and time')
 
 
 def _projection(
@@ -83,7 +115,7 @@ def binding_outputs(
         raise ValueError(
             'The required import outputs are missing. Reconcile with just migrate first.'
         )
-    ledger = json.loads(ledger_path.read_bytes())
+    ledger = json.loads(ledger_path.read_bytes(), object_pairs_hook=unique_fields)
     graph = graph_path.read_bytes()
     try:
         original = ledger['outputs']['graph/knowledge.trig']

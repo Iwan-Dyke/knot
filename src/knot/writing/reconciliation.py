@@ -11,14 +11,24 @@ from typing import TypedDict
 from pyoxigraph import NamedNode, RdfFormat, Store
 
 from knot.diagnostics.quality import audit
+from knot.evidence.reader import EvidenceReader
 from knot.graph.assertions import GraphInputs
 from knot.graph.knowledge import rebuild
-from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one
-from knot.reviewing.incoming import validate_incoming
-from knot.reviewing.state import ReviewEvent, join_receipt, read_events
-from knot.shared.storage import DATASET_DIRECTORIES, digest
+from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, values
+from knot.ingestion.identity import verify_identity_changes
+from knot.reviewing.order import verify_join_branches
+from knot.reviewing.state import (
+    EVENTS,
+    ReviewEvent,
+    fingerprint,
+    join_receipt,
+    read_events,
+    replay_reviews,
+)
+from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.writing.git import Git
-from knot.writing.notes import REVISION, verify_note_lineage
+from knot.writing.notes import REVISION, _registry, verify_note_lineage
+from knot.writing.sources import add_note_sources
 
 _GENERATED = {'graph/organisation.trig', 'graph/ontology.trig', 'organisation/generated.json'}
 _REGISTRY = 'notes/registry.json'
@@ -59,54 +69,183 @@ def _changes(
     return changed
 
 
-def check_forward(git: Git, prefix: str, upstream: str, *, graph: bool, registry: bool) -> None:
-    """Preflight the affected histories without checking out or copying source bodies."""
-    files = {}
-    for path, (mode, oid) in git.tree(upstream).items():
-        if not path.startswith(prefix):
+def checked_history(
+    git: Git, prefix: str, upstream: str, candidate: Path, *, since: str | None = None
+) -> list[ReviewEvent]:
+    """Validate receipts against the two actual branches on both clone and refresh."""
+    chain = read_events(candidate)
+    revisions = f'{since}..{upstream}' if since else upstream
+
+    def events(commit: str) -> set[tuple[str, str]]:
+        return {
+            (name.removeprefix(prefix), oid)
+            for name, (_, oid) in git.tree(commit, prefix + 'reviews/events/').items()
+            if _event(name.removeprefix(prefix))
+        }
+
+    for path in (candidate / 'reviews/joins').glob('*.json'):
+        name = path.relative_to(candidate)
+        if since and managed_path(git.root, name).exists():
             continue
-        name = path.removeprefix(prefix)
-        if (graph and name.startswith(('graph/', 'reviews/events/', 'reviews/joins/'))) or (
-            registry and (name == _REGISTRY or name.startswith('notes/revisions/'))
-        ):
-            if mode not in ('100644', '100755'):
-                raise ValueError('Unsafe Git dataset entry')
-            files[name] = oid
+        # A decision omitted from the second suffix can masquerade as a
+        # post-join edit. Later genuine decisions are outside this merge.
+        history = git(
+            'rev-list',
+            '--reverse',
+            '--topo-order',
+            '--full-history',
+            revisions,
+            '--',
+            ':(top,literal)' + prefix + name.as_posix(),
+        ).splitlines()
+        parents = git('show', '-s', '--format=%P', history[0]).split() if history else []
+        if len(parents) != 2:
+            raise ValueError('A review join requires the original two-parent merge')
+        left, right = map(events, parents)
+        if events(history[0]) != left | right or not (left | right) <= events(upstream):
+            raise ValueError('Review join must preserve every original event')
+        verify_join_branches(
+            path,
+            {digest((candidate / p).read_bytes()) for p, _ in left - right},
+            {digest((candidate / p).read_bytes()) for p, _ in right - left},
+        )
+    return chain
+
+
+def _reviewed(store: Store) -> dict[str, tuple[str, str, str]]:
+    """Only replay can add a decision. Keep any legacy pre-reviewed assertions unchanged."""
+    if any(store.quads_for_pattern(None, None, None, EVENTS)):
+        raise ValueError('Review events must be published separately from assertion data')
+    decisions = {}
+    for row in store.quads_for_pattern(
+        None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
+    ):
+        target = row.subject.value
+        status = one(store, target, VOCAB + 'reviewStatus')
+        if status != NamedNode(VOCAB + 'Unreviewed'):
+            lifecycle = one(store, target, VOCAB + 'lifecycle')
+            decisions[target] = (str(status), str(lifecycle), fingerprint(store, target))
+    return decisions
+
+
+def _verify_forward_reviews(
+    git: Git, candidate: Path, blobs: dict[str, str], history: Store, events: list[ReviewEvent]
+) -> None:
+    """Check exact accepted and corrected passages, including any new context."""
+    known = {e['id'] for e in read_events(git.root)}
+    targets = {
+        event.get('replacement_id', event['target'])
+        for event in events
+        if event['id'] not in known and event['action'] in ('correct', 'accept')
+    }
+    if not targets:
+        return
+
+    class IncomingEvidence(EvidenceReader):
+        def read(self, path: str, expected: str | None) -> bytes:
+            # Avoid copying the archive. Only fetch referenced, tracked blobs.
+            if path in blobs and not managed_path(candidate, path).exists():
+                git.materialise({path: blobs[path]}, candidate)
+            return super().read(path, expected)
+
+    # A legacy registry has no membership index. The native adapter must
+    # verify its complete chains, including old bodies, to establish membership.
+    if 'history' not in _registry(candidate):
+        git.materialise(
+            {
+                name: oid
+                for name, oid in blobs.items()
+                if name.startswith('sources/revisions/') and name.endswith('/note.txt')
+            },
+            candidate,
+        )
+    add_note_sources(candidate, history, history, {})
+    reader = IncomingEvidence(candidate, history)
+    for target in targets:
+        citations = values(history, target, DERIVED)
+        if not citations:
+            raise ValueError('Acceptance and correction require source evidence')
+        for citation in citations:
+            reader.citation(citation.value)
+
+
+def check_forward(git: Git, prefix: str, upstream: str, *, graph: bool, registry: bool) -> None:
+    """Verify the proposed history and affected evidence before updating the checkout."""
+    blobs = {
+        path.removeprefix(prefix): oid
+        for path, (mode, oid) in git.tree(upstream).items()
+        if path.startswith(prefix) and mode in ('100644', '100755')
+    }
+    files = {
+        name: oid
+        for name, oid in blobs.items()
+        if name == _REGISTRY
+        or name.startswith('notes/revisions/')
+        or (
+            graph
+            and (
+                name
+                in {
+                    'migration/conversion.json',
+                    'curation/entities.json',
+                    'migration/entities.json',
+                }
+                or name.startswith(('graph/', 'reviews/events/', 'reviews/joins/'))
+            )
+        )
+    }
     with TemporaryDirectory(prefix='knot-refresh-') as directory:
         candidate = Path(directory)
         git.materialise(files, candidate)
-        if graph:
-            _checked_events(candidate, {e['id'] for e in read_events(git.root)})
         if registry:
-            verify_note_lineage(git.root, candidate)
+            revisions = verify_note_lineage(git.root, candidate)
+            if any(r['body_path'] not in blobs for r in revisions):
+                raise ValueError('Missing incoming note body')
+            bodies = {r['body_path']: blobs[r['body_path']] for r in revisions}
+            if bodies:
+                git.materialise(bodies, candidate)
+            for revision in revisions:
+                raw = (candidate / revision['body_path']).read_bytes()
+                if digest(raw) != revision['body_sha256']:
+                    raise ValueError('Incoming note body does not match the revision')
+                raw.decode('utf-8')
+        if graph:
+            _check_additions(git.root, candidate)
+            original = GraphInputs.resolve(git.root / 'graph').load(history=True, review_events=[])
+            incoming = GraphInputs.resolve(candidate / 'graph').load(history=True, review_events=[])
+            if _reviewed(original) != _reviewed(incoming):
+                raise ValueError('A graph edit cannot add or change a review decision')
+            verify_identity_changes(candidate, original, incoming)
+            events = checked_history(git, prefix, upstream, candidate, since='HEAD')
+            replay_reviews(incoming, events, history=True)
+            _verify_forward_reviews(git, candidate, blobs, incoming, events)
 
 
-def _append_only(base: Path, updated: Path, changes: dict[str, str]) -> None:
-    if _REGISTRY in changes:
-        verify_note_lineage(base, updated)
-    if _ADDITIONS in changes:
-        before = (base / _ADDITIONS).read_bytes() if (base / _ADDITIONS).exists() else b''
-        after = (updated / _ADDITIONS).read_bytes()
-        if not after.startswith(before):
-            raise ValueError('Curation must preserve the original assertion bytes')
-        delta = Store()
-        delta.load(input=after[len(before) :], format=RdfFormat.TRIG)
-        assertions = {
-            q.subject
-            for q in delta.quads_for_pattern(
-                None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
-            )
-        }
-        if (
-            not assertions
-            or any(
-                one(delta, aid.value, VOCAB + 'reviewStatus') != NamedNode(VOCAB + 'Unreviewed')
-                for aid in assertions
-            )
-            or any(q.graph_name != META and q.graph_name not in assertions for q in delta)
-        ):
-            raise ValueError('Only new Unreviewed assertions can be reconciled')
-        _new_metadata(base, delta, assertions)
+def _check_additions(base: Path, updated: Path) -> None:
+    before = (base / _ADDITIONS).read_bytes() if (base / _ADDITIONS).exists() else b''
+    after = (updated / _ADDITIONS).read_bytes() if (updated / _ADDITIONS).exists() else b''
+    if before == after:
+        return
+    if not after.startswith(before):
+        raise ValueError('Curation must preserve the original assertion bytes')
+    delta = Store()
+    delta.load(input=after[len(before) :], format=RdfFormat.TRIG)
+    assertions = {
+        q.subject
+        for q in delta.quads_for_pattern(
+            None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
+        )
+    }
+    if (
+        not assertions
+        or any(
+            one(delta, aid.value, VOCAB + 'reviewStatus') != NamedNode(VOCAB + 'Unreviewed')
+            for aid in assertions
+        )
+        or any(q.graph_name != META and q.graph_name not in assertions for q in delta)
+    ):
+        raise ValueError('Only new Unreviewed assertions can be reconciled')
+    _new_metadata(base, delta, assertions)
 
 
 def _new_metadata(base: Path, delta: Store, assertions: set[NamedNode]) -> None:
@@ -144,17 +283,9 @@ def _new_metadata(base: Path, delta: Store, assertions: set[NamedNode]) -> None:
             raise ValueError('Unexpected metadata outside new assertions')
 
 
-def _checked_events(root: Path, known: set[str]) -> list[ReviewEvent]:
-    events = read_events(root)
-    history = GraphInputs.resolve(root / 'graph').load(history=True, review_events=events)
-    for event in events:
-        if event['id'] not in known:
-            validate_incoming(history, event)
-    return events
-
-
 def _suffix(root: Path, common: list[str]) -> list[ReviewEvent]:
-    events = _checked_events(root, set(common))
+    events = read_events(root)
+    GraphInputs.resolve(root / 'graph').load(history=True, review_events=events)
     if [e['id'] for e in events[: len(common)]] != common:
         raise ValueError('Review history no longer extends the common ancestor')
     return events[len(common) :]
@@ -209,7 +340,10 @@ def reconcile(
             git.materialise(changes, folder)
             if _GENERATED.intersection(changes):
                 _generated(folder)
-        _append_only(original, candidate, right)
+        if _REGISTRY in right:
+            verify_note_lineage(original, candidate)
+        if _ADDITIONS in right:
+            _check_additions(original, candidate)
         a, b = _suffix(reviews, common), _suffix(candidate, common)
         _validate(reviews)
         _validate(candidate)
