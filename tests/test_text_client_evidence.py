@@ -33,6 +33,18 @@ def capture(root):
 
 
 class TestEditorEvidence:
+    def test_duplicate_heads_cannot_make_an_old_editor_revision_current(self, root):
+        note, original = capture(root)
+        latest = client.save(root, note, 'Updated', expected=original, agent='Fixture')
+        registry = root / 'notes/registry.json'
+        raw = (
+            f'{{"schema_version":1,"notes":{{"{note}":"{latest}","{note}":"{original}"}}}}'
+        ).encode()
+        registry.write_bytes(raw)
+        with pytest.raises(ValueError, match='Duplicate'):
+            client.save(root, note, 'Stale edit', expected=original, agent='Fixture')
+        assert registry.read_bytes() == raw
+
     def test_requires_an_explicit_canonical_dataset(self, tmp_path):
         real = tmp_path / 'real'
         make_fixture(real)
@@ -91,6 +103,42 @@ class TestEditorEvidence:
         _, model = client.snapshot(root)
         evidence = client.evidence(model, ROUTE, 0)
         assert evidence['text'].encode() == old and evidence['text_sha256'] == sha
+
+    def test_equal_bytes_can_have_different_imported_and_native_text(self, root):
+        source = root / 'sources/association.md'
+        old = source.read_bytes()
+        raw = b'\xef\xbb\xbf' + old
+        source.write_bytes(raw)
+        graph = root / 'graph/claims.trig'
+        sha = hashlib.sha256(raw).hexdigest()
+        graph.write_text(graph.read_text().replace(hashlib.sha256(old).hexdigest(), sha))
+        native = create_note(root, raw.decode(), title='Literal leading character')
+        _, model = client.snapshot(root)
+        body = model['sources'][native['revision']]['body']
+        # Older clients cached the stripped import under its original byte
+        # hash. An unchanged key would reuse that text for the literal note.
+        assert body != sha
+        assert model['notes'][native['note']]['body'] == body
+        assert model['bodies'][body]['text'].encode() == raw
+        assert client.evidence(model, ROUTE, 0)['text'].encode() == old
+        assert native['body_sha256'] == sha
+
+    @pytest.mark.parametrize('field', ['characterOffset', 'startLine', 'locatorKind'])
+    def test_multiple_locators_never_select_an_arbitrary_pin(self, root, field):
+        from knot.graph.rdf import VOCAB
+        from knot.reviewing.state import read_events
+        from knot.reviewing.writer import decide
+
+        path = root / 'graph/claims.trig'
+        with path.open('a') as stream:
+            stream.write(
+                f'<urn:knot:metadata> {{ <{ROUTE}:evidence> <{VOCAB}{field}> "71", "72" . }}'
+            )
+        with pytest.raises(ValueError, match='Locator'):
+            client.snapshot(root)
+        with pytest.raises(ValueError, match='Locator'):
+            decide(root, ROUTE, 'accept', reviewer='Owner', reason='Test')
+        assert not read_events(root)
 
     @pytest.mark.parametrize('text', ['abc', 'abcabc'])
     def test_missing_offset_is_never_inferred(self, root, text):

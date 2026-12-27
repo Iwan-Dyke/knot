@@ -18,7 +18,7 @@ from knot.evidence.pins import NATIVE_REVISION
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, Dataset, write_bytes
 from knot.shared.generation import selected_path
 from knot.shared.publication import dataset_lock
-from knot.shared.storage import atomic_json, digest, managed_path
+from knot.shared.storage import atomic_json, digest, managed_path, unique_fields
 
 type _Entities = list[str] | tuple[str, ...] | set[str] | frozenset[str]
 type _EntityView = tuple[dict[NamedNode, NamedNode], set[NamedNode | BlankNode | Triple]]
@@ -213,7 +213,7 @@ def _registry(root: str | Path) -> _Registry:
         if any(_path(root, 'notes/revisions').glob('*.json')):
             raise ValueError('Note registry missing; restore it before writing')
         return {'schema_version': 2, 'notes': {}, 'history': {}}
-    value = json.loads(path.read_bytes())
+    value = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
     if (
         not isinstance(value, dict)
         or set(value)
@@ -277,7 +277,7 @@ def _read_revision(
 ) -> NoteRevision[Any]:
     key = _revision_hash(revision)
     raw = _verified(root, f'notes/revisions/{key}.json', key)
-    value = json.loads(raw)
+    value = json.loads(raw, object_pairs_hook=unique_fields)
     version = value.get('schema_version') if isinstance(value, dict) else None
     fields = FIELDS | {'entities', 'kind'} if version in (2, 3, 4) else FIELDS
     if version in (3, 4):
@@ -370,8 +370,9 @@ def _history(
     return result
 
 
-def verify_note_lineage(base: Path, candidate: Path) -> None:
-    """Check changed Git heads against immutable manifests before moving a branch."""
+def verify_note_lineage(base: Path, candidate: Path) -> list[NoteRevision[None]]:
+    """Check ancestry and return every newly reachable revision for body verification."""
+    appended: list[NoteRevision[None]] = []
     old, new = _registry(base), _registry(candidate)
     if old['notes'].keys() - new['notes'].keys():
         raise ValueError('Cannot delete a committed note history')
@@ -381,8 +382,14 @@ def verify_note_lineage(base: Path, candidate: Path) -> None:
         if previous == head and old_index.get(note) == new_index.get(note):
             continue
         chain = _history(candidate, note, new, verify_body=False)
-        if previous is not None and not any(r['revision'] == previous for r in chain):
-            raise ValueError('Cannot rewind a note history')
+        for revision in reversed(chain):
+            if revision['revision'] == previous:
+                break
+            appended.append(revision)
+        else:
+            if previous is not None:
+                raise ValueError('Cannot rewind a note history')
+    return appended
 
 
 @contextmanager

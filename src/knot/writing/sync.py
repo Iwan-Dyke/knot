@@ -65,6 +65,7 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
         'reviews/joins/',
         'reviews/identities/',
         'reviews/explanations/',
+        'migration/text/',
         'notes/revisions/',
         'sources/',
     )

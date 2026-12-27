@@ -188,6 +188,7 @@ class TestSync:
             'reviews/joins',
             'reviews/identities',
             'reviews/explanations',
+            'migration/text',
             'notes/revisions',
             'sources',
         ],

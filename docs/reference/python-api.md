@@ -211,8 +211,16 @@ Keep the model private and use [MCP](../mcp.md) for restricted readers.
 | `relations` | Directed claims, associations and navigation links with IDs, endpoints and labels |
 | `claims` | Active claim IDs, endpoints, predicate, origin, status, lifecycle, rationale and ordered evidence |
 | `sources` | By revision with `sha256`, `text_sha256`, body key and source metadata |
-| `bodies` | Verified `text` and an empty `html` mapping. No Pandoc conversion |
+| `bodies` | Verified `text` and an empty `html` mapping, addressed by the opaque body key on the note or source |
 | `themes`, `reviews`, `historical_claims` | Display themes, original decisions and historical claims |
+
+Read body text through its body key. Keep `sha256` and `text_sha256` for
+verifying the original bytes. Identical UTF-8 bytes can represent an import
+with a byte order mark or a native note with a literal leading U+FEFF.
+Those decoded texts have different Unicode offsets. Treat body keys as
+opaque when applying deltas. Start with a full snapshot after changing
+the installed client or dataset. A verified passage requires an
+unambiguous source and locator.
 
 `evidence(model, claim, index)` resolves a zero-based citation from either
 active or historical claims. The result contains `id`, `revision`, `quote`,

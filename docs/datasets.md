@@ -276,7 +276,9 @@ curation inputs in `migration/`; a partial split between that directory and
 `curation/relocations.json`.
 
 Rebuilds verify source and previous output hashes and preserve review events and
-supplementary overlays. Reconcile modified generated output before rebuilding.
+supplementary overlays. If a different extractor changes the text for an existing
+revision, migration stops before writing. Retain the original text and conversion
+ledger and reproduce the prior extraction before rebuilding.
 Each replacement is atomic; a complete multi-file migration is not one transaction.
 PDF/Word extraction can lose layout, tables or image content. Preserve the originals
 and inspect those limits rather than treating successful conversion as full coverage.

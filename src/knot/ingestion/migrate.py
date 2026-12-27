@@ -30,7 +30,7 @@ from knot.ingestion.frameworks import build_frameworks
 from knot.ingestion.inventory import Inventory, verify_sources
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
-from knot.shared.storage import atomic_json, digest, managed_path
+from knot.shared.storage import atomic_json, digest, managed_path, unique_fields
 from knot.shared.text import extract_text, segment_text
 
 
@@ -297,7 +297,11 @@ def _migrate(root: Path) -> dict[str, Any]:
         raise ValueError('Resolve inventory errors before migration')
     verify_sources(root, inventory)
     previous_path = managed_path(root, 'migration/conversion.json')
-    previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
+    previous = (
+        json.loads(previous_path.read_text(), object_pairs_hook=unique_fields)
+        if previous_path.exists()
+        else {}
+    )
     generated_at = previous.get('generated_at', datetime.now(timezone.utc).isoformat())
     # A rerun must never erase manually reviewed or corrected graph content.
     for relative, expected in previous.get('outputs', {}).items():
@@ -322,8 +326,20 @@ def _migrate(root: Path) -> dict[str, Any]:
     dataset = Dataset()
     binding_path = managed_path(root, curation.relative_to(root) / 'entities.json')
     if binding_path.exists():
-        _add_bindings(dataset, json.loads(binding_path.read_text())['bindings'])
+        catalogue = json.loads(binding_path.read_text(), object_pairs_hook=unique_fields)
+        _add_bindings(dataset, catalogue['bindings'])
     revisions = _extract_revisions(root, inventory, dataset)
+    # The path identifies the source revision, not the extractor version. A new
+    # rendering at that path would change the context of already pinned quotes.
+    for relative, expected in revisions.outputs.items():
+        prior_digest = previous.get('outputs', {}).get(relative)
+        if prior_digest is None:
+            # A missing ledger entry does not make an existing extraction disposable.
+            path = managed_path(root, relative)
+            if path.exists():
+                prior_digest = digest(path.read_bytes())
+        if prior_digest is not None and prior_digest != expected:
+            raise ValueError(f'Changed extracted text for an existing revision: {relative}')
     count = _add_claims(root, curation, dataset, revisions, curation_files, generated_at)
     records = revisions.records
     outputs = revisions.outputs

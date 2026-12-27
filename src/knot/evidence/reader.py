@@ -10,7 +10,7 @@ from pyoxigraph import NamedNode, Store
 from knot.evidence.pins import NATIVE_REVISION, Citation, PinVerifier
 from knot.graph.rdf import META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.shared.generation import selected_path
-from knot.shared.storage import digest
+from knot.shared.storage import digest, unique_fields
 
 
 class EvidenceReader:
@@ -26,7 +26,11 @@ class EvidenceReader:
     ) -> None:
         self.root, self.store = Path(root).resolve(), store
         ledger = selected_path(self.root, 'migration/conversion.json')
-        self.hashes = json.loads(ledger.read_text()).get('outputs', {}) if ledger.exists() else {}
+        self.hashes = (
+            json.loads(ledger.read_bytes(), object_pairs_hook=unique_fields).get('outputs', {})
+            if ledger.exists()
+            else {}
+        )
         self.cache: dict[str, tuple[str, Citation]] = {}
         self.attempted: set[str] = set()
         self.failures: dict[str, ValueError] = {}
@@ -55,6 +59,8 @@ class EvidenceReader:
         paths = values(self.store, revision, VOCAB + 'transcriptionPath') or values(
             self.store, revision, VOCAB + 'textPath'
         )
+        if len(paths) > 1:
+            raise ValueError('AmbiguousSource')
         path = paths[0].value if paths else snapshot
         try:
             resolved = selected_path(self.root, path)
@@ -138,6 +144,8 @@ class EvidenceReader:
             raw = self.read(snapshot, sha)
             transcription = values(store, revision, VOCAB + 'transcriptionPath')
             extracted = values(store, revision, VOCAB + 'textPath')
+            if any(len(items) > 1 for items in (native, transcription, extracted)):
+                raise ValueError('AmbiguousSource')
             expected: str | None
             if native:
                 self.read(
@@ -211,21 +219,24 @@ class EvidenceReader:
         revision = one(store, eid, VOCAB + 'revision').value
         text, source = self.revision(revision)
         quote = one(store, eid, VOCAB + 'quote').value
-        offsets = values(store, eid, VOCAB + 'characterOffset')
         if not quote or quote not in text:
             raise ValueError('MissingQuotation')
-        if offsets:
-            offset = int(offsets[0].value)
-            if offset < 0 or text[offset : offset + len(quote)] != quote:
-                raise ValueError('ChangedLocator')
-        else:
-            offset = text.index(quote)
-        start_lines = values(store, eid, VOCAB + 'startLine')
-        if start_lines and int(start_lines[0].value) != text[:offset].count('\n') + 1:
-            raise ValueError('ChangedLocator')
         locator = {}
         for key in ('locatorKind', 'locator', 'characterOffset', 'startLine'):
             found = values(store, eid, VOCAB + key)
+            if len(found) > 1:
+                raise ValueError('AmbiguousLocator')
             if found:
                 locator[key] = found[0].value
+        for key in ('characterOffset', 'startLine'):
+            if key in locator and not (locator[key].isascii() and locator[key].isdecimal()):
+                raise ValueError('ChangedLocator')
+        if 'characterOffset' in locator:
+            offset = int(locator['characterOffset'])
+            if text[offset : offset + len(quote)] != quote:
+                raise ValueError('ChangedLocator')
+        else:
+            offset = text.index(quote)
+        if 'startLine' in locator and int(locator['startLine']) != text[:offset].count('\n') + 1:
+            raise ValueError('ChangedLocator')
         return quote, {**source, 'locator': locator}

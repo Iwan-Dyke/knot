@@ -160,16 +160,23 @@ class _SourceIndex:
     sources: dict[str, Record] = field(default_factory=dict)
     pending: list[tuple[Record, str]] = field(default_factory=list)
 
-    def body_record(self, text: str, sha: str, format: str | None = None) -> str:
-        record = self.bodies.setdefault(sha, {'text': text, 'html': {}})
+    def body_record(self, text: str, format: str | None = None) -> str:
+        # A UTF-8 signature is stripped on import but is literal native note
+        # content. Deduplicate decoded text, keeping both byte hashes on the source.
+        key = digest(text.encode())
+        if text.startswith('\ufeff'):
+            # A client upgrading from byte-based keys can already have the
+            # stripped import cached under this digest.
+            key = 'literal:' + key
+        record = self.bodies.setdefault(key, {'text': text, 'html': {}})
         if self.render_html and format and format not in record['html']:
-            previous = (self.previous_bodies or {}).get(sha, {})
+            previous = (self.previous_bodies or {}).get(key, {})
             record['html'][format] = (
                 previous.get('html', {}).get(format) if previous.get('text') == text else None
             )
             if record['html'][format] is None:
                 self.pending.append((record, format))
-        return sha
+        return key
 
     def source_record(self, revision: str, evidence_reader: EvidenceReader) -> Record:
         if revision in self.sources:
@@ -182,7 +189,7 @@ class _SourceIndex:
             author=native.get('author'),
             note=native.get('id'),
             format=native.get('format'),
-            body=self.body_record(text, verified['text_sha256'], native.get('format')),
+            body=self.body_record(text, native.get('format')),
             derivation=native.get('derivation'),
         )
         self.sources[revision] = record

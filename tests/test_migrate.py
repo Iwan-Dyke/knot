@@ -13,6 +13,31 @@ from knot.migrate import migrate
 
 @pytest.mark.integration
 class TestMigration:
+    @pytest.mark.parametrize('missing_digest', [False, True])
+    def test_extractor_drift_cannot_change_text_under_the_same_source_revision(
+        self, tmp_path, monkeypatch, missing_digest
+    ):
+        (tmp_path / 'sources').mkdir()
+        with ZipFile(tmp_path / 'sources/pages.zip', 'w') as archive:
+            archive.writestr('example.pdf', b'Synthetic bytes for a stub PDF extractor')
+        build_inventory(tmp_path)
+        text = 'A synthetic finding.\n'
+        monkeypatch.setattr('knot.shared.text._extract_pdf', lambda path, warnings: text)
+        before = migrate(tmp_path)
+        extraction = next(name for name in before['outputs'] if name.startswith('migration/text/'))
+        ledger = tmp_path / 'migration/conversion.json'
+        if missing_digest:
+            partial = json.loads(ledger.read_bytes())
+            del partial['outputs'][extraction]
+            ledger.write_text(json.dumps(partial))
+        original = ledger.read_bytes()
+        text += 'Additional context from a different extractor.\n'
+        with pytest.raises(ValueError, match='extracted text'):
+            migrate(tmp_path)
+        assert ledger.read_bytes() == original
+        for path, expected in before['outputs'].items():
+            assert digest((tmp_path / path).read_bytes()) == expected
+
     def test_roundtrip_provenance_coverage_and_rerun(self, migration_data):
         first = migrate(migration_data.root)
         assert first['summary']['candidate_assertions'] == 1

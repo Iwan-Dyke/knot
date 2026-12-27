@@ -16,7 +16,7 @@ from knot.graph.query import load_store
 from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.interfaces.access import AccessScope
 from knot.reviewing.state import read_events
-from knot.shared.storage import managed_path
+from knot.shared.storage import managed_path, unique_fields
 from knot.writing.sources import add_note_sources, curated_scope
 
 
@@ -151,7 +151,11 @@ def load_view(root: Path, scope: AccessScope) -> View:
     ]
     add_note_sources(root, projected, projected, labels, scope=scope)
     conversion = managed_path(root, 'migration/conversion.json')
-    outputs = json.loads(conversion.read_bytes()).get('outputs', {}) if conversion.exists() else {}
+    outputs = (
+        json.loads(conversion.read_bytes(), object_pairs_hook=unique_fields).get('outputs', {})
+        if conversion.exists()
+        else {}
+    )
     extraction_hashes = {
         term_value(quad.object): outputs.get(term_value(quad.object))
         for quad in projected.quads_for_pattern(None, NamedNode(VOCAB + 'textPath'), None, META)
