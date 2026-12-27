@@ -121,6 +121,34 @@ class TestSync:
         assert (self.root / 'data/remote-note.txt').read_text() == 'A note from another machine'
         assert self.git('status', '--porcelain') == ''
 
+    def test_fetch_on_another_branch_cannot_redirect_refresh(self, monkeypatch):
+        from knot.writing.git import Git
+
+        before = self.git('rev-parse', 'HEAD')
+        main = self.advance_remote()
+        other = self.root.parent / 'other'
+        self.git('-C', str(other), 'switch', '-c', 'draft')
+        (other / 'data/draft.txt').write_text('Only on draft')
+        self.git('-C', str(other), 'add', '.')
+        self.git('-C', str(other), 'commit', '-m', 'Draft')
+        self.git('-C', str(other), 'push', 'origin', 'draft')
+        run = Git.__call__
+
+        def concurrent_fetch(repo, *args, **kwargs):
+            result = run(repo, *args, **kwargs)
+            if args[0] == 'fetch':
+                self.git('fetch', 'origin', 'draft')
+            return result
+
+        with monkeypatch.context() as change:
+            change.setattr(Git, '__call__', concurrent_fetch)
+            with pytest.raises(ValueError, match='upstream'):
+                refresh(self.root / 'data')
+        assert self.git('rev-parse', 'HEAD') == before
+        assert not (self.root / 'data/draft.txt').exists()
+        refresh(self.root / 'data')
+        assert self.git('rev-parse', 'HEAD') == main
+
     def test_refresh_preserves_uncommitted_and_untracked_work(self, subtests):
         for filename in ('data/note.txt', 'app.py'):
             with subtests.test(filename=filename):

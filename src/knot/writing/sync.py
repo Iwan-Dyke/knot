@@ -123,6 +123,9 @@ def refresh(
     try:
         git('fetch', '--no-tags', '--', remote, destination)
         upstream = git('rev-parse', '--verify', 'FETCH_HEAD^{commit}')
+        # Another fetch in this checkout can replace FETCH_HEAD with a different branch.
+        if upstream != git('rev-parse', '--verify', '@{upstream}^{commit}'):
+            raise ValueError('Fetched commit differs from the configured upstream. Retry refresh.')
         target = upstream
         if plan or reconcile is not None:
             from knot.writing.reconciliation import reconcile as prepare_merge
