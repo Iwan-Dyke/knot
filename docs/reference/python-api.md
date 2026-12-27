@@ -175,9 +175,12 @@ no MCP access. Always supply an explicit, canonical, existing dataset root.
   `Conflict` and compare `current` with the observed revision. `DerivedNote`
   requires the curation workflow. Neither operation changes review status.
 
-Additive fields may appear within version 1. Incompatible changes to the
-snapshot projection, question surface or write semantics require a new
-identifier in both runtimes. The package version is independent.
+Version 1 permits additive fields and operations. Older installations can
+lack `evidence`, `source_pin`, local `select` or Node `createForces`. Check each
+operation you need before opening the dataset. An absent operation requires
+a compatible installation. Incompatible changes to the snapshot projection,
+question surface or write semantics require a new identifier in both runtimes.
+The package version is independent.
 
 ### Working with a verified model
 
@@ -185,7 +188,7 @@ identifier in both runtimes. The package version is independent.
 from pathlib import Path
 from knot.interfaces import text_client as client
 
-if client.CONTRACT != "knot.text/1":
+if client.CONTRACT != "knot.text/1" or not callable(getattr(client, "evidence", None)):
     raise RuntimeError("Incompatible KNOT text client")
 root = Path("/absolute/owner/dataset")
 signature, model = client.snapshot(root)
