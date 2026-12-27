@@ -27,6 +27,12 @@ are followed outwards; `relatedTo` and `decisionAbout` can be followed in either
 Each assertion is one hop, and each entity is expanded at most once. Use
 `--include-frameworks` to make framework definitions eligible.
 
+A request resolves the original and current endpoints from one review replay.
+If the dataset changes during a read, discard that result and retry the
+whole request. Do not combine passages from separate attempts. An interrupted
+identity publication needs [owner recovery](reviews.md#interrupted-identity-review)
+before retrying. A scoped client cannot recover or grant itself access.
+
 With `--question`, graph mode ranks eligible routes and complete substantive paths
 before degree/frontier limits and output selection. Ranking uses distinct question
 terms weighted by corpus frequency, declared word forms, bounded passage-length

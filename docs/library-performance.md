@@ -1,16 +1,19 @@
 # Library performance validation
 
-The new interface is an offline file. Lazy DOM rendering and bounded graph layout
-reduce interactive work, but the full embedded payload still loads. These measurements
-describe synthetic browser fixtures, not export-generation speed or private datasets.
+The local app and offline file share a viewer. Lazy DOM rendering and bounded
+graph layout reduce interactive work, but the full embedded payload still loads.
+The measurements below use synthetic data. Owner read timings and browser
+rendering timings measure different stages.
 
 ## Verified snapshot construction
 
-The Library builds the RDF projection and collects revision metadata during
-one verification of each note chain. The historical review store can reuse
-the projection only if its identity bindings match. Current notes and source
-records share a verified reader for that store and call. Uncited older bodies
-stay out of the snapshot. A subsequent call verifies the inputs again.
+The Library replays reviews once. It retains the original endpoints when
+history or identity bindings require them. One walk of each note chain supplies
+the native projection and revision metadata. The owner view can reuse verified
+heads only within this build, after matching the committed registry and exact
+manifest hash. A scoped request cannot use that shortcut. Current notes and
+source records share a verified reader for that store and call. Uncited older
+bodies stay out of the snapshot. A subsequent build verifies the inputs again.
 
 The local change signature includes the relative paths and SHA-256 digests
 of regular files under the managed dataset directories, except lock files.
@@ -19,10 +22,40 @@ keeping the same path order. Generated views and modification times do not
 participate. Callers must check `fingerprint_covers_sources` before using
 the signature to skip a build. Imported evidence may live elsewhere.
 
-`build_snapshot(root, render_html=False)` is suitable for local text clients.
-The default continues to generate the viewer markup. Run
+External owner clients use [`knot.text/1`](reference/python-api.md#owner-local-text-clients)
+for verified text snapshots. The viewer also generates markup. Run
 `just test tests/test_library_snapshot.py` to check the signature, history,
 body verification and rendering behavior.
+
+## Measuring owner reads
+
+Run this command from the checkout with the locked development environment.
+
+```sh
+PYTHONPATH=src .venv/bin/python scripts/benchmark_reliability.py --sizes 10 100 500 1200 --repetitions 7
+```
+
+Each size is the count of synthetic source-backed claims. The harness
+creates half as many native notes with roughly 2 KiB of text, revises every
+fourth note and records up to ten reviews. It asserts active and historical
+counts, uses temporary directories and opens only an ephemeral loopback
+viewer. Fixture creation falls outside the measurements.
+
+Each JSON line reports median elapsed milliseconds for graph preparation,
+end-to-end unranked retrieval, a full content signature, text snapshot
+construction and warm viewer access. The retrieval time includes preparation.
+Warm access includes fingerprint validation. `writer_wait_ms` measures how
+long a writer waits for the server lock while the handler sends a snapshot
+to a transport stalled for 150 ms. It excludes the decision and disk write.
+Snapshot and offline HTML sizes are uncompressed bytes. Vary trial order,
+use the same Python and harness on both versions, and record filesystem and
+CPU conditions when comparing results.
+
+The viewer serialises expensive reads independently of mutations. It releases
+the writer lock before response serialisation and transport. A slow SELECT
+or rebuild that observes a concurrent change returns a conflict. In-flight
+responses can still finish against an intact earlier snapshot. See
+[the concurrency tests](../tests/test_library_server.py).
 
 ## Approving a relationship in Review
 

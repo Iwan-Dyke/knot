@@ -19,6 +19,7 @@ operate them. The [release checklist](../docs/release.md) tracks pending deliver
 | Curation and naming | [0027](0027-source-preserving-knowledge-curation.md), [0028](0028-meaningful-entity-names-and-value-presentation.md), [0030](0030-continuous-knowledge-curation.md), [0046](0046-guided-source-backed-curation.md) |
 | Viewer and navigation | [0072](0072-app-and-export.md) (Proposed), [0071](0071-viewer-review.md) (Proposed), [0070](0070-viewer-questions.md) (Proposed), [0069](0069-library-theme-folders.md) (Proposed), [0068](0068-graph-selection.md) (Proposed), [0067](0067-library-folder-tree.md) (Proposed), [0065](0065-live-network-groups.md) (Proposed), [0063](0063-live-network-physics.md), [0062](0062-whole-graph-zoom.md), [0061](0061-continuous-graph-exploration.md), [0047](0047-unified-knowledge-library-and-graph-exploration.md), [0026](0026-live-offline-graph-filters.md), [0035](0035-notes-in-the-unified-graph.md), [0044](0044-extensible-visual-and-knowledge-themes.md), [0045](0045-persistent-visual-themes-and-css-palettes.md) |
 | Implemented module boundaries | [0036](0036-modular-retrieval-and-shared-boundaries.md), [0037](0037-feature-packages-for-the-whole-application.md), [0049](0049-explicit-workflow-and-presentation-boundaries.md) |
+| Read consistency, recovery and reconciliation | [0074](0074-coherent-local-reads-and-reviews.md) (Proposed) |
 
 ## Status and history
 
@@ -153,6 +154,7 @@ not current command references; use the linked guides for today's behaviour.
 | [0070](0070-viewer-questions.md) | Ask precise questions in the viewer | Proposed | Implemented offline and in the owner-local session |
 | [0071](0071-viewer-review.md) | Review one relationship or entity match against its source | Proposed | Implemented in the local app with offline inspection |
 | [0072](0072-app-and-export.md) | Separate opening KNOT from exporting a file | Proposed | Implemented in the checkout |
+| [0074](0074-coherent-local-reads-and-reviews.md) | Keep local reads and reviews coherent | Proposed | Local implementation and synthetic fault tests |
 
 ## Add or revise a decision
 

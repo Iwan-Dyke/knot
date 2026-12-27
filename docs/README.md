@@ -25,6 +25,7 @@ Both work without a pre-existing dataset.
 ## Reference and development
 
 - [Python API](reference/python-api.md): note persistence and retrieval contracts.
+- [Owner-local text clients](reference/python-api.md#owner-local-text-clients) covers verified snapshots, evidence, queries and optimistic edits.
 - [Catalogues](reference/catalogues.md): preferred labels and evidence-account qualifications.
 - [Architecture](architecture.md): current component ownership and data flow.
 - [Library performance](library-performance.md): synthetic profiles, browser checks and recorded measurement limits.

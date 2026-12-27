@@ -41,9 +41,10 @@ All implementation paths are under `src/knot/`.
 | `retrieval_engine/` | Retrieval coordination, graph/text search, discovery, selection and response budgets |
 | `evaluation/` | Typed coverage rule, scoped views, input manifests, deterministic receipts and CLI |
 | `interfaces/` | CLI adapters, terminal authoring/curation workflows, MCP and source access grants |
+| `interfaces/text_client.py` and `presentation/text_client.js` | [Versioned owner contract](reference/python-api.md#owner-local-text-clients) for other applications |
 | `presentation/` | Verified offline snapshots, Library, Graph, Questions, Review, Idle and the legacy viewer |
 | `diagnostics/` | Integrity/quality diagnostics and benchmark interfaces |
-| `shared/` | Dataset/configuration resolution, hashing, atomic JSON writes, text extraction and vocabulary values |
+| `shared/` | Dataset/configuration resolution, publication locks, generation checks, hashing, atomic JSON writes, text extraction and vocabulary values |
 | `_compat/` | Historical import and module-command aliases |
 
 New internal code imports the canonical feature package. `_compat/` preserves
@@ -150,8 +151,21 @@ launcher preserves the caller's directory. See [ADR 0043](../design_decisions/00
 symlinks and traversal within it, and apply the same policy at read/write boundaries.
 Setup and refresh also inspect managed path metadata. Explicit export destinations
 remain independent of the selected dataset.
-Graph loads and verification can repeat per request; no persistent search index or
-whole-dataset transactional publication protocol has been introduced.
+
+[ADR 0074](../design_decisions/0074-coherent-local-reads-and-reviews.md)
+describes the local read and publication boundaries. A shared lock on the
+dataset directory allows retrieval and single-resource writers to overlap.
+Exclusive operations include imported identity changes, recovery and Git
+checkout. Conflicts stop with a retry or an explicit recovery instruction.
+Readers never repair files or change grants. Each request builds a fresh
+projection before resolving evidence.
+
+An [identity event](reviews.md#interrupted-identity-review) commits the
+catalogue, imported graph, ledger and report together. A private journal
+supports owner rollback before that point. Assertion review history remains
+append-only. [Explicit reconciliation](datasets.md#when-reviews-and-curation-diverge)
+can add a receipt for two independent histories without rewriting either
+event chain. Existing histories need no conversion.
 
 [ADR 0047](../design_decisions/0047-unified-knowledge-library-and-graph-exploration.md)
 adds one offline snapshot opening in Graph View, with a Library button
@@ -163,8 +177,12 @@ separates launching the app (`knot serve`) from saving a file (`knot export`).
 Both use `render_snapshot`. Only the loopback session supplies the controls
 to edit notes and save decisions. `knot export --legacy` retains the older
 graph-only file format.
-The snapshot builder checks input signatures before and after verification and
-publishes the completed HTML atomically; this is not a whole-dataset transaction.
+The exporter checks input signatures before and after verification and
+publishes the completed HTML atomically. The owner server keeps one verified
+model in memory. It can reuse that model only for covered source paths and
+matching file contents. Approval replaces affected records in a new model
+so an earlier response keeps a consistent view. See the
+[owner read measurements](library-performance.md#measuring-owner-reads).
 
 [ADR 0070](../design_decisions/0070-viewer-questions.md) adds Questions. Guided
 answers use the same claims and pins as the reader. A separate, explicitly

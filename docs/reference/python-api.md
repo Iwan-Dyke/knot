@@ -179,12 +179,81 @@ Additive fields may appear within version 1. Incompatible changes to the
 snapshot projection, question surface or write semantics require a new
 identifier in both runtimes. The package version is independent.
 
-Use `knot.presentation.library_snapshot.build_snapshot(root, render_html=False)`
-to obtain the viewer's schema 1 model without invoking Pandoc. Each body retains
-its exact `text` and an empty `html` mapping. Source verification and the active
-claim projection are unchanged. This discloses the entire dataset to the local
-owner. Never serve it to a scoped client. As in the Library server, compare
-`input_signature(root)` before and after construction and discard a changed read.
-Only reuse a fingerprint when `manifest.fingerprint_covers_sources` is true.
-Resolve evidence through `sources[revision].body` into `bodies`, never through
-the mutable note head.
+### Working with a verified model
+
+```python
+from pathlib import Path
+from knot.interfaces import text_client as client
+
+if client.CONTRACT != "knot.text/1":
+    raise RuntimeError("Incompatible KNOT text client")
+root = Path("/absolute/owner/dataset")
+signature, model = client.snapshot(root)
+for claim, row in model["claims"].items():
+    if row["evidence"]:
+        passage = client.evidence(model, claim, 0)
+        print(passage["revision"], passage["quote"])
+        break
+```
+
+The caller owns a read-only view. Discard it on `Changed`. An uncovered
+signature is `None`. Use a fresh snapshot for each operation in that case.
+Keep the model private and use [MCP](../mcp.md) for restricted readers.
+
+| Schema 1 field | Supported contents |
+| --- | --- |
+| `manifest` | Schema version, generation time, counts and fingerprint coverage |
+| `notes` | Current notes by ID with revision, title, author, format, body key, entities, navigation and history |
+| `entities` | Entities by ID with titles, aliases, types and themes |
+| `relations` | Directed claims, associations and navigation links with IDs, endpoints and labels |
+| `claims` | Active claim IDs, endpoints, predicate, origin, status, lifecycle, rationale and ordered evidence |
+| `sources` | By revision with `sha256`, `text_sha256`, body key and source metadata |
+| `bodies` | Verified `text` and an empty `html` mapping. No Pandoc conversion |
+| `themes`, `reviews`, `historical_claims` | Display themes, original decisions and historical claims |
+
+`evidence(model, claim, index)` resolves a zero-based citation from either
+active or historical claims. The result contains `id`, `revision`, `quote`,
+the full verified `text`, both digests and the original `character_offset`.
+Missing offsets remain null. The lookup uses the snapshot's cited revision.
+A subsequent note edit leaves that passage unchanged.
+
+For a fresh exact pin use `source_pin(root, revision, quote, character_offset)`.
+KNOT verifies the immutable source, its representation, Unicode offset,
+one-based line and derivations. Keep the snapshot and text digests distinct
+for extracted representations. Neither read changes any review.
+
+### Questions, local SELECT and motion
+
+```js
+const client = require(modulePath) // ENGINE_DIRECTORY / 'text_client.js'
+if (client.contract !== 'knot.text/1') throw Error('Incompatible KNOT')
+const index = client.questions.create(input) // question_input(model)
+const spec = { ask: 'dependencies' }
+const { rows, partial } = index.run(spec)
+const query = client.select(spec)
+```
+
+Guided questions support `claims`, `dependencies`, `decisions`, `shared`,
+`earlier`, `citing` and `about`. Supply `record` for the last two and
+optionally `revision` for citations. Claim filters include `subject`,
+`predicate`, `object`, `review` and `origin`. For connected conditions
+use `steps` with `from`, `predicate` and optional `reverse` and `target`.
+`index.plan({ask: 'claims', steps: []}).choices()` supplies the first
+condition's choices. Retain `partial` and the optional result width.
+Map a row pin to `evidence` with `claim.id` and its index in `claim.evidence`.
+
+JavaScript generates SELECT text. Python
+`select(root, query, expected=signature)` runs it with the viewer's limits
+of 64 KiB input, 64 columns, 250 rows, 2 MiB of rows and 15 seconds.
+Updates and federation are unavailable. The returned table has `columns`,
+`rows` of RDF terms or null and `partial`. A term carries `type` and `value`,
+plus literal `datatype` and optional `language`. A mismatched signature
+raises `Changed`. Omitting it starts an independent read. Never combine
+unpinned rows with an older model.
+
+For local layouts, `client.createForces(world, links, { aspect })` accepts
+a normalised Float32Array of x/y pairs, a Uint32Array of endpoint index
+pairs and a positive aspect. The returned function updates positions in
+place and returns whether motion continues. Call `step(100)` for normal
+spacing or `step(100, { index, x, y })` to hold a point. Clients own the
+schedule. The engine needs no text or network access.
