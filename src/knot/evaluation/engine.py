@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -103,6 +104,65 @@ def _premise(
     }
 
 
+@dataclass
+class _Criterion:
+    """Keep direct support separate from definitions and incomplete checks."""
+
+    definitions: list[str] = field(default_factory=list)
+    support: list[str] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)
+
+    def row(self, criterion: str, reasons: list[str], restricted: bool) -> dict[str, Any]:
+        # Skipped or interrupted enumeration cannot establish a missing definition.
+        missing = [] if self.definitions or reasons else ['missing_reviewed_definition']
+        row_reasons = sorted(set(reasons + self.unknown + missing))
+        if restricted and not self.support:
+            row_reasons.append('scope_limited')
+        outcome = (
+            'unknown'
+            if row_reasons
+            else 'support_found'
+            if self.support
+            else 'no_qualifying_support'
+        )
+        return {
+            'criterion': criterion,
+            'outcome': outcome,
+            'reasons': row_reasons,
+            'definitions': self.definitions,
+            'support': self.support,
+            'steps': [
+                {
+                    'check': 'reviewed_definition_at_requested_revision',
+                    'assertions': self.definitions,
+                },
+                {
+                    'check': 'direct_reviewed_supports_assessment',
+                    'assertions': self.support,
+                },
+            ],
+        }
+
+
+def _eligible_candidates(
+    store: Store, request: CoverageRequest
+) -> tuple[list[_Candidate], list[str]]:
+    reasons = []
+    if request.as_of is not None:
+        reasons.append('unsupported_temporal_scope')
+    relevant = {request.subject, request.framework, *request.criteria}
+    if any(
+        source.value in relevant or target.value in relevant
+        for source, target in identity_bindings(store).items()
+    ):
+        reasons.append('identity_resolution_not_supported')
+    candidates = _candidate_assertions(store, request) if not reasons else []
+    if len(candidates) > request.max_assertions:
+        reasons.append('assertion_budget')
+        candidates = []
+    return candidates, reasons
+
+
 def evaluate(
     root: str | Path, request: CoverageRequest, *, scope: AccessScope | None = None
 ) -> dict[str, Any]:
@@ -125,19 +185,7 @@ def evaluate(
         view = snapshot.view
         store, scope = view.store, view.scope
     restricted = scope is not None and not scope.whole_dataset
-    reasons = []
-    if request.as_of is not None:
-        reasons.append('unsupported_temporal_scope')
-    relevant = {request.subject, request.framework, *request.criteria}
-    if any(
-        source.value in relevant or target.value in relevant
-        for source, target in identity_bindings(store).items()
-    ):
-        reasons.append('identity_resolution_not_supported')
-    candidates = _candidate_assertions(store, request) if not reasons else []
-    if len(candidates) > request.max_assertions:
-        reasons.append('assertion_budget')
-        candidates = []
+    candidates, reasons = _eligible_candidates(store, request)
     fingerprints = {
         candidate['id']: fingerprint(store, candidate['id']) for candidate in candidates
     }
@@ -152,9 +200,7 @@ def evaluate(
     )
     reader = Evidence(snapshot, store, request.max_sources)
     assertions, exclusions = {}, {}
-    definitions: dict[str, list[str]] = {criterion: [] for criterion in request.criteria}
-    support: dict[str, list[str]] = {criterion: [] for criterion in request.criteria}
-    unknown: dict[str, list[str]] = {criterion: [] for criterion in request.criteria}
+    criteria = {criterion: _Criterion() for criterion in request.criteria}
     try:
         for candidate in candidates:
             aid, triple = candidate['id'], candidate['triple']
@@ -169,7 +215,7 @@ def evaluate(
                 continue
             reviews = [event for event in events if event['target'] == aid]
             if not reviews or reviews[-1]['action'] != 'accept':
-                unknown[criterion].append('missing_acceptance_event')
+                criteria[criterion].unknown.append('missing_acceptance_event')
                 continue
             record = records.get(aid)
             if record is None:
@@ -196,44 +242,13 @@ def evaluate(
                 for span in qualified.get('_evidence_account_spans', [])
             ]
             assertions[aid] = premise
-            (definitions if candidate['definition'] else support)[criterion].append(aid)
+            row = criteria[criterion]
+            (row.definitions if candidate['definition'] else row.support).append(aid)
     except ValueError as error:
         if str(error) != 'SourceRevisionBudget':
             raise
         reasons.append('source_budget')
-    rows = []
-    for criterion in request.criteria:
-        # Skipped or interrupted enumeration cannot establish a missing definition.
-        missing = [] if definitions[criterion] or reasons else ['missing_reviewed_definition']
-        row_reasons = sorted(set(reasons + unknown[criterion] + missing))
-        if restricted and not support[criterion]:
-            row_reasons.append('scope_limited')
-        outcome = (
-            'unknown'
-            if row_reasons
-            else 'support_found'
-            if support[criterion]
-            else 'no_qualifying_support'
-        )
-        rows.append(
-            {
-                'criterion': criterion,
-                'outcome': outcome,
-                'reasons': row_reasons,
-                'definitions': definitions[criterion],
-                'support': support[criterion],
-                'steps': [
-                    {
-                        'check': 'reviewed_definition_at_requested_revision',
-                        'assertions': definitions[criterion],
-                    },
-                    {
-                        'check': 'direct_reviewed_supports_assessment',
-                        'assertions': support[criterion],
-                    },
-                ],
-            }
-        )
+    rows = [criteria[key].row(key, reasons, restricted) for key in request.criteria]
     manifest = {
         'implementation': snapshot.implementation,
         **snapshot.manifest(),

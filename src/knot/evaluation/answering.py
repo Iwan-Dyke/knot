@@ -231,6 +231,34 @@ def answer(
     return _explanation(Path(root), question, None, explanation_revision, scope)
 
 
+def _explanation_candidates(
+    view: View, decision: str | None, selection: str | None
+) -> list[tuple[explanations.Request, str | None]] | None:
+    """Return every eligible pair or signal overflow without using a partial list."""
+    limit = MAX_WORDING_CANDIDATES if decision is None else MAX_CANDIDATES
+    candidates = []
+    for quad in view.store.quads_for_pattern(None, NamedNode(VOCAB + 'noteMetadata'), None, META):
+        native = json.loads(term_value(quad.object))
+        revision = term_value(quad.subject)
+        if (
+            native.get('derivation')
+            and (decision is None or decision in native['entities'])
+            and native['currentness'] in ('CurrentCommittedRevision', 'LatestGrantedRevision')
+            and (selection is None or selection == revision)
+        ):
+            for target in native['entities'] if decision is None else [decision]:
+                request = {
+                    'decision': target,
+                    'revision': revision,
+                    'question': f'Why was decision {json.dumps(target, ensure_ascii=False)} chosen?',
+                }
+                candidates.append((request, native['title']))
+                if len(candidates) > limit:
+                    return None
+    candidates.sort(key=lambda item: (item[0]['revision'], item[0]['decision']))
+    return candidates
+
+
 def _explanation(
     root: Path,
     question: str,
@@ -245,11 +273,11 @@ def _explanation(
     steps: list[dict[str, Any]] = [
         {'check': 'question_contract', 'result': 'reviewed_wording' if wording else route}
     ]
-    histories: list[tuple[explanations.Request, list[explanations.Receipt]]] = []
+    histories: list[_Option] = []
 
     def finish(status: str, **fields: Any) -> Answer:
         snapshot.verify()
-        for request, observed in histories:
+        for request, _, observed in histories:
             if explanations.history(root, request) != observed:
                 raise ValueError('Explanation reviews changed during selection; retry')
         return _envelope(question, selection, status=status, route=route, steps=steps, **fields)
@@ -267,39 +295,17 @@ def _explanation(
                 'needs_selection', choices=selected[:10], choices_truncated=len(selected) > 10
             )
         decision = selected[0]
-    candidates = []
-    for quad in view.store.quads_for_pattern(None, NamedNode(VOCAB + 'noteMetadata'), None, META):
-        native = json.loads(term_value(quad.object))
-        revision = term_value(quad.subject)
-        if (
-            native.get('derivation')
-            and (wording or decision in native['entities'])
-            and native['currentness'] in ('CurrentCommittedRevision', 'LatestGrantedRevision')
-            and (selection is None or selection == revision)
-        ):
-            for target in native['entities'] if decision is None else [decision]:
-                request = {
-                    'decision': target,
-                    'revision': revision,
-                    'question': f'Why was decision {json.dumps(target, ensure_ascii=False)} chosen?',
-                }
-                candidates.append((request, native['title']))
-                if len(candidates) > (MAX_WORDING_CANDIDATES if wording else MAX_CANDIDATES):
-                    steps.append(
-                        {'check': 'approved_artifact_selection', 'result': 'candidate_budget'}
-                    )
-                    return finish('unknown', reasons=['candidate_budget'])
-    candidates.sort(key=lambda item: (item[0]['revision'], item[0]['decision']))
-    # Capture every eligible candidate's review head before executing any. A new
-    # approval during selection can introduce ambiguity just as a new note can.
-    for request, _ in candidates:
-        histories.append((request, explanations.history(root, request)))
-    eligible = [
-        (request, title, events)
-        for (request, title), (_, events) in zip(candidates, histories, strict=True)
-    ]
+    candidates = _explanation_candidates(view, decision, selection)
+    if candidates is None:
+        steps.append({'check': 'approved_artifact_selection', 'result': 'candidate_budget'})
+        return finish('unknown', reasons=['candidate_budget'])
+
+    # A new approval can introduce ambiguity. Check every candidate's review head
+    # again at completion, even if its wording did not match this question.
+    for request, title in candidates:
+        histories.append((request, title, explanations.history(root, request)))
+    eligible = histories
     if wording:
-        candidates_for_navigation = eligible
         eligible = [
             (request, title, events)
             for request, title, events in eligible
@@ -310,7 +316,7 @@ def _explanation(
             return finish(
                 'unsupported_question',
                 reasons=['unsupported_question'],
-                **_alternatives(snapshot, question, candidates_for_navigation),
+                **_alternatives(snapshot, question, histories),
             )
         route = 'decision_explanation'
         active = [
