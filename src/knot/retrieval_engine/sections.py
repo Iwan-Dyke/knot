@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pyoxigraph import NamedNode, Store
 
@@ -15,15 +15,12 @@ from knot.evidence.pins import Citation
 from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, META, VOCAB, term_value, values
-from knot.retrieval_engine.policy import Policy
+from knot.retrieval_engine.policy import Limits, Policy
 from knot.retrieval_engine.ranking import _Question, tokens
 from knot.retrieval_engine.response import Envelope, _citation_failure, _omit
 from knot.retrieval_engine.source_selection import SourceUnit, select_revisions, source_unit
 from knot.shared.storage import digest
 from knot.shared.text import segment_text
-
-if TYPE_CHECKING:
-    from knot.retrieval_engine.search import Limits
 
 type Locator = dict[str, Any]
 type _Verified = tuple[str, Citation, str | None]

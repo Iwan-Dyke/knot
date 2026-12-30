@@ -16,10 +16,10 @@ from knot.graph.rdf import DERIVED, VOCAB, one, values
 from knot.retrieval_engine.context import Labels, _prepare
 from knot.retrieval_engine.discovery_score import DiscoveryQuestion
 from knot.retrieval_engine.packages import Candidate
-from knot.retrieval_engine.policy import Policy
+from knot.retrieval_engine.policy import Limits, Policy
 from knot.retrieval_engine.ranking import Score
 from knot.retrieval_engine.response import Envelope, _envelope, _measure
-from knot.retrieval_engine.search import Limits, _failure, _omit, _retrieve_ranked, _text_candidates
+from knot.retrieval_engine.search import _failure, _omit, _retrieve_ranked, _text_candidates
 from knot.retrieval_engine.selection import QUALIFICATION, Package, _select
 from knot.shared.generation import consistent_read
 from knot.shared.storage import digest

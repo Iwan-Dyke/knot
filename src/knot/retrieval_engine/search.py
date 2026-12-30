@@ -6,7 +6,7 @@ import heapq
 import re
 from collections import defaultdict
 from collections.abc import Collection
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
@@ -21,6 +21,7 @@ from knot.retrieval_engine.graph import _iri
 from knot.retrieval_engine.packages import Candidate
 from knot.retrieval_engine.packages import _packages as _packages
 from knot.retrieval_engine.policy import FRAMEWORK, GENERIC, Policy
+from knot.retrieval_engine.policy import Limits as Limits
 from knot.retrieval_engine.ranking import CONCEPTS as CONCEPTS
 from knot.retrieval_engine.ranking import INTENTS as INTENTS
 from knot.retrieval_engine.ranking import NORMAL as NORMAL
@@ -52,20 +53,6 @@ if TYPE_CHECKING:
 
 type _Collection = tuple[Envelope, list[Package], dict[str, float]]
 type _Edge = tuple[str, Record, str, Record]
-
-
-@dataclass(frozen=True)
-class Limits:
-    max_source_revisions: int = 64
-    max_source_sections: int = 1024
-    max_candidates: int = 128
-    max_revision_previews: int = 256
-    max_preview_bytes: int = 8192
-
-    def __post_init__(self) -> None:
-        for key, value in asdict(self).items():
-            if type(value) is not int or value < 1:
-                raise ValueError(f'{key} must be a positive integer')
 
 
 def _candidate_order(candidate: Candidate) -> tuple[bool, bool, float, int, str]:

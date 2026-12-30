@@ -218,6 +218,7 @@ class TestArchitecture:
             )
         owners = {
             'access': {'graph.access': ['AccessScope']},
+            'retrieval_engine.search': {'retrieval_policy': ['Limits']},
             'notes': {'evidence.revisions': ['list_notes', 'read_note', 'note_history']},
             'inventory': {'storage': ['atomic_json', 'digest']},
             'knowledge': {'vocabulary': ['KINDS', 'TYPES', 'local_name']},
@@ -297,6 +298,7 @@ class TestArchitecture:
         for module in (
             'graph_retrieval',
             'search',
+            'retrieval_engine.routing',
             'retrieval_engine.sections',
             'retrieval_engine.packages',
             'selection',

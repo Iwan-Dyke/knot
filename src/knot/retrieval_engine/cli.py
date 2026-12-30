@@ -7,9 +7,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from knot.retrieval_engine.context import lookup
-from knot.retrieval_engine.policy import Policy
+from knot.retrieval_engine.policy import Limits, Policy
 from knot.retrieval_engine.response import serialise
-from knot.retrieval_engine.service import retrieve
+from knot.retrieval_engine.routing import retrieve
 from knot.shared.datasets import cli_data_root
 
 
@@ -30,7 +30,6 @@ def main() -> None:
         help='Omit ranking and work diagnostics for get/gather',
     )
     parser.add_argument('--mode', choices=('graph', 'text', 'hybrid'), default='graph')
-    from knot.retrieval_engine.search import Limits
 
     for key, value in asdict(Limits()).items():
         parser.add_argument('--' + key.replace('_', '-'), type=int, default=value)

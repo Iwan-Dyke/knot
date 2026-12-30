@@ -66,3 +66,17 @@ class Policy:
                 raise ValueError('Predicate policies must be tuples without duplicates')
             if set(direction) - set(DOMAIN + FRAMEWORK):
                 raise ValueError('Only substantive and framework predicates may route retrieval')
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_source_revisions: int = 64
+    max_source_sections: int = 1024
+    max_candidates: int = 128
+    max_revision_previews: int = 256
+    max_preview_bytes: int = 8192
+
+    def __post_init__(self) -> None:
+        for key, value in asdict(self).items():
+            if type(value) is not int or value < 1:
+                raise ValueError(f'{key} must be a positive integer')

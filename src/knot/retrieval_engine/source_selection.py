@@ -7,19 +7,16 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pyoxigraph import Store
 
 from knot.evidence.reader import EvidenceReader
 from knot.graph.knowledge import Record
 from knot.graph.rdf import DERIVED, VOCAB, one, values
+from knot.retrieval_engine.policy import Limits
 from knot.retrieval_engine.ranking import _Question
 from knot.retrieval_engine.response import Envelope
-
-if TYPE_CHECKING:
-    from knot.retrieval_engine.search import Limits
-
 
 type SourceUnit = tuple[str, int, int, str]
 
