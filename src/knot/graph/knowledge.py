@@ -36,8 +36,6 @@ from knot.shared.vocabulary import local_name as local_name
 
 type Record = dict[str, Any]
 type Labels = dict[str, set[str]]
-
-
 type Prepared = tuple[Store, Store, list[Record], Labels]
 
 
@@ -145,6 +143,88 @@ def _validate(catalogue: Record, records: list[Record]) -> None:
             raise ValueError(f'Unknown theme for {aid}')
 
 
+def _suggest_classification(
+    record: Record, predicate: str, catalogue: Record
+) -> tuple[str, list[str], str]:
+    """Return the initial kind, themes and rationale before explicit membership reviews."""
+    override = {
+        **record.get('author_classification', {}),
+        **catalogue.get('overrides', {}).get(record['id'], {}),
+    }
+    kind = 'Statement'
+    if record['framework']:
+        kind = 'Definition'
+    elif predicate == 'reportedOutcome':
+        kind = 'Observation'
+    elif predicate in ('supports', 'demonstrates'):
+        kind = 'Assessment'
+    elif predicate == 'proposed':
+        kind = 'Idea'
+    kind = override.get('kind', kind)
+    text = ' '.join(
+        [
+            record['subject']['label'],
+            record['object']['label'],
+            *(e['quote'] for e in record['evidence']),
+        ]
+    ).casefold()
+    matches = {
+        t['id']: [
+            w
+            for w in t.get('keywords', [])
+            if re.search(r'(?<!\w)' + re.escape(w.casefold()) + r'(?!\w)', text)
+        ]
+        for t in catalogue['themes']
+    }
+    themes = override.get(
+        'themes',
+        [
+            t['id']
+            for t in catalogue['themes']
+            if matches[t['id']] or (record['framework'] and t.get('include_frameworks'))
+        ],
+    )
+    rationale = f'{METHOD}; kind {kind} from '
+    rationale += (
+        'catalogue override' if 'kind' in override else f'predicate/record kind ({predicate})'
+    )
+    rationale += '; initial theme suggestions from ' + (
+        'catalogue override'
+        if 'themes' in override
+        else json.dumps(
+            {t: matches[t] or ['framework record'] for t in themes},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+    )
+    if override.get('rationale'):
+        rationale += '; ' + override['rationale']
+    return kind, themes, rationale
+
+
+def _suggest_types(
+    store: Store, catalogue: Record, entity: Record, position: str, predicate: str
+) -> set[str]:
+    types = {
+        t for t, labels in catalogue.get('entity_types', {}).items() if entity['label'] in labels
+    }
+    for term in values(store, entity['id'], RDF_TYPE):
+        name = local_name(term.value)
+        if name in TYPE_MAP:
+            types.add(TYPE_MAP[name])
+        elif name == 'ConceptScheme':
+            types.add('Framework')
+        elif name in TYPES:
+            types.add(name)
+    if position == 'object' and predicate == 'reportedOutcome':
+        types.add('Outcome')
+    if position == 'object' and predicate == 'madeDecision':
+        types.add('Decision')
+    if position == 'subject' and predicate == 'decisionAbout':
+        types.add('Decision')
+    return types
+
+
 def build_organisation(
     store: Store, catalogue: Record, *, theme_reviews: Record | None = None
 ) -> bytes:
@@ -191,62 +271,12 @@ def build_organisation(
     for record in records:
         aid = record['id']
         predicate = local_name(record['predicate'])
-        override = {
-            **record.get('author_classification', {}),
-            **catalogue.get('overrides', {}).get(aid, {}),
-        }
-        kind = 'Statement'
-        if record['framework']:
-            kind = 'Definition'
-        elif predicate == 'reportedOutcome':
-            kind = 'Observation'
-        elif predicate in ('supports', 'demonstrates'):
-            kind = 'Assessment'
-        elif predicate == 'proposed':
-            kind = 'Idea'
-        kind = override.get('kind', kind)
-        text = ' '.join(
-            [
-                record['subject']['label'],
-                record['object']['label'],
-                *(e['quote'] for e in record['evidence']),
-            ]
-        ).casefold()
-        matches = {
-            t['id']: [
-                w
-                for w in t.get('keywords', [])
-                if re.search(r'(?<!\w)' + re.escape(w.casefold()) + r'(?!\w)', text)
-            ]
-            for t in catalogue['themes']
-        }
-        themes = override.get(
-            'themes',
-            [
-                t['id']
-                for t in catalogue['themes']
-                if matches[t['id']] or (record['framework'] and t.get('include_frameworks'))
-            ],
-        )
-        rationale = f'{METHOD}; kind {kind} from '
-        rationale += (
-            'catalogue override' if 'kind' in override else f'predicate/record kind ({predicate})'
-        )
-        rationale += '; initial theme suggestions from ' + (
-            'catalogue override'
-            if 'themes' in override
-            else json.dumps(
-                {t: matches[t] or ['framework record'] for t in themes},
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-        )
-        if override.get('rationale'):
-            rationale += '; ' + override['rationale']
+        kind, themes, rationale = _suggest_classification(record, predicate, catalogue)
+        fingerprint = _signature(record)
         add(aid, VOCAB + 'knowledgeKind', VOCAB + kind)
-        add(aid, VOCAB + 'organisationFingerprint', _signature(record), literal=True)
+        add(aid, VOCAB + 'organisationFingerprint', fingerprint, literal=True)
         add(aid, VOCAB + 'organisationRationale', rationale, literal=True)
-        reviewed = memberships(aid, _signature(record), definitions, themes, theme_reviews)
+        reviewed = memberships(aid, fingerprint, definitions, themes, theme_reviews)
         write_memberships(add, aid, reviewed)
         themes = [t['id'] for t in reviewed if t['status'] != 'Rejected']
         for theme in themes:
@@ -256,26 +286,7 @@ def build_organisation(
             if entity.get('literal'):
                 continue
             eid = entity['id']
-            types = entity_types[eid]
-            types.update(
-                t
-                for t, labels in catalogue.get('entity_types', {}).items()
-                if entity['label'] in labels
-            )
-            for term in values(store, eid, RDF_TYPE):
-                name = local_name(term.value)
-                if name in TYPE_MAP:
-                    types.add(TYPE_MAP[name])
-                elif name == 'ConceptScheme':
-                    types.add('Framework')
-                elif name in TYPES:
-                    types.add(name)
-            if position == 'object' and predicate == 'reportedOutcome':
-                types.add('Outcome')
-            if position == 'object' and predicate == 'madeDecision':
-                types.add('Decision')
-            if position == 'subject' and predicate == 'decisionAbout':
-                types.add('Decision')
+            entity_types[eid].update(_suggest_types(store, catalogue, entity, position, predicate))
             add(eid, VOCAB + 'organisedFrom', aid)
             for theme in themes:
                 add(eid, VOCAB + 'theme', BASE + 'theme:' + theme)
