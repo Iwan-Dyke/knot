@@ -293,12 +293,14 @@ class TestNoteGraph:
         assert self.entities(load_store(self.root / 'graph'), note['note']) == {CONCEPT}
 
     @pytest.mark.parametrize('review_safe', [False, True])
-    def test_concurrent_creates_cannot_declare_one_entity_twice(self, review_safe):
+    @pytest.mark.parametrize('check_registry', [False, True])
+    def test_concurrent_creates_cannot_declare_one_entity_twice(self, review_safe, check_registry):
         from knot.writing import notes
 
         entity = 'urn:knot:entity:00000000-0000-4000-8000-000000000018'
         gate = Barrier(2, timeout=10)
         writer = notes._writer
+        expected = notes.registry_token(self.root) if check_registry else None
 
         def enter_writer(*args, **kwargs):
             # Both owners finish preflight first. Use the real locks and store.
@@ -319,9 +321,15 @@ class TestNoteGraph:
                     label,
                     navigation={'themes': [], 'links': [], 'declarations': [declaration]},
                     review_safe=review_safe,
+                    expected_registry=expected,
                 )
             except ValueError as exc:
-                assert 'Entity identifier already declared' in str(exc)
+                if check_registry:
+                    # Task clients rely on this conflict to reload their snapshot.
+                    assert isinstance(exc, notes.StaleRevision)
+                    assert 'Note registry changed' in str(exc)
+                else:
+                    assert 'Entity identifier already declared' in str(exc)
                 return None
 
         with (
