@@ -21,7 +21,7 @@ from knot.curating.evidence_accounts import annotate_accounts
 from knot.evidence.reader import EvidenceReader
 from knot.evidence.revisions import Note, NoteRevision
 from knot.graph.assertions import GraphInputs, current_projection, identity_bindings
-from knot.graph.knowledge import Record, entries, record_labels
+from knot.graph.knowledge import Labels, Record, entries, record_labels
 from knot.graph.note_projection import CURRENT, project_notes
 from knot.graph.note_sources import add_note_sources
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
@@ -306,6 +306,195 @@ def _query_types(store: Store, claims: list[Record]) -> dict[str, list[str]]:
     return {key: sorted(names) for key, names in types.items()}
 
 
+def _display_names(
+    root: Path, store: Store, records: list[Record], labels: Labels
+) -> tuple[list[Record], Labels, dict[str, str]]:
+    # Label overlays also apply to associated entities without active claims. Use
+    # the existing verifier rather than reading presentation profiles independently.
+    name_records = []
+    for entity_id, names in labels.items():
+        if names:
+            endpoint = {'id': entity_id, 'label': min(names)}
+            name_records.append({'subject': endpoint, 'object': dict(endpoint)})
+    displayed, labels = apply_entity_labels(root, store, records + name_records, labels)
+    preferred = {
+        r['subject']['id']: r['subject']['label']
+        for r in displayed[len(records) :]
+        if 'original_label' in r['subject']
+    }
+    return displayed[: len(records)], labels, preferred
+
+
+@dataclass
+class _RecordIndex:
+    """Build navigation and claims against the same verified sources and identity view."""
+
+    bindings: dict[str, str]
+    labels: Labels
+    preferred: dict[str, str]
+    notes: dict[str, Record] = field(default_factory=dict)
+    entities: dict[str, Record] = field(default_factory=dict)
+    claims: dict[str, Record] = field(default_factory=dict)
+    relations: list[Record] = field(default_factory=list)
+
+    def entity(
+        self,
+        entity_id: str,
+        label: str | None = None,
+        types: Iterable[str] = (),
+        qualification: Record | None = None,
+    ) -> Record:
+        entity_id = self.bindings.get(entity_id, entity_id)
+        if entity_id not in self.entities:
+            aliases = sorted(self.labels.get(entity_id, ()))
+            self.entities[entity_id] = {
+                'id': entity_id,
+                'title': self.preferred.get(entity_id)
+                or label
+                or (aliases[0] if aliases else entity_id),
+                'types': [],
+                'aliases': aliases,
+                'typing': [],
+                'themes': [],
+            }
+        record = self.entities[entity_id]
+        record['types'] = sorted(set(record['types']) | set(types))
+        if qualification and qualification not in record['typing']:
+            record['typing'].append(qualification)
+        return record
+
+    def add_notes(
+        self,
+        reader: EvidenceReader,
+        index: _SourceIndex,
+        histories: dict[str, list[Record]],
+    ) -> None:
+        store = reader.store
+        current_notes = _verified_notes(reader, [], include_all=True)['notes']
+        association_captions = association_labels(store)
+        for note_id, current in current_notes.items():
+            header = json.loads(one(store, current['revision'], VOCAB + 'noteMetadata').value)
+            source = index.source_record(current['revision'], reader)
+            self.notes[note_id] = {k: v for k, v in current.items() if k != 'body'}
+            self.notes[note_id].update(
+                body=source['body'],
+                format=header['format'],
+                created_at=header['created_at'],
+                modified_at=header['modified_at'],
+                agent=header['agent'],
+                reason=header['reason'],
+                history=histories[note_id],
+            )
+            for position, link in enumerate(current['navigation']['links']):
+                self.relations.append(
+                    {
+                        'id': 'link:' + note_id + ':' + link['note'],
+                        'from': note_id,
+                        'to': link['note'],
+                        'kind': 'link',
+                        'label': note_link_label(store, current['revision'], position),
+                        'reason': link['reason'],
+                        'revision': current['revision'],
+                    }
+                )
+            for target in current['entities']:
+                if target not in current_notes:
+                    self.entity(target)
+                if target != note_id:
+                    self.relations.append(
+                        {
+                            'id': 'association:' + note_id + ':' + target,
+                            'from': note_id,
+                            'to': target,
+                            'kind': 'association',
+                            'label': association_captions.get(
+                                (current['revision'], target), 'about'
+                            ),
+                            'revision': current['revision'],
+                            'reason': 'Author-declared note association; not claim acceptance.',
+                        }
+                    )
+            for declaration in current['navigation']['declarations']:
+                item = self.entity(
+                    declaration['id'],
+                    declaration['label'],
+                    [declaration['type']],
+                    {'origin': 'AuthorDeclared', 'status': 'Unreviewed', 'note': note_id},
+                )
+                item['declaration'] = {
+                    **declaration,
+                    'note': note_id,
+                    'revision': current['revision'],
+                }
+
+    def add_claims(
+        self, reader: EvidenceReader, index: _SourceIndex, records: list[Record]
+    ) -> None:
+        store = reader.store
+        for record in records:
+            aid = record['id']
+            record['evidence'] = index.evidence(aid, reader)
+            record['lifecycle'] = 'Active'
+            term = next(store.quads_for_pattern(None, None, None, NamedNode(aid))).object
+            if record['object']['literal']:
+                literal = cast(Literal, term)
+                record['object'].update(
+                    datatype=literal.datatype.value, language=literal.language, value=literal.value
+                )
+            for endpoint in ('subject', 'object'):
+                item = record[endpoint]
+                if not item.get('literal') and item['id'] not in self.notes:
+                    e = self.entity(
+                        item['id'], item['label'], item['types'], record['classification']
+                    )
+                    for theme in record['themes']:
+                        membership = {**theme, 'claim': aid}
+                        if membership not in e['themes']:
+                            e['themes'].append(membership)
+            self.claims[aid] = record
+            if not record['object']['literal']:
+                if label := relationship_label(store, aid):
+                    record['relationship_label'] = label
+                self.relations.append(
+                    {
+                        'id': aid,
+                        'from': record['subject']['id'],
+                        'to': record['object']['id'],
+                        'kind': 'claim',
+                        'label': label or local_name(record['predicate']),
+                        'status': record['status'],
+                        'origin': record['origin'],
+                        'themes': record['themes'],
+                        'knowledge_kind': record['kind'],
+                    }
+                )
+
+    def add_typed_entities(self, store: Store) -> None:
+        # Include declared RDF entities even without active edges; never turn literals or
+        # provenance resources into identities merely to populate the navigation tree.
+        for quad in store.quads_for_pattern(None, NamedNode(RDF_TYPE), None, META):
+            kind = local_name(term_value(quad.object))
+            if kind in TYPES and kind != 'Document' and term_value(quad.subject) not in self.notes:
+                names = values(store, term_value(quad.subject), LABEL)
+                if names:
+                    self.entity(
+                        term_value(quad.subject),
+                        names[0].value,
+                        [kind],
+                        {'origin': 'RecordedType', 'status': 'Unreviewed'},
+                    )
+
+    def themes(self, root: Path) -> dict[str, Record]:
+        themes = {t['id']: t for t in read_catalogue(root)['themes']}
+        for note in self.notes.values():
+            for theme in note['navigation']['themes']:
+                themes.setdefault(theme['id'], {'id': theme['id'], 'label': theme['label']})
+        for claim in self.claims.values():
+            for theme in claim['themes']:
+                themes.setdefault(theme['id'], {'id': theme['id'], 'label': theme['label']})
+        return themes
+
+
 @consistent_read
 def build_snapshot(
     root: str | Path, *, previous_bodies: dict[str, Record] | None = None, render_html: bool = True
@@ -349,167 +538,22 @@ def build_snapshot(
     query_types = _query_types(store, records)
     labels = record_labels(store, records)
     add_note_sources(root, store, history_store if chain else store, labels, verified_heads=heads)
-    # Label overlays also apply to associated entities without active claims. Use
-    # the existing verifier rather than reading presentation profiles independently.
-    name_records = [
-        {
-            'subject': {'id': id, 'label': sorted(names)[0]},
-            'object': {'id': id, 'label': sorted(names)[0]},
-        }
-        for id, names in labels.items()
-        if names
-    ]
-    displayed, labels = apply_entity_labels(root, store, records + name_records, labels)
-    preferred = {
-        r['subject']['id']: r['subject']['label']
-        for r in displayed[len(records) :]
-        if 'original_label' in r['subject']
-    }
-    records = displayed[: len(records)]
+    records, labels, preferred = _display_names(root, store, records, labels)
     records = annotate_accounts(root, store, records)
     reader = EvidenceReader(root, store)
-    payload = _verified_notes(reader, [], include_all=True)
-    association_captions = association_labels(store)
-    notes: dict[str, Record] = {}
-    entities: dict[str, Record] = {}
-    claims: dict[str, Record] = {}
-    relations: list[Record] = []
     index = _SourceIndex(previous_bodies, render_html)
+    library = _RecordIndex(bindings, labels, preferred)
+    library.add_notes(reader, index, histories)
+    library.add_claims(reader, index, records)
+    library.add_typed_entities(store)
 
-    def entity(
-        id: str,
-        label: str | None = None,
-        types: Iterable[str] = (),
-        qualification: Record | None = None,
-    ) -> Record:
-        id = bindings.get(id, id)
-        record = entities.setdefault(
-            id,
-            {
-                'id': id,
-                'title': preferred.get(id) or label or sorted(labels.get(id) or [id])[0],
-                'types': [],
-                'aliases': sorted(labels.get(id) or []),
-                'typing': [],
-                'themes': [],
-            },
-        )
-        record['types'] = sorted(set(record['types']) | set(types))
-        if qualification and qualification not in record['typing']:
-            record['typing'].append(qualification)
-        return record
-
-    for id, current in payload['notes'].items():
-        header = json.loads(one(store, current['revision'], VOCAB + 'noteMetadata').value)
-        source = index.source_record(current['revision'], reader)
-        notes[id] = {k: v for k, v in current.items() if k != 'body'}
-        notes[id].update(
-            body=source['body'],
-            format=header['format'],
-            created_at=header['created_at'],
-            modified_at=header['modified_at'],
-            agent=header['agent'],
-            reason=header['reason'],
-            history=histories[id],
-        )
-        for position, link in enumerate(current['navigation']['links']):
-            relations.append(
-                {
-                    'id': 'link:' + id + ':' + link['note'],
-                    'from': id,
-                    'to': link['note'],
-                    'kind': 'link',
-                    'label': note_link_label(store, current['revision'], position),
-                    'reason': link['reason'],
-                    'revision': current['revision'],
-                }
-            )
-        for target in current['entities']:
-            if target not in notes and target not in payload['notes']:
-                entity(target)
-            if target != id:
-                relations.append(
-                    {
-                        'id': 'association:' + id + ':' + target,
-                        'from': id,
-                        'to': target,
-                        'kind': 'association',
-                        'label': association_captions.get((current['revision'], target), 'about'),
-                        'revision': current['revision'],
-                        'reason': 'Author-declared note association; not claim acceptance.',
-                    }
-                )
-        for declaration in current['navigation']['declarations']:
-            item = entity(
-                declaration['id'],
-                declaration['label'],
-                [declaration['type']],
-                {'origin': 'AuthorDeclared', 'status': 'Unreviewed', 'note': id},
-            )
-            item['declaration'] = {**declaration, 'note': id, 'revision': current['revision']}
-
-    for record in records:
-        aid = record['id']
-        record['evidence'] = index.evidence(aid, reader)
-        record['lifecycle'] = 'Active'
-        term = next(store.quads_for_pattern(None, None, None, NamedNode(aid))).object
-        if record['object']['literal']:
-            literal = cast(Literal, term)
-            record['object'].update(
-                datatype=literal.datatype.value, language=literal.language, value=literal.value
-            )
-        for endpoint in ('subject', 'object'):
-            item = record[endpoint]
-            if not item.get('literal') and item['id'] not in notes:
-                e = entity(item['id'], item['label'], item['types'], record['classification'])
-                for theme in record['themes']:
-                    membership = {**theme, 'claim': aid}
-                    if membership not in e['themes']:
-                        e['themes'].append(membership)
-        claims[aid] = record
-        if not record['object']['literal']:
-            if label := relationship_label(store, aid):
-                record['relationship_label'] = label
-            relations.append(
-                {
-                    'id': aid,
-                    'from': record['subject']['id'],
-                    'to': record['object']['id'],
-                    'kind': 'claim',
-                    'label': label or local_name(record['predicate']),
-                    'status': record['status'],
-                    'origin': record['origin'],
-                    'themes': record['themes'],
-                    'knowledge_kind': record['kind'],
-                }
-            )
-
-    # Include declared RDF entities even without active edges; never turn literals or
-    # provenance resources into identities merely to populate the navigation tree.
-    for quad in store.quads_for_pattern(None, NamedNode(RDF_TYPE), None, META):
-        type = local_name(term_value(quad.object))
-        if type in TYPES and type != 'Document' and term_value(quad.subject) not in notes:
-            names = values(store, term_value(quad.subject), LABEL)
-            if names:
-                entity(
-                    term_value(quad.subject),
-                    names[0].value,
-                    [type],
-                    {'origin': 'RecordedType', 'status': 'Unreviewed'},
-                )
-
+    notes, entities, claims = library.notes, library.entities, library.claims
     events, historical = _review_history(root, chain, bindings, index, history_store, claims)
     resolved_names(claims, entities, preferred, bindings)
 
     for item in entities.values():
         item['types'] = [t for t in item['types'] if t != 'Entity'] or ['Entity']
-    themes = {t['id']: t for t in read_catalogue(root)['themes']}
-    for note in notes.values():
-        for theme in note['navigation']['themes']:
-            themes.setdefault(theme['id'], {'id': theme['id'], 'label': theme['label']})
-    for claim in claims.values():
-        for theme in claim['themes']:
-            themes.setdefault(theme['id'], {'id': theme['id'], 'label': theme['label']})
+    themes = library.themes(root)
     if render_html:
         index.render()
     return {
@@ -527,7 +571,7 @@ def build_snapshot(
         'sources': index.sources,
         'claims': claims,
         'query_types': query_types,
-        'relations': relations,
+        'relations': library.relations,
         'themes': list(themes.values()),
         'reviews': events,
         'historical_claims': historical,
