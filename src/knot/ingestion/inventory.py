@@ -8,7 +8,7 @@ import stat
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
@@ -77,8 +77,52 @@ def build_inventory(
         return _build_inventory(root, max_member_bytes, max_total_bytes)
 
 
-def _build_inventory(root: Path, max_member_bytes: int, max_total_bytes: int) -> Inventory:
-    managed_path(root, 'sources/revisions')
+def _member_path(member: ZipInfo) -> PurePosixPath:
+    path = PurePosixPath(member.filename)
+    if (
+        not member.filename
+        or path.is_absolute()
+        or '..' in path.parts
+        or '\\' in member.filename
+        or ':' in member.filename
+        or '\x00' in member.filename
+    ):
+        raise ValueError('unsafe member path')
+    mode = member.external_attr >> 16
+    if stat.S_ISLNK(mode):
+        raise ValueError('symbolic link member')
+    if member.flag_bits & 1:
+        raise ValueError('encrypted member')
+    return path
+
+
+def _preserve_member(
+    root: Path,
+    archive: ZipFile,
+    member: ZipInfo,
+    path: PurePosixPath,
+    max_member_bytes: int,
+) -> tuple[str, Path]:
+    """Return verified content identity and location without replacing existing bytes."""
+    with archive.open(member) as stream:
+        content = stream.read(max_member_bytes + 1)
+    if len(content) > max_member_bytes or len(content) != member.file_size:
+        raise ValueError('actual member size violates declared size or limit')
+    content_hash = digest(content)
+    snapshot = managed_path(root, Path('sources/revisions') / content_hash / path.name)
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    if snapshot.exists():
+        if digest(snapshot.read_bytes()) != content_hash:
+            raise ValueError('existing snapshot hash mismatch')
+    else:
+        with snapshot.open('xb') as file:
+            file.write(content)
+    if digest(snapshot.read_bytes()) != content_hash:
+        raise ValueError('snapshot hash verification failed')
+    return content_hash, snapshot
+
+
+def _retired_sources(root: Path) -> InventorySources:
     entries: list[dict[str, Any]] = []
     archives: list[dict[str, Any]] = []
     previous_path = managed_path(root, 'migration/inventory.json')
@@ -91,7 +135,15 @@ def _build_inventory(root: Path, max_member_bytes: int, max_total_bytes: int) ->
             elif not managed_path(root, archive['path']).is_file():
                 raise ValueError(f'Archive missing without retirement record: {archive["path"]}')
     # Retiring a ZIP must not remove its occurrences or change assertion provenance.
-    verify_sources(root, {'archives': archives, 'entries': entries})
+    retained: InventorySources = {'archives': archives, 'entries': entries}
+    verify_sources(root, retained)
+    return retained
+
+
+def _build_inventory(root: Path, max_member_bytes: int, max_total_bytes: int) -> Inventory:
+    managed_path(root, 'sources/revisions')
+    retained = _retired_sources(root)
+    archives, entries = retained['archives'], retained['entries']
     retired_paths = {archive['path'] for archive in archives}
     total = 0
     for archive_path in sorted(managed_path(root, 'sources').glob('*.zip')):
@@ -121,21 +173,7 @@ def _build_inventory(root: Path, max_member_bytes: int, max_total_bytes: int) ->
                     }
                     entries.append(entry)
                     try:
-                        path = PurePosixPath(member.filename)
-                        if (
-                            not member.filename
-                            or path.is_absolute()
-                            or '..' in path.parts
-                            or '\\' in member.filename
-                            or ':' in member.filename
-                            or '\x00' in member.filename
-                        ):
-                            raise ValueError('unsafe member path')
-                        mode = member.external_attr >> 16
-                        if stat.S_ISLNK(mode):
-                            raise ValueError('symbolic link member')
-                        if member.flag_bits & 1:
-                            raise ValueError('encrypted member')
+                        path = _member_path(member)
                         if member.is_dir():
                             entry['status'] = 'directory'
                             entry['migration_status'] = 'not_applicable'
@@ -145,23 +183,9 @@ def _build_inventory(root: Path, max_member_bytes: int, max_total_bytes: int) ->
                         total += member.file_size
                         if total > max_total_bytes:
                             raise ValueError('archive collection exceeds total size limit')
-                        with archive.open(member) as stream:
-                            content = stream.read(max_member_bytes + 1)
-                        if len(content) > max_member_bytes or len(content) != member.file_size:
-                            raise ValueError('actual member size violates declared size or limit')
-                        content_hash = digest(content)
-                        snapshot = managed_path(
-                            root, Path('sources/revisions') / content_hash / path.name
+                        content_hash, snapshot = _preserve_member(
+                            root, archive, member, path, max_member_bytes
                         )
-                        snapshot.parent.mkdir(parents=True, exist_ok=True)
-                        if snapshot.exists():
-                            if digest(snapshot.read_bytes()) != content_hash:
-                                raise ValueError('existing snapshot hash mismatch')
-                        else:
-                            with snapshot.open('xb') as file:
-                                file.write(content)
-                        if digest(snapshot.read_bytes()) != content_hash:
-                            raise ValueError('snapshot hash verification failed')
                         entry.update(
                             {
                                 'status': 'verified',

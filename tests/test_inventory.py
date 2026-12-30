@@ -47,6 +47,16 @@ class TestInventory:
         assert len(result['entries']) == 3
         assert json.loads((self.root / 'migration/inventory.json').read_text()) == result
 
+    def test_collection_budget_stays_spent_across_archives_after_an_error(self):
+        self.archive('a.zip', [('fits.org', '12345')])
+        self.archive('b.zip', [('too-much.org', 'ab'), ('last.org', 'c')])
+        result = build_inventory(self.root, max_total_bytes=6)
+        first, overflow, last = result['entries']
+        assert (self.root / first['snapshot']).read_bytes() == b'12345'
+        for entry in (overflow, last):
+            assert entry['error'] == 'archive collection exceeds total size limit'
+            assert 'snapshot' not in entry
+
     def test_size_limit_and_corrupted_existing_snapshot(self):
         self.archive('one.zip', [('one.org', 'hello')])
         rejected = build_inventory(self.root, max_member_bytes=4)

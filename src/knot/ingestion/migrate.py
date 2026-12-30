@@ -290,19 +290,7 @@ def migrate(root: str | Path) -> dict[str, Any]:
         return _migrate(root)
 
 
-def _migrate(root: Path) -> dict[str, Any]:
-    curation = curation_directory(root)
-    inventory = json.loads(managed_path(root, 'migration/inventory.json').read_text())
-    if inventory['summary']['errors']:
-        raise ValueError('Resolve inventory errors before migration')
-    verify_sources(root, inventory)
-    previous_path = managed_path(root, 'migration/conversion.json')
-    previous = (
-        json.loads(previous_path.read_text(), object_pairs_hook=unique_fields)
-        if previous_path.exists()
-        else {}
-    )
-    generated_at = previous.get('generated_at', datetime.now(timezone.utc).isoformat())
+def _previous_curation(root: Path, previous: dict[str, Any]) -> tuple[Path, dict[str, str]]:
     # A rerun must never erase manually reviewed or corrected graph content.
     for relative, expected in previous.get('outputs', {}).items():
         path = managed_path(root, relative)
@@ -322,17 +310,14 @@ def _migrate(root: Path) -> dict[str, Any]:
         prior.load(path=graph_path, format=RdfFormat.TRIG)
         for quad in prior.quads_for_pattern(None, NamedNode(VOCAB + 'curationFile'), None, META):
             curation_files[term_value(quad.subject)] = term_value(quad.object)
+    return graph_path, curation_files
 
-    dataset = Dataset()
-    binding_path = managed_path(root, curation.relative_to(root) / 'entities.json')
-    if binding_path.exists():
-        catalogue = json.loads(binding_path.read_text(), object_pairs_hook=unique_fields)
-        _add_bindings(dataset, catalogue['bindings'])
-    revisions = _extract_revisions(root, inventory, dataset)
+
+def _check_extractions(root: Path, revisions: _Revisions, prior_outputs: dict[str, str]) -> None:
     # The path identifies the source revision, not the extractor version. A new
     # rendering at that path would change the context of already pinned quotes.
     for relative, expected in revisions.outputs.items():
-        prior_digest = previous.get('outputs', {}).get(relative)
+        prior_digest = prior_outputs.get(relative)
         if prior_digest is None:
             # A missing ledger entry does not make an existing extraction disposable.
             path = managed_path(root, relative)
@@ -340,9 +325,9 @@ def _migrate(root: Path) -> dict[str, Any]:
                 prior_digest = digest(path.read_bytes())
         if prior_digest is not None and prior_digest != expected:
             raise ValueError(f'Changed extracted text for an existing revision: {relative}')
-    count = _add_claims(root, curation, dataset, revisions, curation_files, generated_at)
-    records = revisions.records
-    outputs = revisions.outputs
+
+
+def _apply_coverage(root: Path, curation: Path, records: dict[str, dict[str, Any]]) -> None:
     for path in sorted(curation.glob('curated-*-coverage.json')):
         path = managed_path(root, path.relative_to(root))
         coverage = json.loads(path.read_text())
@@ -353,6 +338,34 @@ def _migrate(root: Path) -> dict[str, Any]:
             records[sha]['semantic_status'] = (
                 'selective_pass' if review.get('reviewed') else 'pending'
             )
+
+
+def _migrate(root: Path) -> dict[str, Any]:
+    curation = curation_directory(root)
+    inventory = json.loads(managed_path(root, 'migration/inventory.json').read_text())
+    if inventory['summary']['errors']:
+        raise ValueError('Resolve inventory errors before migration')
+    verify_sources(root, inventory)
+    previous_path = managed_path(root, 'migration/conversion.json')
+    previous = (
+        json.loads(previous_path.read_text(), object_pairs_hook=unique_fields)
+        if previous_path.exists()
+        else {}
+    )
+    generated_at = previous.get('generated_at', datetime.now(timezone.utc).isoformat())
+    graph_path, curation_files = _previous_curation(root, previous)
+
+    dataset = Dataset()
+    binding_path = managed_path(root, curation.relative_to(root) / 'entities.json')
+    if binding_path.exists():
+        catalogue = json.loads(binding_path.read_text(), object_pairs_hook=unique_fields)
+        _add_bindings(dataset, catalogue['bindings'])
+    revisions = _extract_revisions(root, inventory, dataset)
+    _check_extractions(root, revisions, previous.get('outputs', {}))
+    count = _add_claims(root, curation, dataset, revisions, curation_files, generated_at)
+    records = revisions.records
+    outputs = revisions.outputs
+    _apply_coverage(root, curation, records)
 
     framework_path = managed_path(root, curation.relative_to(root) / 'frameworks.json')
     if 'graph/frameworks.trig' in previous.get('outputs', {}) and not framework_path.exists():
