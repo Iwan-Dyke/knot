@@ -136,11 +136,13 @@ class TestNavigation:
         assert second['entities'] == [eid]
         assert first['schema_version'] == 4
 
-    def test_invalid_navigation_writes_nothing(self):
+    @pytest.mark.parametrize('review_safe', [False, True])
+    def test_invalid_navigation_writes_nothing(self, review_safe):
         with pytest.raises(ValueError, match='existing theme'):
             create_note(
                 self.root,
                 'Text',
+                review_safe=review_safe,
                 navigation={
                     'themes': [{'id': 'missing', 'label': 'Missing'}],
                     'links': [],
@@ -148,3 +150,4 @@ class TestNavigation:
                 },
             )
         assert not (self.root / 'notes').exists()
+        assert not (self.root / 'reviews').exists()

@@ -16,7 +16,7 @@ from pyoxigraph import BlankNode, NamedNode, Store, Triple
 
 from knot.evidence.pins import NATIVE_REVISION
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, Dataset, write_bytes
-from knot.shared.generation import selected_path
+from knot.shared.generation import file_version, selected_path
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, digest, managed_path, unique_fields
 
@@ -534,6 +534,9 @@ def create_note(
     if navigation is not None:
         from knot.writing.navigation import validate_selection
 
+        # Keep invalid input out of the writer. A concurrent note may still
+        # publish a declaration before we acquire the lock.
+        registry_version = file_version(_path(root, 'notes/registry.json'))
         validate_selection(root, navigation, content.decode('utf-8'))
     if note_id is not None:
         _note_id(note_id)
@@ -549,6 +552,10 @@ def create_note(
     with _writer(root, review_safe=review_safe):
         registry = _registry(root)
         _check_registry(registry, expected_registry)
+        if navigation is not None and registry_version != file_version(
+            _path(root, 'notes/registry.json')
+        ):
+            validate_selection(root, navigation, content.decode('utf-8'))
         note = note_id or NOTE + str(uuid4())
         if note in registry['notes']:
             raise NoteExists('Note identifier already exists')

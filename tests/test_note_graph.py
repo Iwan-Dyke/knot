@@ -292,6 +292,52 @@ class TestNoteGraph:
         )
         assert self.entities(load_store(self.root / 'graph'), note['note']) == {CONCEPT}
 
+    @pytest.mark.parametrize('review_safe', [False, True])
+    def test_concurrent_creates_cannot_declare_one_entity_twice(self, review_safe):
+        from knot.writing import notes
+
+        entity = 'urn:knot:entity:00000000-0000-4000-8000-000000000018'
+        gate = Barrier(2, timeout=10)
+        writer = notes._writer
+
+        def enter_writer(*args, **kwargs):
+            # Both owners finish preflight first. Use the real locks and store.
+            gate.wait()
+            return writer(*args, **kwargs)
+
+        def publish(label):
+            declaration = {
+                'id': entity,
+                'label': label,
+                'type': 'Concept',
+                'quote': label,
+                'offset': 0,
+            }
+            try:
+                return create_note(
+                    self.root,
+                    label,
+                    navigation={'themes': [], 'links': [], 'declarations': [declaration]},
+                    review_safe=review_safe,
+                )
+            except ValueError as exc:
+                assert 'Entity identifier already declared' in str(exc)
+                return None
+
+        with (
+            patch.object(notes, '_writer', enter_writer),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            results = list(pool.map(publish, ['Garden mint', 'Storm clouds']))
+        assert results.count(None) == 1
+        saved = next(note for note in results if note is not None)
+        assert notes.list_notes(self.root) == [saved]
+        store = load_store(self.root / 'graph')
+        assert {
+            q.object.value
+            for q in store.quads_for_pattern(NamedNode(entity), NamedNode(LABEL), None, CURRENT)
+        } == {saved['body']}
+
     def test_concurrent_association_edits_preserve_expected_head_protection(self):
         note = create_note(self.root, 'A source.', entities=[SEED])
         barrier = Barrier(2)
