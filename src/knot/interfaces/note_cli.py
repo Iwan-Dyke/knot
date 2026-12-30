@@ -11,7 +11,6 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from knot.interfaces.console import _ask as _ask
 from knot.interfaces.console import _wizard
 from knot.shared.datasets import cli_data_root
 from knot.shared.vocabulary import KINDS

@@ -37,7 +37,7 @@ class TestSync:
     def test_commit_and_push_with_literal_message(self):
         (self.root / 'data/note.txt').write_text('Updated')
         message = 'Notes with $(touch unwanted) and `literal` text'
-        with patch('knot.note_cli._ask', return_value=message):
+        with patch('knot.writing.console.ask', return_value=message):
             push(self.root / 'data')
         assert self.git('log', '-1', '--format=%s') == message
         assert self.git('rev-parse', 'HEAD') == self.git('rev-parse', '@{upstream}')
@@ -47,7 +47,7 @@ class TestSync:
     def test_blank_message_cancels_before_staging(self):
         (self.root / 'data/note.txt').write_text('Updated')
         before = self.git('status', '--porcelain')
-        with patch('knot.note_cli._ask', return_value=''):
+        with patch('knot.writing.console.ask', return_value=''):
             push(self.root / 'data')
         assert self.git('status', '--porcelain') == before
 
@@ -58,7 +58,7 @@ class TestSync:
         (self.root / 'data/drafts/local.json').write_text('{}')
         (self.root / 'data/.extra').write_text('Knowledge metadata')
         self.git('add', 'data/note.txt')
-        with patch('knot.note_cli._ask', return_value='Save knowledge'):
+        with patch('knot.writing.console.ask', return_value='Save knowledge'):
             push(self.root / 'data')
         committed = self.git('show', '--format=', '--name-only', 'HEAD').splitlines()
         assert committed == ['data/.extra', 'data/note.txt']
@@ -76,7 +76,7 @@ class TestSync:
         (self.root / 'data/note.txt').unlink()
         unusual = 'data/:a note\nwith a newline.txt'
         (self.root / unusual).write_text('New content')
-        with patch('knot.note_cli._ask', return_value='Update knowledge files'):
+        with patch('knot.writing.console.ask', return_value='Update knowledge files'):
             push(self.root / 'data')
         assert self.git('status', '--porcelain') == ''
         assert self.git('show', f'HEAD:{unusual}') == 'New content'
@@ -92,12 +92,12 @@ class TestSync:
     def test_failed_push_keeps_commit_and_retry_does_not_duplicate(self):
         (self.root / 'data/note.txt').write_text('Updated')
         self.git('remote', 'set-url', '--push', 'origin', str(self.remote / 'missing'))
-        with patch('knot.note_cli._ask', return_value='Save note'):
+        with patch('knot.writing.console.ask', return_value='Save note'):
             with pytest.raises(ValueError, match='retry'):
                 push(self.root / 'data')
         committed = self.git('rev-parse', 'HEAD')
         self.git('remote', 'set-url', '--push', 'origin', str(self.remote))
-        with patch('knot.note_cli._ask', side_effect=AssertionError('No new commit needed')):
+        with patch('knot.writing.console.ask', side_effect=AssertionError('No new commit needed')):
             push(self.root / 'data')
         assert self.git('rev-parse', 'HEAD') == committed
         assert self.git('rev-parse', '@{upstream}') == committed
@@ -280,7 +280,7 @@ class TestSync:
             self.git('add', 'app.py')
             return 'Owner message'
 
-        with patch('knot.note_cli._ask', side_effect=change_staging):
+        with patch('knot.writing.console.ask', side_effect=change_staging):
             with pytest.raises(ValueError, match='awaiting confirmation'):
                 push(self.root / 'data')
         assert self.git('diff', '--cached', '--name-only') == 'app.py'
@@ -302,7 +302,7 @@ class TestSync:
                     self.git('add', 'data/note.txt')
             return 'Owner confirmation'
 
-        with patch('knot.note_cli._ask', side_effect=publish_during_prompt):
+        with patch('knot.writing.console.ask', side_effect=publish_during_prompt):
             with pytest.raises(ValueError, match='awaiting confirmation'):
                 push(self.root / 'data')
         assert self.git('rev-parse', '@{upstream}') == before
@@ -317,7 +317,7 @@ class TestSync:
             with pytest.raises(ValueError, match='publication'):
                 refresh(self.root / 'data')
             (self.root / 'data/note.txt').write_text('Updated')
-            with patch('knot.note_cli._ask', return_value='Test'):
+            with patch('knot.writing.console.ask', return_value='Test'):
                 with pytest.raises(ValueError, match='publication'):
                     push(self.root / 'data')
         assert not self.git('diff', '--cached', '--name-only')
@@ -334,7 +334,7 @@ class TestSync:
             return run(repo, *args, **opts)
 
         monkeypatch.setattr(Git, '__call__', another_writer)
-        with patch('knot.note_cli._ask', return_value='Owner message'):
+        with patch('knot.writing.console.ask', return_value='Owner message'):
             push(self.root / 'data')
         assert self.git('log', '-1', '--format=%s', '@{upstream}') == 'Owner message'
         assert self.git('log', '-1', '--format=%s', 'HEAD') == 'Another writer'

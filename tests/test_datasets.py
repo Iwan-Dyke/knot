@@ -148,7 +148,7 @@ class TestDataset:
             p = root / name
             p.parent.mkdir(exist_ok=True)
             p.write_text('Do not publish')
-        with patch('knot.interfaces.note_cli._ask', return_value='Initial dataset'):
+        with patch('knot.writing.console.ask', return_value='Initial dataset'):
             push(root)
         assert self.git(root, 'rev-parse', 'HEAD') == self.git(root, 'rev-parse', '@{upstream}')
         assert 'private' not in self.git(root, 'ls-files')
@@ -157,7 +157,7 @@ class TestDataset:
         assert read_note(other, saved['note'])['body'] == 'First remote note.'
         self.identity(other)
         create_note(other, 'Second remote note.')
-        with patch('knot.interfaces.note_cli._ask', return_value='Second note'):
+        with patch('knot.writing.console.ask', return_value='Second note'):
             push(other)
         refresh(root)
         assert self.git(root, 'rev-parse', 'HEAD') == self.git(other, 'rev-parse', 'HEAD')

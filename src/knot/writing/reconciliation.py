@@ -29,7 +29,7 @@ from knot.graph.review_state import (
 )
 from knot.ingestion.identity import verify_identity_changes
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
-from knot.writing.git import Git
+from knot.writing.git import Git, protect_commits
 
 _GENERATED = {'graph/organisation.trig', 'graph/ontology.trig', 'organisation/generated.json'}
 _REGISTRY = 'notes/registry.json'
@@ -316,8 +316,6 @@ def reconcile(
     bases = git('merge-base', '--all', *parents).splitlines()
     if len(bases) != 1 or bases[0] in parents:
         raise ValueError('Reconciliation requires divergent commits with one common ancestor')
-    from knot.writing.sync import protect_commits
-
     for parent in parents:
         protect_commits(git, prefix, bases[0], parent)
     base = git.tree(bases[0])

@@ -85,3 +85,33 @@ class Git:
             '-m',
             'Preserve independent KNOT review histories',
         )
+
+
+IMMUTABLE_PATHS = (
+    'reviews/events/',
+    'reviews/joins/',
+    'reviews/identities/',
+    'reviews/explanations/',
+    'migration/text/',
+    'notes/revisions/',
+    'sources/',
+)
+
+
+def protect_commits(git: Git, prefix: str, base: str, tip: str) -> None:
+    """Reject rewriting immutable paths on every new commit-parent edge.
+
+    A final tree comparison alone misses temporary deletions and rewrites.
+    Inspect all parents, including the second parent of a merge.
+    """
+    paths = [':(top,literal)' + prefix + name.rstrip('/') for name in IMMUTABLE_PATHS]
+    for line in git('rev-list', '--parents', f'{base}..{tip}').splitlines():
+        commit, *parents = line.split()
+        for parent in parents:
+            changed = git(
+                'diff', '--no-renames', '--name-status', '-z', parent, commit, '--', *paths
+            )
+            fields = iter(changed.split('\0')[:-1])
+            for status, path in zip(fields, fields, strict=True):
+                if status != 'A':
+                    raise ValueError(f'Commit {commit} would replace immutable history at {path!r}')

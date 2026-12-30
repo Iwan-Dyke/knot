@@ -9,8 +9,9 @@ from pathlib import Path
 from knot.shared.generation import Version, file_version
 from knot.shared.publication import dataset_lock, require_published
 from knot.shared.storage import DATASET_DIRECTORIES, validate_dataset_paths
+from knot.writing import console
 from knot.writing.datasets import TRANSIENTS, is_dataset
-from knot.writing.git import Git
+from knot.writing.git import IMMUTABLE_PATHS, Git, protect_commits
 
 
 def _repository(data_root: str | Path) -> tuple[Git, str, str, str, bool]:
@@ -56,41 +57,10 @@ def _clean(git: Git) -> None:
         )
 
 
-_IMMUTABLE = (
-    'reviews/events/',
-    'reviews/joins/',
-    'reviews/identities/',
-    'reviews/explanations/',
-    'migration/text/',
-    'notes/revisions/',
-    'sources/',
-)
-
-
-def protect_commits(git: Git, prefix: str, base: str, tip: str) -> None:
-    """Reject rewriting immutable paths on every new commit-parent edge.
-
-    A final tree comparison alone misses temporary deletions and rewrites.
-    Inspect all parents, including the second parent of a merge.
-    """
-    paths = [':(top,literal)' + prefix + name.rstrip('/') for name in _IMMUTABLE]
-    for line in git('rev-list', '--parents', f'{base}..{tip}').splitlines():
-        commit, *parents = line.split()
-        for parent in parents:
-            changed = git(
-                'diff', '--no-renames', '--name-status', '-z', parent, commit, '--', *paths
-            )
-            fields = iter(changed.split('\0')[:-1])
-            for status, path in zip(fields, fields, strict=True):
-                if status != 'A':
-                    raise ValueError(f'Commit {commit} would replace immutable history at {path!r}')
-
-
 def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
     """Only a fast-forward can update this checkout without explicit reconciliation."""
     if git('rev-list', '--max-count=1', f'{upstream}..{local}'):
         return
-    immutable = _IMMUTABLE
     protect_commits(git, prefix, local, upstream)
     changed = git(
         'diff',
@@ -116,7 +86,7 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
         _, mode, _, _, status = header.split()
         if mode in ('120000', '160000') and top in DATASET_DIRECTORIES:
             raise ValueError(f'Unsafe dataset path in upstream at {path!r}')
-        if status != 'A' and name.startswith(immutable):
+        if status != 'A' and name.startswith(IMMUTABLE_PATHS):
             raise ValueError(f'Upstream would replace immutable history at {path!r}')
         if name == 'notes/registry.json':
             if status == 'D':
@@ -207,8 +177,6 @@ def _proposal(git: Git, prefix: str, paths: list[str]) -> tuple[str, dict[str, V
 
 
 def push(data_root: str | Path) -> None:
-    from knot.interfaces.note_cli import _ask
-
     git, remote, destination, prefix, tracking = _repository(data_root)
     excluded = tuple(prefix + name for name in TRANSIENTS)
     staged = git('diff', '--cached', '--no-relative', '--name-only', '-z').split('\0')
@@ -242,7 +210,7 @@ def push(data_root: str | Path) -> None:
         print(f'Pending commits (all will be pushed):\n{pending}', file=sys.stderr)
     if changes:
         print(f'Knowledge changes to commit:\n{changes}', file=sys.stderr)
-        message = _ask('Commit message (Enter to cancel):').strip()
+        message = console.ask('Commit message (Enter to cancel):').strip()
         if not message:
             print('Cancelled; nothing staged or committed.', file=sys.stderr)
             return
