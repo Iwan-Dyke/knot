@@ -11,7 +11,41 @@ from retrieval_fixture import CLAIM, CLAIM_SOURCE, ROUTE, SEED, SOURCE_WORK, WOR
 from knot.inventory import digest
 from knot.rdf import DERIVED, LABEL, META, VOCAB, one
 from knot.retrieval import Policy, lookup, retrieve, serialise
+from knot.retrieval_engine.graph import index_graph
 from knot.review import decide
+
+
+class TestGraphIndex:
+    def test_policy_filters_routes_after_collecting_types_and_keeps_tie_breaks(self):
+        seed = {'id': 'urn:seed', 'types': ['Project']}
+        other = {'id': 'urn:other', 'types': []}
+
+        def link(key, subject, obj, status='Accepted'):
+            return {
+                'id': key,
+                'subject': subject,
+                'object': obj,
+                'predicate': VOCAB + 'relatedTo',
+                'status': status,
+                'framework': False,
+            }
+
+        records = [
+            link('last', seed, other),
+            link('hidden', {**seed, 'types': ['Person']}, other, 'Unreviewed'),
+            link('incoming', other, seed),
+            link('first', seed, other),
+        ]
+        index = index_graph(Store(), records, Policy(accepted_only=True))
+        assert index.types['urn:seed'] == {'Project', 'Person'}
+        assert [r['id'] for r in index.records] == ['last', 'incoming', 'first']
+        assert [e.assertion for e in index.adjacency['urn:seed']] == ['last', 'incoming', 'first']
+        index.order_by_predicate()
+        assert [(e.direction, e.assertion) for e in index.adjacency['urn:seed']] == [
+            ('incoming', 'incoming'),
+            ('outgoing', 'first'),
+            ('outgoing', 'last'),
+        ]
 
 
 @pytest.mark.integration

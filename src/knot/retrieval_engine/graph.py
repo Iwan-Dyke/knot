@@ -3,23 +3,124 @@
 from __future__ import annotations
 
 import copy
-import re
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
-from pyoxigraph import Literal, NamedNode, Store
+from pyoxigraph import Literal, NamedNode, Quad, Store
 
 from knot.evidence.reader import EvidenceReader
-from knot.graph.knowledge import Record
+from knot.graph.knowledge import Labels, Record
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
-from knot.retrieval_engine.context import Labels
 from knot.retrieval_engine.policy import FRAMEWORK, GENERIC, Policy
-from knot.retrieval_engine.response import Envelope, _envelope, _measure, _prune
+from knot.retrieval_engine.response import (
+    Envelope,
+    _envelope,
+    _invalid_citation,
+    _measure,
+    _omit,
+    _prune,
+)
 from knot.shared.vocabulary import local_name
 
 
 def _iri(predicate: str) -> str:
     return predicate if ':' in predicate else VOCAB + predicate
+
+
+type _Path = list[dict[str, str]]
+
+
+class Edge(NamedTuple):
+    assertion: str
+    record: Record
+    direction: str
+    endpoint: Record
+
+
+@dataclass(frozen=True)
+class GraphIndex:
+    """One eligible graph shared by question scoring and unranked traversal."""
+
+    outgoing: list[str]
+    incoming: list[str]
+    records: list[Record]
+    types: dict[str, set[str]]
+    adjacency: dict[str, list[Edge]]
+
+    def order_by_predicate(self) -> None:
+        order = {_iri(p): i for i, p in enumerate(dict.fromkeys(self.outgoing + self.incoming))}
+        for edges in self.adjacency.values():
+            edges.sort(key=lambda e: (order[e.record['predicate']], e.direction, e.assertion))
+
+
+def index_graph(store: Store, records: list[Record], policy: Policy) -> GraphIndex:
+    """Collect endpoint types before filtering routes. Ranking owns its own edge order."""
+    adjacency: defaultdict[str, list[Edge]] = defaultdict(list)
+    eligible = []
+    types: defaultdict[str, set[str]] = defaultdict(set)
+    outgoing = list(policy.outgoing) + (list(FRAMEWORK) if policy.include_frameworks else [])
+    incoming = list(policy.incoming)
+    directions = (
+        ('outgoing', set(map(_iri, outgoing)), 'subject', 'object'),
+        ('incoming', set(map(_iri, incoming)), 'object', 'subject'),
+    )
+    for record in records:
+        for end in ('subject', 'object'):
+            entity = record[end]
+            if not entity.get('literal'):
+                types[entity['id']].update(entity['types'])
+                types[entity['id']].update(
+                    local_name(v.value) for v in values(store, entity['id'], RDF_TYPE)
+                )
+        if policy.accepted_only and record['status'] != 'Accepted':
+            continue
+        if record['framework'] and not policy.include_frameworks:
+            continue
+        eligible.append(record)
+        for direction, predicates, start, end in directions:
+            if record['predicate'] in predicates and not record[start].get('literal'):
+                adjacency[record[start]['id']].append(
+                    Edge(record['id'], record, direction, record[end])
+                )
+    return GraphIndex(outgoing, incoming, eligible, types, adjacency)
+
+
+def _identity_receipts(trial: Envelope, store: Store, triple: Quad) -> list[str]:
+    ids = set()
+    for source in (triple.subject, triple.object):
+        if isinstance(source, Literal):
+            continue
+        for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'sourceEntity'), source, META):
+            mid = term_value(quad.subject)
+            if one(store, mid, VOCAB + 'reviewStatus').value != VOCAB + 'Accepted':
+                continue
+            receipt: dict[str, str | None] = {
+                'source': term_value(source),
+                'target': one(store, mid, VOCAB + 'entity').value,
+                'status': 'Accepted',
+            }
+            for key in ('reviewer', 'time', 'rationale'):
+                found = values(store, mid, VOCAB + key)
+                receipt[key] = found[0].value if found else None
+            trial['identities'][mid] = receipt
+            ids.add(mid)
+    return sorted(ids)
+
+
+def _citations(trial: Envelope, store: Store, aid: str, evidence: EvidenceReader) -> list[str]:
+    eids = sorted(v.value for v in values(store, aid, DERIVED))
+    if not eids:
+        raise ValueError('MissingEvidence')
+    for eid in eids:
+        quote, citation = evidence.citation(eid)
+        pid = next((p for p, q in trial['passages'].items() if q == quote), None)
+        if pid is None:
+            pid = 'p' + str(len(trial['passages']) + 1)
+            trial['passages'][pid] = quote
+        trial['sources'][eid] = {**citation, 'passage': pid}
+    return eids
 
 
 def _include_assertion(
@@ -73,36 +174,59 @@ def _include_assertion(
             }
             if 'original_label' in entity:
                 trial['entities'][entity['id']]['preferred_label'] = entity['label']
-    for source in (triple.subject, triple.object):
-        if isinstance(source, Literal):
-            continue
-        for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'sourceEntity'), source, META):
-            mid = term_value(quad.subject)
-            if one(store, mid, VOCAB + 'reviewStatus').value != VOCAB + 'Accepted':
-                continue
-            receipt: dict[str, str | None] = {
-                'source': term_value(source),
-                'target': one(store, mid, VOCAB + 'entity').value,
-                'status': 'Accepted',
-            }
-            for key in ('reviewer', 'time', 'rationale'):
-                found = values(store, mid, VOCAB + key)
-                receipt[key] = found[0].value if found else None
-            trial['identities'][mid] = receipt
-            item['identities'].append(mid)
-    eids = sorted(v.value for v in values(store, aid, DERIVED))
-    if not eids:
-        raise ValueError('MissingEvidence')
-    for eid in eids:
-        quote, citation = evidence.citation(eid)
-        pid = next((p for p, q in trial['passages'].items() if q == quote), None)
-        if pid is None:
-            pid = 'p' + str(len(trial['passages']) + 1)
-            trial['passages'][pid] = quote
-        trial['sources'][eid] = {**citation, 'passage': pid}
-        item['sources'].append(eid)
-    item['identities'] = sorted(set(item['identities']))
+    item['identities'] = _identity_receipts(trial, store, triple)
+    item['sources'] = _citations(trial, store, aid, evidence)
     trial['assertions'][aid] = item
+
+
+class _Frontier:
+    """Breadth-first graph routing. Admit a step only after its full evidence fits."""
+
+    def __init__(self, seed: str, policy: Policy, index: GraphIndex, result: Envelope) -> None:
+        self.seed = seed
+        self.policy = policy
+        self.index = index
+        self.result = result
+        self.queue: deque[tuple[str, _Path]] = deque([(seed, [])])
+        self.scheduled = {seed}
+
+    def edges(self, entity: str, path: _Path) -> list[Edge]:
+        policy, result = self.policy, self.result
+        neighbours = self.index.adjacency[entity]
+        hub = bool(self.index.types[entity] & GENERIC) or len(neighbours) > policy.hub_degree
+        if hub and entity != self.seed:
+            result['omissions']['hubs'] += 1
+            result['omissions']['further_unknown'] = True
+            return []
+        result['usage']['expanded'] += 1
+        used = {step['assertion'] for step in path}
+        edges = [edge for edge in neighbours if edge.assertion not in used]
+        cap = min(policy.max_degree, policy.seed_hub_degree) if hub else policy.max_degree
+        if len(edges) > cap:
+            _omit(result, 'degree', len(edges) - cap)
+        return edges[:cap]
+
+    def schedule(self, endpoint: Record, path: _Path) -> None:
+        if endpoint.get('literal'):
+            return
+        target = endpoint['id']
+        neighbours = self.index.adjacency[target]
+        if not neighbours:
+            return
+        if len(path) >= self.policy.max_depth:
+            # The reverse association already on the path is not further work.
+            used = {step['assertion'] for step in path}
+            if any(edge.assertion not in used for edge in neighbours):
+                _omit(self.result, 'depth')
+        elif target in self.scheduled:
+            self.result['omissions']['alternate_routes'] += 1
+        elif len(self.queue) >= self.policy.max_frontier:
+            _omit(self.result, 'frontier')
+        else:
+            self.queue.append((target, path))
+            self.scheduled.add(target)
+            usage = self.result['usage']
+            usage['frontier_peak'] = max(usage['frontier_peak'], len(self.queue))
 
 
 def _retrieve(
@@ -118,48 +242,16 @@ def _retrieve(
         raise ValueError('Select an active canonical IRI using lookup first')
     # Count derived inputs within the graph traversal's existing work envelope.
     evidence = EvidenceReader(root, store, max_revisions=policy.max_expanded * policy.max_degree)
-    adjacency: defaultdict[str, list[tuple[int, str, str, Record, Record]]] = defaultdict(list)
-    types: defaultdict[str, set[str]] = defaultdict(set)
-    outgoing = list(policy.outgoing) + (list(FRAMEWORK) if policy.include_frameworks else [])
-    incoming = list(policy.incoming)
-    predicate_order = {_iri(p): i for i, p in enumerate(dict.fromkeys(outgoing + incoming))}
-    for record in records:
-        for end in ('subject', 'object'):
-            entity = record[end]
-            if not entity.get('literal'):
-                types[entity['id']].update(entity['types'])
-                types[entity['id']].update(
-                    local_name(v.value) for v in values(store, entity['id'], RDF_TYPE)
-                )
-        if policy.accepted_only and record['status'] != 'Accepted':
-            continue
-        if record['framework'] and not policy.include_frameworks:
-            continue
-        for direction, predicates, start, end in [
-            ('outgoing', outgoing, 'subject', 'object'),
-            ('incoming', incoming, 'object', 'subject'),
-        ]:
-            if record['predicate'] not in map(_iri, predicates) or record[start].get('literal'):
-                continue
-            order = predicate_order[record['predicate']]
-            adjacency[record[start]['id']].append(
-                (order, direction, record['id'], record, record[end])
-            )
-    for edges in adjacency.values():
-        edges.sort(key=lambda e: (e[0], e[1], e[2]))
-    result = _envelope(seed, policy, outgoing, incoming)
+    index = index_graph(store, records, policy)
+    index.order_by_predicate()
+    result = _envelope(seed, policy, index.outgoing, index.incoming)
     if _measure(result) > policy.max_chars:
         raise ValueError('Budget too small for a valid response envelope')
-    queue: deque[tuple[str, list[dict[str, str]]]] = deque([(seed, [])])
-    scheduled = {seed}
+    frontier = _Frontier(seed, policy, index, result)
 
-    def omit(reason: str, count: int = 1) -> None:
-        result['omissions']['limits'][reason] = result['omissions']['limits'].get(reason, 0) + count
-        result['omissions']['further_unknown'] = True
-
-    def add(record: Record, path: list[dict[str, str]]) -> str | None:
+    def add(record: Record, path: _Path) -> str | None:
         trial = copy.deepcopy(result)
-        _include_assertion(trial, record, store, original, labels, types, evidence)
+        _include_assertion(trial, record, store, original, labels, index.types, evidence)
         if path not in trial['paths']:
             trial['paths'].append(path)
         trial['usage']['assertions'] = len(trial['assertions'])
@@ -174,65 +266,28 @@ def _retrieve(
         result.update(trial)
         return None
 
-    while queue:
+    while frontier.queue:
         if result['usage']['expanded'] >= policy.max_expanded:
-            omit('expanded', len(queue))
+            _omit(result, 'expanded', len(frontier.queue))
             break
-        entity, path = queue.popleft()
-        used = {step['assertion'] for step in path}
-        edges = [edge for edge in adjacency[entity] if edge[2] not in used]
-        hub = bool(types[entity] & GENERIC) or len(adjacency[entity]) > policy.hub_degree
-        if hub and entity != seed:
-            result['omissions']['hubs'] += 1
-            result['omissions']['further_unknown'] = True
-            continue
-        result['usage']['expanded'] += 1
-        cap = min(policy.max_degree, policy.seed_hub_degree) if hub else policy.max_degree
-        if len(edges) > cap:
-            omit('degree', len(edges) - cap)
-        for _, direction, aid, record, endpoint in edges[:cap]:
-            new_path = path + [{'assertion': aid, 'direction': direction}]
+        entity, path = frontier.queue.popleft()
+        for edge in frontier.edges(entity, path):
+            new_path = path + [{'assertion': edge.assertion, 'direction': edge.direction}]
             try:
-                reason = add(record, new_path)
-            except (ValueError, UnicodeError) as error:
-                category = (
-                    str(error) if re.fullmatch('[A-Za-z]+', str(error)) else 'InvalidMetadata'
-                )
-                omissions = result['omissions']
-                omissions['invalid_citations'] += 1
-                omissions['citation_errors'][category] = (
-                    omissions['citation_errors'].get(category, 0) + 1
-                )
-                omissions['further_unknown'] = True
+                reason = add(edge.record, new_path)
+            except ValueError as error:
+                _invalid_citation(result, error)
                 continue
             if reason:
-                omit(reason)
-                continue
-            if endpoint.get('literal') or not adjacency[endpoint['id']]:
-                continue
-            if len(new_path) >= policy.max_depth:
-                # The reverse association already on the path is not further work.
-                if any(
-                    edge[2] not in {s['assertion'] for s in new_path}
-                    for edge in adjacency[endpoint['id']]
-                ):
-                    omit('depth')
-                continue
-            if endpoint['id'] in scheduled:
-                result['omissions']['alternate_routes'] += 1
-                continue
-            if len(queue) >= policy.max_frontier:
-                omit('frontier')
-                continue
-            queue.append((endpoint['id'], new_path))
-            scheduled.add(endpoint['id'])
-            result['usage']['frontier_peak'] = max(result['usage']['frontier_peak'], len(queue))
+                _omit(result, reason)
+            else:
+                frontier.schedule(edge.endpoint, new_path)
     # Omission metadata and final traversal counters also consume the size budget.
     # Remove complete suffix packages until the final envelope fits.
     while _measure(result) > policy.max_chars and result['paths']:
         result['paths'].pop()
         _prune(result)
-        omit('characters')
+        _omit(result, 'characters')
     if _measure(result) > policy.max_chars:
         raise ValueError('Budget too small for the final omission envelope')
     return result

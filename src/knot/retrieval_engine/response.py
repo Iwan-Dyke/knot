@@ -170,6 +170,10 @@ def _citation_failure(result: Envelope, error: ValueError) -> None:
     if str(error) == 'SourceRevisionBudget':
         _omit(result, 'source_revisions')
         return
+    _invalid_citation(result, error)
+
+
+def _invalid_citation(result: Envelope, error: ValueError) -> None:
     category = str(error) if re.fullmatch('[A-Za-z]+', str(error)) else 'InvalidMetadata'
     omissions = result['omissions']
     omissions['invalid_citations'] += 1

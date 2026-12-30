@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import heapq
 import re
-from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import asdict
 from pathlib import Path
@@ -14,13 +13,13 @@ from pyoxigraph import NamedNode, Store
 
 from knot.evidence.pins import Citation
 from knot.evidence.reader import EvidenceReader
-from knot.graph.knowledge import Record
-from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, term_value, values
+from knot.graph.knowledge import Labels, Record
+from knot.graph.rdf import DERIVED, META, VOCAB, term_value, values
 from knot.retrieval_engine.context import Prepared, _prepare
-from knot.retrieval_engine.graph import _iri
+from knot.retrieval_engine.graph import Edge, GraphIndex, _iri, index_graph
 from knot.retrieval_engine.packages import Candidate
 from knot.retrieval_engine.packages import _packages as _packages
-from knot.retrieval_engine.policy import FRAMEWORK, GENERIC, Policy
+from knot.retrieval_engine.policy import GENERIC, Policy
 from knot.retrieval_engine.policy import Limits as Limits
 from knot.retrieval_engine.ranking import CONCEPTS as CONCEPTS
 from knot.retrieval_engine.ranking import INTENTS as INTENTS
@@ -45,14 +44,12 @@ from knot.retrieval_engine.selection import QUALIFICATION, Package, _select
 from knot.retrieval_engine.source_selection import SourceUnit
 from knot.shared.generation import consistent_read
 from knot.shared.storage import digest
-from knot.shared.vocabulary import local_name
 
 if TYPE_CHECKING:
     from knot.graph.access import AccessScope
 
 
 type _Collection = tuple[Envelope, list[Package], dict[str, float]]
-type _Edge = tuple[str, Record, str, Record]
 
 
 def _candidate_order(candidate: Candidate) -> tuple[bool, bool, float, int, str]:
@@ -79,6 +76,34 @@ def _requested_support(record: Record, terms: set[str]) -> bool:
         terms & {'support', 'supports', 'demonstrate', 'demonstrates'}
         and record['predicate'] in {VOCAB + 'supports', VOCAB + 'demonstrates'}
     )
+
+
+def _score_record(record: Record, scorer: _Question, labels: Labels) -> Score:
+    names = [record[end]['label'] for end in ('subject', 'object')]
+    if scorer.subjects:
+        names.extend(
+            name
+            for end in ('subject', 'object')
+            for name in sorted(labels.get(record[end]['id'], []))
+        )
+    return scorer.score(
+        ' '.join(e['quote'] for e in record['evidence']),
+        labels=' '.join(names),
+        predicate=record['predicate'],
+    )
+
+
+def _verified_step(aid: str, store: Store, evidence: EvidenceReader, result: Envelope) -> bool:
+    try:
+        eids = values(store, aid, DERIVED)
+        if not eids:
+            raise ValueError('MissingEvidence')
+        for eid in sorted(eids, key=lambda value: value.value):
+            evidence.citation(eid.value)
+    except (ValueError, UnicodeError) as error:
+        _failure(result, error)
+        return False
+    return True
 
 
 def _direct_candidates(
@@ -113,14 +138,7 @@ def _direct_candidates(
     candidates: list[Candidate] = []
     for record in ranked[:cap]:
         aid = record['id']
-        try:
-            eids = values(store, aid, DERIVED)
-            if not eids:
-                raise ValueError('MissingEvidence')
-            for eid in sorted(eids, key=lambda value: value.value):
-                evidence.citation(eid.value)
-        except (ValueError, UnicodeError) as error:
-            _failure(result, error)
+        if not _verified_step(aid, store, evidence, result):
             continue
         candidates.append(
             {
@@ -132,20 +150,10 @@ def _direct_candidates(
     return candidates
 
 
-def _graph_candidates(
-    seed: str,
-    adjacency: dict[str, list[_Edge]],
-    scores: dict[str, Score],
-    types: dict[str, set[str]],
-    evidence: EvidenceReader,
-    store: Store,
-    policy: Policy,
-    cap: int,
-    result: Envelope,
-) -> list[Candidate]:
-    def hub(entity: str) -> bool:
-        return bool(types[entity] & GENERIC)
-
+def _lookahead(
+    index: GraphIndex, scores: dict[str, Score], policy: Policy
+) -> list[dict[str, float]]:
+    adjacency = index.adjacency
     # Bounded dynamic lookahead over the already eligible index. Generic nodes
     # never propagate routing scores; actual expansion still verifies every hop.
     lookahead: list[dict[str, float]] = [{entity: 0 for entity in adjacency}]
@@ -155,19 +163,35 @@ def _graph_candidates(
             {
                 entity: max(
                     (
-                        previous.get(edge[3]['id'], 0)
-                        if edge[1]['predicate'] == VOCAB + 'relatedTo'
-                        else scores[edge[0]]['score']
+                        previous.get(edge.endpoint['id'], 0)
+                        if edge.record['predicate'] == VOCAB + 'relatedTo'
+                        else scores[edge.assertion]['score']
                         for edge in edges
                     ),
                     default=0,
                 )
                 for entity, edges in adjacency.items()
-                if not hub(entity)
+                if not index.types[entity] & GENERIC
             }
         )
 
-    def priority(edge: _Edge, remaining: int) -> tuple[float, float, str, str]:
+    return lookahead
+
+
+def _graph_candidates(
+    seed: str,
+    index: GraphIndex,
+    scores: dict[str, Score],
+    evidence: EvidenceReader,
+    store: Store,
+    policy: Policy,
+    cap: int,
+    result: Envelope,
+) -> list[Candidate]:
+    adjacency = index.adjacency
+    lookahead = _lookahead(index, scores, policy)
+
+    def priority(edge: Edge, remaining: int) -> tuple[float, float, str, str]:
         aid, record, direction, endpoint = edge
         ahead = lookahead[min(remaining, len(lookahead) - 1)].get(endpoint['id'], 0)
         score = ahead if record['predicate'] == VOCAB + 'relatedTo' else scores[aid]['score']
@@ -181,7 +205,8 @@ def _graph_candidates(
             _omit(result, 'expanded', len(queue))
             break
         depth, _, entity, path = heapq.heappop(queue)
-        if hub(entity) and entity != seed:
+        is_hub = bool(index.types[entity] & GENERIC)
+        if is_hub and entity != seed:
             result['omissions']['hubs'] += 1
             result['omissions']['further_unknown'] = True
             continue
@@ -189,29 +214,20 @@ def _graph_candidates(
         used = {s['assertion'] for s in path}
         remaining = max(0, policy.max_depth - depth - 1)
         edges = sorted(
-            (e for e in adjacency[entity] if e[0] not in used),
+            (e for e in adjacency[entity] if e.assertion not in used),
             key=lambda edge: priority(edge, remaining),
         )
-        if len(edges) > policy.hub_degree and not hub(entity):
+        if len(edges) > policy.hub_degree and not is_hub:
             relevant = [edge for edge in edges if priority(edge, remaining)[0] < 0]
             if len(relevant) < len(edges):
                 _omit(result, 'unranked_hub_edges', len(edges) - len(relevant))
             edges = relevant
-        degree = (
-            min(policy.max_degree, policy.seed_hub_degree) if hub(entity) else policy.max_degree
-        )
+        degree = min(policy.max_degree, policy.seed_hub_degree) if is_hub else policy.max_degree
         if len(edges) > degree:
             _omit(result, 'degree', len(edges) - degree)
         for edge in edges[:degree]:
             aid, record, direction, endpoint = edge
-            try:
-                eids = values(store, aid, DERIVED)
-                if not eids:
-                    raise ValueError('MissingEvidence')
-                for eid in sorted(eids, key=lambda value: value.value):
-                    evidence.citation(eid.value)
-            except (ValueError, UnicodeError) as error:
-                _failure(result, error)
+            if not _verified_step(aid, store, evidence, result):
                 continue
             new_path = path + [{'assertion': aid, 'direction': direction}]
             if scores[aid]['score'] > 0 and record['predicate'] != VOCAB + 'relatedTo':
@@ -223,7 +239,7 @@ def _graph_candidates(
                 )
             if endpoint.get('literal'):
                 continue
-            further = [e for e in adjacency[endpoint['id']] if e[0] not in used | {aid}]
+            further = [e for e in adjacency[endpoint['id']] if e.assertion not in used | {aid}]
             if not further:
                 continue
             if len(new_path) >= policy.max_depth:
@@ -532,56 +548,10 @@ def _retrieve_ranked(
         constrain_subject=seed is None and not definition_order,
     )
     evidence = reader or EvidenceReader(root, store, max_revisions=limits.max_source_revisions)
-    types: defaultdict[str, set[str]] = defaultdict(set)
-    adjacency: defaultdict[str, list[_Edge]] = defaultdict(list)
-    outgoing = list(policy.outgoing) + (list(FRAMEWORK) if policy.include_frameworks else [])
-    incoming = list(policy.incoming)
-    scores = {}
-
-    def record_labels(record: Record) -> str:
-        names = [record[end]['label'] for end in ('subject', 'object')]
-        if scorer.subjects:
-            names.extend(
-                name
-                for end in ('subject', 'object')
-                for name in sorted(labels.get(record[end]['id'], []))
-            )
-        return ' '.join(names)
-
-    eligible = [
-        record
-        for record in records
-        if not (
-            (record['framework'] and not policy.include_frameworks)
-            or (policy.accepted_only and record['status'] != 'Accepted')
-        )
-    ]
-    scorer.fit(' '.join(e['quote'] for e in record['evidence']) for record in eligible)
-    for record in records:
-        for end in ('subject', 'object'):
-            entity = record[end]
-            if not entity.get('literal'):
-                types[entity['id']].update(entity['types'])
-                types[entity['id']].update(
-                    local_name(t.value) for t in values(store, entity['id'], RDF_TYPE)
-                )
-        if (record['framework'] and not policy.include_frameworks) or (
-            policy.accepted_only and record['status'] != 'Accepted'
-        ):
-            continue
-        aid = record['id']
-        scores[aid] = scorer.score(
-            ' '.join(e['quote'] for e in record['evidence']),
-            labels=record_labels(record),
-            predicate=record['predicate'],
-        )
-        for direction, predicates, start, end in [
-            ('outgoing', outgoing, 'subject', 'object'),
-            ('incoming', incoming, 'object', 'subject'),
-        ]:
-            if not record[start].get('literal') and record['predicate'] in map(_iri, predicates):
-                adjacency[record[start]['id']].append((aid, record, direction, record[end]))
-    result = _envelope(seed, policy, outgoing, incoming)
+    index = index_graph(store, records, policy)
+    scorer.fit(' '.join(e['quote'] for e in record['evidence']) for record in index.records)
+    scores = {record['id']: _score_record(record, scorer, labels) for record in index.records}
+    result = _envelope(seed, policy, index.outgoing, index.incoming)
     result.update(
         {
             'question': question,
@@ -617,15 +587,13 @@ def _retrieve_ranked(
         raise ValueError('Budget too small for a valid question response envelope')
     graph_cap = limits.max_candidates if mode == 'graph' else max(1, limits.max_candidates // 2)
     graph = (
-        _graph_candidates(
-            seed, adjacency, scores, types, evidence, store, policy, graph_cap, result
-        )
+        _graph_candidates(seed, index, scores, evidence, store, policy, graph_cap, result)
         if mode != 'text' and seed is not None
         else []
     )
     if seed is None and mode == 'hybrid' and not definition_order:
         graph = _direct_candidates(
-            eligible, scores, scorer, evidence, store, policy, graph_cap, result
+            index.records, scores, scorer, evidence, store, policy, graph_cap, result
         )
     text = (
         _text_candidates(
@@ -647,14 +615,10 @@ def _retrieve_ranked(
     if seed is None and graph:
         # Text scoring fits its verified section corpus. Rescore direct claims with
         # those same weights; preserve focused text relevance instead of rank fusion.
-        by_id = {record['id']: record for record in eligible}
+        by_id = {record['id']: record for record in index.records}
         for candidate in graph:
             record = by_id[candidate['path'][0]['assertion']]
-            candidate['ranking'] = scorer.score(
-                ' '.join(e['quote'] for e in record['evidence']),
-                labels=record_labels(record),
-                predicate=record['predicate'],
-            )
+            candidate['ranking'] = _score_record(record, scorer, labels)
             # A question explicitly seeking support should see matching recorded
             # support before general topic passages. This is relevance, not acceptance.
             candidate['ranking']['direct_relation_match'] = _requested_support(record, scorer.terms)
@@ -663,7 +627,9 @@ def _retrieve_ranked(
         if mode == 'hybrid' and seed is not None
         else sorted(graph + text, key=_candidate_order)
     )
-    packages = _packages(result, candidates, records, store, original, labels, types, evidence)
+    packages = _packages(
+        result, candidates, records, store, original, labels, index.types, evidence
+    )
     if scorer.subjects:
         # Assemble required qualifications first, including context without the name.
         packages = [
