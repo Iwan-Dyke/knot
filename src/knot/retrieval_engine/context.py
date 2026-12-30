@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-from knot.curating.entity_labels import apply_entity_labels
+from knot.curating.entity_labels import apply_entity_labels, resolve_labels
 from knot.graph.assertions import GraphInputs
 from knot.graph.knowledge import Labels as Labels
 from knot.graph.knowledge import Prepared as Prepared
@@ -41,7 +41,7 @@ def lookup(
         from knot.graph.note_sources import add_note_sources
 
         add_note_sources(root, store, store, labels)
-        _, labels = apply_entity_labels(root, store, [], labels)
+        labels = resolve_labels(root, store, labels).aliases
     else:
         _, _, _, labels = _prepare(root, scope=scope)
     folded = text.casefold().strip()

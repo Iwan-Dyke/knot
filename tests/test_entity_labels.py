@@ -8,6 +8,7 @@ import pytest
 from retrieval_fixture import CLAIM, ROUTE, SOURCE_WORK, WORK, make_fixture
 
 from knot.access import AccessScope
+from knot.curating.entity_labels import resolve_labels
 from knot.entity_labels import apply_entity_labels
 from knot.rdf import DERIVED, VOCAB, one
 from knot.retrieval import Policy, _prepare, lookup, retrieve
@@ -200,6 +201,20 @@ class TestEntityLabel:
         result = retrieve(self.root, WORK, Policy(max_chars=16000))
         assert result['entities'][WORK]['preferred_label'] == self.profile['preferred_label']
         assert 'Earlier recovery name' in result['entities'][WORK]['labels']
+
+    def test_accepted_source_alias_never_sets_the_canonical_display_preference(self):
+        self.profile['entity'] = SOURCE_WORK
+        self.write_profiles()
+        store, _, _, labels = self.prepared
+        names = resolve_labels(self.root, store, labels)
+        assert self.profile['preferred_label'] in names.aliases[WORK]
+        assert WORK not in names.preferred
+
+        with patch('knot.curating.entity_labels.validate_sources') as validate:
+            denied = resolve_labels(self.root, store, labels, scope=AccessScope())
+        validate.assert_not_called()
+        assert denied.aliases == labels
+        assert not denied.preferred
 
     def test_denied_accepted_source_profile_aliases_remain_hidden(self):
         self.profile['entity'] = SOURCE_WORK

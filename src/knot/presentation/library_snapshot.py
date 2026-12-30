@@ -16,7 +16,7 @@ from typing import NotRequired, TypedDict, cast
 
 from pyoxigraph import Literal, NamedNode, RdfFormat, Store
 
-from knot.curating.entity_labels import apply_entity_labels
+from knot.curating.entity_labels import resolve_labels
 from knot.curating.evidence_accounts import annotate_accounts
 from knot.evidence.reader import EvidenceReader
 from knot.evidence.revisions import Note, NoteRevision
@@ -306,25 +306,6 @@ def _query_types(store: Store, claims: list[Record]) -> dict[str, list[str]]:
     return {key: sorted(names) for key, names in types.items()}
 
 
-def _display_names(
-    root: Path, store: Store, records: list[Record], labels: Labels
-) -> tuple[list[Record], Labels, dict[str, str]]:
-    # Label overlays also apply to associated entities without active claims. Use
-    # the existing verifier rather than reading presentation profiles independently.
-    name_records = []
-    for entity_id, names in labels.items():
-        if names:
-            endpoint = {'id': entity_id, 'label': min(names)}
-            name_records.append({'subject': endpoint, 'object': dict(endpoint)})
-    displayed, labels = apply_entity_labels(root, store, records + name_records, labels)
-    preferred = {
-        r['subject']['id']: r['subject']['label']
-        for r in displayed[len(records) :]
-        if 'original_label' in r['subject']
-    }
-    return displayed[: len(records)], labels, preferred
-
-
 @dataclass
 class _RecordIndex:
     """Build navigation and claims against the same verified sources and identity view."""
@@ -538,11 +519,12 @@ def build_snapshot(
     query_types = _query_types(store, records)
     labels = record_labels(store, records)
     add_note_sources(root, store, history_store if chain else store, labels, verified_heads=heads)
-    records, labels, preferred = _display_names(root, store, records, labels)
-    records = annotate_accounts(root, store, records)
+    names = resolve_labels(root, store, labels)
+    preferred = {key: value for key, value in names.preferred.items() if labels.get(key)}
+    records = annotate_accounts(root, store, names.display(records))
     reader = EvidenceReader(root, store)
     index = _SourceIndex(previous_bodies, render_html)
-    library = _RecordIndex(bindings, labels, preferred)
+    library = _RecordIndex(bindings, names.aliases, preferred)
     library.add_notes(reader, index, histories)
     library.add_claims(reader, index, records)
     library.add_typed_entities(store)

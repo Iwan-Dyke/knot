@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from pyoxigraph import Literal, NamedNode
 
-from knot.curating.entity_labels import apply_entity_labels
+from knot.curating.entity_labels import resolve_labels
 from knot.curating.names import CONTEXT_NAME as CONTEXT_NAME
 from knot.curating.names import GENERIC_NAMES, name_issues, normalise_name
 from knot.curating.names import NUMERIC_NAME as NUMERIC_NAME
@@ -36,11 +36,8 @@ class NameAudit:
     current: dict[str, str]
 
 
-def audit_semantics(
-    root: Path, graph: GraphAudit, quotes_by_assertion: SetsById, counts: Counts, report: Reporter
-) -> NameAudit:
-    store, labels, types = graph.store, graph.labels, graph.types
-    active_triples, endpoint_labels = graph.active_triples, graph.endpoint_labels
+def _audit_bindings(graph: GraphAudit, report: Reporter) -> dict[str, str]:
+    store = graph.store
     bindings = {}
     try:
         bindings = {a.value: b.value for a, b in identity_bindings(store).items()}
@@ -61,6 +58,15 @@ def audit_semantics(
                 'Multiple accepted identity records target this source; inspect without merging',
                 bindings=sorted(records),
             )
+    return bindings
+
+
+def audit_semantics(
+    root: Path, graph: GraphAudit, quotes_by_assertion: SetsById, counts: Counts, report: Reporter
+) -> NameAudit:
+    store, labels, types = graph.store, graph.labels, graph.types
+    active_triples, endpoint_labels = graph.active_triples, graph.endpoint_labels
+    bindings = _audit_bindings(graph, report)
     canonical_labels: SetsById = defaultdict(set)
     canonical_types: SetsById = defaultdict(set)
     for entity, names in labels.items():
@@ -112,15 +118,13 @@ def audit_semantics(
     # projection and verified preferred name take precedence over historical aliases.
     for entity, label in reversed(endpoint_labels):
         current_labels[bindings.get(entity, entity)] = label
-    display_records = [
-        {'subject': {'id': entity, 'label': label}, 'object': {'id': entity, 'label': label}}
-        for entity, label in sorted(current_labels.items())
-    ]
     try:
-        display_records, canonical_labels = apply_entity_labels(
-            root, store, display_records, canonical_labels
-        )
-        current_labels = {r['subject']['id']: r['subject']['label'] for r in display_records}
+        names = resolve_labels(root, store, canonical_labels)
+        canonical_labels = names.aliases
+        current_labels = {
+            entity: names.preferred.get(entity, label)
+            for entity, label in sorted(current_labels.items())
+        }
         if profile_path.exists():
             for profile in json.loads(profile_path.read_text())['profiles']:
                 if bindings.get(profile['entity'], profile['entity']) not in canonical_labels:
@@ -135,24 +139,7 @@ def audit_semantics(
     return NameAudit(bindings, canonical_labels, canonical_types, current_labels)
 
 
-def audit_names(
-    graph: GraphAudit, notes: list[Note], names: NameAudit, counts: Counts, report: Reporter
-) -> None:
-    bindings, canonical_labels = names.bindings, names.labels
-    canonical_types, current_labels = names.types, names.current
-    # The raw TriG audit deliberately excludes the disposable native-note
-    # projection. Current, verified note declarations are nevertheless valid
-    # entity types for diagnostics. Do not use historical/withdrawn declarations
-    # or invent an RDF assertion or identity binding to fill the gap.
-    for saved in notes:
-        for declared in (saved.get('navigation') or {}).get('declarations', []):
-            entity = bindings.get(declared['id'], declared['id'])
-            canonical_types[entity].add(VOCAB + declared['type'])
-            if declares_task(saved, declared):
-                canonical_types[entity].add(VOCAB + 'Task')
-            canonical_labels.setdefault(entity, set()).add(declared['label'])
-            current_labels.setdefault(entity, declared['label'])
-    endpoints, literal_counts = graph.endpoints, graph.literal_counts
+def _audit_aliases(canonical_labels: SetsById, report: Reporter) -> None:
     collisions: SetsById = defaultdict(set)
     for entity, aliases in sorted(canonical_labels.items()):
         for label in sorted(aliases):
@@ -176,6 +163,27 @@ def audit_names(
                 'Shared current or historical names are search collisions, not identity equivalence',
                 entities=sorted(entities),
             )
+
+
+def audit_names(
+    graph: GraphAudit, notes: list[Note], names: NameAudit, counts: Counts, report: Reporter
+) -> None:
+    bindings, canonical_labels = names.bindings, names.labels
+    canonical_types, current_labels = names.types, names.current
+    # The raw TriG audit deliberately excludes the disposable native-note
+    # projection. Current, verified note declarations are nevertheless valid
+    # entity types for diagnostics. Do not use historical/withdrawn declarations
+    # or invent an RDF assertion or identity binding to fill the gap.
+    for saved in notes:
+        for declared in (saved.get('navigation') or {}).get('declarations', []):
+            entity = bindings.get(declared['id'], declared['id'])
+            canonical_types[entity].add(VOCAB + declared['type'])
+            if declares_task(saved, declared):
+                canonical_types[entity].add(VOCAB + 'Task')
+            canonical_labels.setdefault(entity, set()).add(declared['label'])
+            current_labels.setdefault(entity, declared['label'])
+    endpoints, literal_counts = graph.endpoints, graph.literal_counts
+    _audit_aliases(canonical_labels, report)
     entity_types = {VOCAB + kind for kind in TYPES - {'Entity'}} | {
         VOCAB + 'Competency',
         VOCAB + 'MasteryCriterion',

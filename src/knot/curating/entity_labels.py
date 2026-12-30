@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -34,21 +35,46 @@ def _profile(value: dict[str, Any]) -> None:
         raise ValueError('Entity label profiles require source provenance')
 
 
-def apply_entity_labels(
+@dataclass(frozen=True)
+class EntityLabels:
+    """Searchable names by canonical ID and direct preferences by original profile ID."""
+
+    aliases: dict[str, set[str]]
+    preferred: dict[str, str]
+
+    def display(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not self.preferred:
+            return records
+        displayed = []
+        for record in records:
+            changed = dict(record)
+            for end in ('subject', 'object'):
+                entity = record[end]
+                preferred = self.preferred.get(entity['id'])
+                if preferred is not None and not entity.get('literal'):
+                    changed[end] = {
+                        **entity,
+                        'original_label': entity.get('original_label', entity['label']),
+                        'label': preferred,
+                    }
+            displayed.append(changed)
+        return displayed
+
+
+def resolve_labels(
     root: str | Path,
     store: Store,
-    records: list[dict[str, Any]],
     labels: dict[str, set[str]],
     *,
     scope: AccessScope | None = None,
-) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
-    """Copy display fields after access filtering; never infer or mutate identities."""
+) -> EntityLabels:
+    """Verify profiles once for the visible records, including entities without claims."""
     from knot.evidence.reader import EvidenceReader
     from knot.graph.assertions import identity_bindings
 
     path = managed_path(root, 'curation/entity-labels.json')
     if not path.exists():
-        return records, labels
+        return EntityLabels(labels, {})
     data = json.loads(path.read_text(encoding='utf-8'))
     if (
         not isinstance(data, dict)
@@ -93,7 +119,7 @@ def apply_entity_labels(
         validate_sources(root, profile['sources'], reader=reader)
         profiles[entity] = profile
     if not profiles:
-        return records, labels
+        return EntityLabels(labels, {})
     names = {entity: set(values) for entity, values in labels.items()}
     for entity, profile in profiles.items():
         # A confirmed source identity contributes searchable history, not a competing
@@ -101,17 +127,19 @@ def apply_entity_labels(
         names[bindings.get(entity, entity)].update(
             [profile['preferred_label'], *profile['aliases']]
         )
-    displayed = []
-    for record in records:
-        changed = dict(record)
-        for end in ('subject', 'object'):
-            entity = record[end]
-            profile = profiles.get(entity['id'])
-            if profile is not None and not entity.get('literal'):
-                changed[end] = {
-                    **entity,
-                    'original_label': entity.get('original_label', entity['label']),
-                    'label': profile['preferred_label'],
-                }
-        displayed.append(changed)
-    return displayed, names
+    return EntityLabels(
+        names, {key: profile['preferred_label'] for key, profile in profiles.items()}
+    )
+
+
+def apply_entity_labels(
+    root: str | Path,
+    store: Store,
+    records: list[dict[str, Any]],
+    labels: dict[str, set[str]],
+    *,
+    scope: AccessScope | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
+    """Copy display fields after access filtering; never infer or mutate identities."""
+    resolved = resolve_labels(root, store, labels, scope=scope)
+    return resolved.display(records), resolved.aliases
