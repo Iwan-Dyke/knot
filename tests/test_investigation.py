@@ -403,6 +403,24 @@ class TestInvestigation:
             assert client.calls == []
 
     @pytest.mark.asyncio
+    async def test_catalogue_timeout_closes_research_before_first_decision(self):
+        class UnavailableCatalogue(RecordingClient):
+            async def list_tools(self):
+                raise TimeoutError
+
+        model = ScriptedModel(tool(seed=self.note['note']))
+        async with Client(self.server(), cache=None) as client:
+            recording = UnavailableCatalogue(client)
+            result = await Investigation(recording, model).run(self.question)
+
+        assert result['research_stop_reason'] == 'research_time_reserve'
+        assert result['stop_reason'] == 'invalid_finalisation_action'
+        assert result['usage']['research_decisions'] == 0
+        assert result['usage']['finalisation_decisions'] == 1
+        assert model.requests[0]['tools'] == []
+        assert recording.calls == []
+
+    @pytest.mark.asyncio
     async def test_research_time_reserve_and_final_hard_deadline(self):
         requests = []
 

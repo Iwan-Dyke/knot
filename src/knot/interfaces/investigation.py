@@ -221,6 +221,99 @@ class Investigation:
             'tool_result', call=self._active['usage']['calls'], tool_error=bool(result.is_error)
         )
 
+    async def _read_tools(self) -> list[dict[str, Any]]:
+        if self._remaining(research=True) <= 0:
+            return []
+        try:
+            catalogue = await asyncio.wait_for(
+                self._client.list_tools(), self._remaining(research=True)
+            )
+            tools = [t.model_dump(mode='json') for t in catalogue.tools if t.name in READ_TOOLS]
+            self._available = {t['name'] for t in tools}
+            return tools
+        except TimeoutError:
+            self._close('research_time_reserve')
+            return []
+
+    def _reserve_decision(self) -> None:
+        """Keep one final decision inside both the clock and the decision budget."""
+        usage = self._active['usage']
+        decisions = usage['research_decisions'] + usage['finalisation_decisions']
+        if self._remaining() <= 0 or decisions >= self._limits.decisions:
+            self._complete(
+                'unable',
+                'overall_deadline' if self._remaining() <= 0 else 'decision_budget',
+            )
+            return
+        if self._active['phase'] == 'research_open':
+            if decisions >= self._limits.decisions - 1:
+                self._close('decision_reserve')
+            elif self._remaining(research=True) <= 0:
+                self._close('research_time_reserve')
+        if self._active['phase'] == 'research_closed':
+            self._event('transition', previous='research_closed', phase='finalisation')
+            self._active['phase'] = 'finalisation'
+        final = self._active['phase'] == 'finalisation'
+        field = 'finalisation_decisions' if final else 'research_decisions'
+        usage[field] += 1
+
+    async def _step(self, tools: list[dict[str, Any]]) -> None:
+        self._reserve_decision()
+        if self._active['phase'] == 'complete':
+            return
+        final = self._active['phase'] == 'finalisation'
+        try:
+            action = await asyncio.wait_for(
+                self._decide(self._request(tools)), self._remaining(research=not final)
+            )
+        except TimeoutError:
+            if final:
+                self._complete(
+                    'unable',
+                    'overall_deadline' if self._remaining() <= 0 else 'model_timeout',
+                )
+            elif self._remaining(research=True) > 0:
+                self._complete('unable', 'model_timeout')
+            else:
+                self._close('research_time_reserve')
+            return
+        # Cooperative cancellation may be delayed; never deliver late output.
+        if self._remaining() <= 0:
+            self._complete('unable', 'overall_deadline')
+            return
+        await self._apply_action(action, final=final)
+
+    async def _apply_action(self, action: _Action, *, final: bool) -> None:
+        if not isinstance(action, dict):
+            raise ValueError('Invalid action')
+        self._event('decision', phase=self._active['phase'], action=copy.deepcopy(action))
+        if 'gaps' in action:
+            if not isinstance(action['gaps'], list) or not all(
+                isinstance(g, str) for g in action['gaps']
+            ):
+                raise ValueError('Invalid gaps')
+            self._active['gaps'] = copy.deepcopy(action['gaps'])
+        kind = action.get('kind')
+        if final and kind not in ('answer', 'stop'):
+            self._complete('unable', 'invalid_finalisation_action')
+        elif kind == 'tool':
+            await self._retrieve(action)
+        elif kind == 'answer':
+            if (
+                not isinstance(action.get('answer'), str)
+                or not action['answer'].strip()
+                or action.get('outcome') not in ('answer', 'partial', 'abstention')
+            ):
+                raise ValueError('Invalid answer')
+            self._active.update(answer=action['answer'], outcome=action['outcome'])
+            self._complete('answered', 'client_answer')
+        elif kind == 'close':
+            self._close(str(action.get('reason', 'client_closed_research')))
+        elif kind == 'stop':
+            self._complete('unable', 'client_unable')
+        else:
+            raise ValueError('Invalid action')
+
     async def run(self, question: str) -> _Session:
         """Execute exploratory research; errors return explicit inability and cached state."""
         if self._state is not None:
@@ -252,87 +345,10 @@ class Investigation:
             },
         }
         self._available: set[str] = set()
-        tools = []
         try:
-            if self._remaining(research=True) > 0:
-                try:
-                    catalogue = await asyncio.wait_for(
-                        self._client.list_tools(), self._remaining(research=True)
-                    )
-                    tools = [
-                        t.model_dump(mode='json') for t in catalogue.tools if t.name in READ_TOOLS
-                    ]
-                    self._available = {t['name'] for t in tools}
-                except TimeoutError:
-                    self._close('research_time_reserve')
+            tools = await self._read_tools()
             while self._state['phase'] != 'complete':
-                usage = self._state['usage']
-                decisions = usage['research_decisions'] + usage['finalisation_decisions']
-                if self._remaining() <= 0 or decisions >= self._limits.decisions:
-                    self._complete(
-                        'unable',
-                        'overall_deadline' if self._remaining() <= 0 else 'decision_budget',
-                    )
-                    break
-                if self._state['phase'] == 'research_open':
-                    if decisions >= self._limits.decisions - 1:
-                        self._close('decision_reserve')
-                    elif self._remaining(research=True) <= 0:
-                        self._close('research_time_reserve')
-                if self._state['phase'] == 'research_closed':
-                    self._event('transition', previous='research_closed', phase='finalisation')
-                    self._state['phase'] = 'finalisation'
-                final = self._state['phase'] == 'finalisation'
-                field = 'finalisation_decisions' if final else 'research_decisions'
-                usage[field] += 1
-                try:
-                    action = await asyncio.wait_for(
-                        self._decide(self._request(tools)), self._remaining(research=not final)
-                    )
-                except TimeoutError:
-                    if final:
-                        self._complete(
-                            'unable',
-                            'overall_deadline' if self._remaining() <= 0 else 'model_timeout',
-                        )
-                    elif self._remaining(research=True) > 0:
-                        self._complete('unable', 'model_timeout')
-                    else:
-                        self._close('research_time_reserve')
-                    continue
-                # Cooperative cancellation may be delayed; never deliver late output.
-                if self._remaining() <= 0:
-                    self._complete('unable', 'overall_deadline')
-                    break
-                if not isinstance(action, dict):
-                    raise ValueError('Invalid action')
-                self._event('decision', phase=self._state['phase'], action=copy.deepcopy(action))
-                if 'gaps' in action:
-                    if not isinstance(action['gaps'], list) or not all(
-                        isinstance(g, str) for g in action['gaps']
-                    ):
-                        raise ValueError('Invalid gaps')
-                    self._state['gaps'] = copy.deepcopy(action['gaps'])
-                kind = action.get('kind')
-                if final and kind not in ('answer', 'stop'):
-                    self._complete('unable', 'invalid_finalisation_action')
-                elif kind == 'tool':
-                    await self._retrieve(action)
-                elif kind == 'answer':
-                    if (
-                        not isinstance(action.get('answer'), str)
-                        or not action['answer'].strip()
-                        or action.get('outcome') not in ('answer', 'partial', 'abstention')
-                    ):
-                        raise ValueError('Invalid answer')
-                    self._state.update(answer=action['answer'], outcome=action['outcome'])
-                    self._complete('answered', 'client_answer')
-                elif kind == 'close':
-                    self._close(str(action.get('reason', 'client_closed_research')))
-                elif kind == 'stop':
-                    self._complete('unable', 'client_unable')
-                else:
-                    raise ValueError('Invalid action')
+                await self._step(tools)
         except asyncio.CancelledError:
             self._complete('unable', 'cancelled')
             raise
