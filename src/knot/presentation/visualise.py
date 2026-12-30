@@ -352,6 +352,54 @@ def write_view(
     path.write_text(html, encoding='utf-8')
 
 
+def _claim_record(store: Store, record: Record) -> Record:
+    """Collect the legacy focus fields before attaching the full inspector payload."""
+    claim: Record = {
+        'subject': record['subject']['label'],
+        'object': record['object']['label'],
+        'quote': '\n\n'.join(e['quote'] for e in record['evidence']),
+        'snapshot': '\n'.join(e['snapshot'] for e in record['evidence']),
+        'rationale': record['rationale'],
+        'kind': record['kind'],
+        'themes': '; '.join(
+            t['label']
+            + ' ['
+            + t['status']
+            + ('; ' + t['reviewer'] + ' / ' + t['reviewer_kind'] if t.get('reviewer') else '')
+            + ']'
+            for t in record['themes']
+        ),
+        'kind_type_review': record['classification']['status']
+        + ': '
+        + record['classification']['rationale'],
+    }
+    for end in ('subject', 'object'):
+        if 'original_label' in record[end]:
+            claim['original_' + end] = record[end]['original_label']
+    claim.update(
+        id=record['id'],
+        source=record['subject']['id'],
+        target='literal:' + record['id'] if record['object']['literal'] else record['object']['id'],
+        relation=local_name(record['predicate']),
+        status=record['status'],
+        origin=record['origin'],
+    )
+    if not record['object']['literal'] and (label := relationship_label(store, record['id'])):
+        claim['relationship_label'] = label
+    if record['object']['literal']:
+        term = cast(
+            Literal,
+            next(store.quads_for_pattern(None, None, None, NamedNode(record['id']))).object,
+        )
+        claim.update(
+            literal=True,
+            literal_value=term.value,
+            object_datatype=term.datatype.value,
+            object_language=term.language,
+        )
+    return claim
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog='knot export --legacy', description=__doc__)
     group = parser.add_mutually_exclusive_group()
@@ -412,51 +460,7 @@ def main(argv: list[str] | None = None) -> None:
     for record in records:
         if args.frameworks and not record['framework']:
             continue
-        claim = {
-            'subject': record['subject']['label'],
-            'object': record['object']['label'],
-            'quote': '\n\n'.join(e['quote'] for e in record['evidence']),
-            'snapshot': '\n'.join(e['snapshot'] for e in record['evidence']),
-            'rationale': record['rationale'],
-            'kind': record['kind'],
-            'themes': '; '.join(
-                t['label']
-                + ' ['
-                + t['status']
-                + ('; ' + t['reviewer'] + ' / ' + t['reviewer_kind'] if t.get('reviewer') else '')
-                + ']'
-                for t in record['themes']
-            ),
-            'kind_type_review': record['classification']['status']
-            + ': '
-            + record['classification']['rationale'],
-        }
-        for end in ('subject', 'object'):
-            if 'original_label' in record[end]:
-                claim['original_' + end] = record[end]['original_label']
-        claim.update(
-            id=record['id'],
-            source=record['subject']['id'],
-            target='literal:' + record['id']
-            if record['object']['literal']
-            else record['object']['id'],
-            relation=local_name(record['predicate']),
-            status=record['status'],
-            origin=record['origin'],
-        )
-        if not record['object']['literal'] and (label := relationship_label(store, record['id'])):
-            claim['relationship_label'] = label
-        if record['object']['literal']:
-            term = cast(
-                Literal,
-                next(store.quads_for_pattern(None, None, None, NamedNode(record['id']))).object,
-            )
-            claim.update(
-                literal=True,
-                literal_value=term.value,
-                object_datatype=term.datatype.value,
-                object_language=term.language,
-            )
+        claim = _claim_record(store, record)
         if args.accepted_only and claim['status'] != 'Accepted':
             continue
         names = set(labels.get(record['subject']['id'], []))
