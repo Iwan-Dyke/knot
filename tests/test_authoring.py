@@ -84,7 +84,7 @@ class TestAuthoring:
 
     def test_publication_is_resumable_without_duplicate_note_or_assertion(self):
         path = self.draft()
-        with patch('knot.authoring.publish_candidate', side_effect=OSError('Interrupted')):
+        with patch('knot.writing.drafts.publish_candidate', side_effect=OSError('Interrupted')):
             with pytest.raises(OSError, match='Interrupted'):
                 publish_draft(self.root, path)
         assert len(list_notes(self.root)) == 1

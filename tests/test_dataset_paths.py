@@ -269,7 +269,7 @@ class TestDatasetPath:
         (self.root / 'drafts').symlink_to(self.outside, target_is_directory=True)
         with pytest.raises(ValueError, match='Unsafe'):
             choose_draft(self.root)
-        with patch('knot.interfaces.authoring_cli._wizard', return_value='Synthetic capture'):
+        with patch('knot.writing.console.wizard', return_value='Synthetic capture'):
             with pytest.raises(ValueError, match='Unsafe'):
                 run_workflow(self.root, {})
         assert list(self.outside.iterdir()) == []

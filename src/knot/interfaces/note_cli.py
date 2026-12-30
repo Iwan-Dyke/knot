@@ -11,9 +11,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from knot.interfaces.console import _wizard
 from knot.shared.datasets import cli_data_root
 from knot.shared.vocabulary import KINDS
+from knot.writing import console
 from knot.writing.notes import Note, create_note, list_notes, note_history, read_note, save_note
 
 
@@ -103,7 +103,7 @@ def _serve_mcp(args: argparse.Namespace) -> None:
 
 
 def _agent_task(args: argparse.Namespace) -> None:
-    from knot.writing.authoring import agent_task
+    from knot.writing.drafts import agent_task
 
     print(agent_task(args.data_root, args.note, revision=args.revision), end='')
 
@@ -141,7 +141,7 @@ def _write(args: argparse.Namespace) -> Note | dict[str, Any]:
         return run_workflow(args.data_root, metadata)
     body: str | bytes
     if args.file is None:
-        body = _wizard(metadata)
+        body = console.wizard(metadata)
     elif args.file == '-':
         body = sys.stdin.buffer.read()
     else:
