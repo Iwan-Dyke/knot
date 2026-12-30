@@ -32,33 +32,44 @@ All implementation paths are under `src/knot/`.
 
 | Package | Responsibility |
 | --- | --- |
-| `writing/` | Dataset setup, note revisions, draft validation/publication, navigation, source projection and Git sync |
-| `curating/` | Source pins, candidate validation/publication, preferred labels and evidence accounts |
-| `reviewing/` | Assertion review events and replay, imported entity decisions and their history |
+| `writing/` | Dataset setup, note publication, draft validation, interactive workflows, navigation and Git sync |
+| `curating/` | Owner source resolution, candidate validation and publication, preferred labels and evidence accounts |
+| `reviewing/` | Assertion decisions and event publication, imported entity decisions and recovery |
 | `ingestion/` | Archive inventory, conversion and framework extraction |
-| `graph/` | RDF vocabulary/helpers, query loading, organisation and theme review |
-| `evidence/` | Verified source bytes, exact locators, revision budgets and transitive source pins |
+| `graph/` | Graph loading, review replay, revision grants, note projections, organisation and theme review |
+| `evidence/` | Note schemas and verified histories, exact source bytes and locators, revision budgets and transitive source pins |
 | `retrieval_engine/` | Retrieval coordination, graph/text search, discovery, selection and response budgets |
 | `evaluation/` | Typed coverage rule, scoped views, input manifests, deterministic receipts and CLI |
-| `interfaces/` | CLI adapters, terminal authoring/curation workflows, MCP and source access grants |
+| `interfaces/` | CLI dispatch, MCP adapters, owner-local app, text and task clients |
 | `interfaces/text_client.py` and `presentation/text_client.js` | [Versioned owner contract](reference/python-api.md#owner-local-text-clients) for other applications |
 | `presentation/` | Verified offline snapshots, Library, Graph, Questions, Review, Idle and the legacy viewer |
 | `diagnostics/` | Integrity/quality diagnostics and benchmark interfaces |
-| `shared/` | Dataset/configuration resolution, publication locks, generation checks, hashing, atomic JSON writes, text extraction and vocabulary values |
+| `shared/` | Dataset configuration, publication locks, generation checks, file operations, text extraction, RDF terms and vocabulary |
 | `_compat/` | Historical import and module-command aliases |
 
-New internal code imports the canonical feature package. `_compat/` preserves
-older public paths such as `knot.notes`; it is not an internal dependency layer.
-Retrieval services coordinate engines; shared ranking, evidence and response code
-must not depend on the coordinator merely to reuse a helper. Review replay is
-separate from review writes. The architecture tests enforce selected boundaries.
+Internal imports use the owning feature package. Historical paths such as
+`knot.notes` still reach the same implementation. The
+[architecture tests](../tests/test_architecture.py) check for cycles between
+modules and between packages, including imports inside functions, type checks
+and the CLI dispatch table. See [ADR 0075](../design_decisions/0075-acyclic-package-dependencies.md).
 
-`graph/assertions.py` loads RDF and replays reviews without projecting native
-notes. Note validation uses this lower layer. `graph/query.py` composes the full
-owner view. The evidence reader works only with the supplied projection. It
-cannot fetch additional note heads or widen a grant. The owner curation adapter
-can add a specific revision before checking its pins. The old retrieval reader
-name remains an alias for existing callers.
+### Notes and evidence
+
+`evidence/revisions.py` checks immutable manifests, bodies and history. The
+registry determines which revisions were published. `writing/notes.py` owns
+the atomic registry update. If a competing note was published after navigation
+validation, the writer checks the caller's expected registry token first, then
+revalidates the navigation under lock before accepting a new declaration.
+
+`graph/assertions.py` loads RDF and replays reviews independently of notes.
+`graph/note_projection.py` builds current and historical note RDF.
+`graph/note_sources.py` separates searchable heads from revisions needed only
+to verify provenance. `graph/query.py` composes the full owner view.
+
+`graph/access.py` implements the existing `interfaces.access.AccessScope`
+contract. The evidence reader works with the supplied projection and cannot
+fetch additional heads or widen a grant. Only the owner curation adapter can
+add a named revision for checking its pins.
 
 Retrieval loads the assertion files and replays the predecessor chain once.
 It copies that history in memory, removes inactive triples from the copy and
@@ -71,12 +82,11 @@ whole request. The check never walks denied note histories or source trees.
 
 ### Workflow boundaries
 
-`interfaces/console.py` owns terminal prompts. `authoring_cli.py` and `curation_cli.py`
-coordinate interactive drafts through the existing writing and curation APIs.
-`writing/authoring.py` retains draft validation, warnings and resumable publication;
-`writing/curation_workflow.py` retains source selection data and provenance review
-text. Their historical interactive entry points are thin, lazy compatibility
-delegates. This boundary applies to these workflows, not every older CLI in KNOT.
+`writing/authoring.py` and `writing/curation_workflow.py` coordinate terminal
+workflows using `writing/console.py`. Non-interactive callers can use
+`writing/drafts.py` for validation, warnings and resumable publication, and
+`writing/source_choices.py` for source selection data and provenance review
+text. Existing imports under `interfaces/` still work.
 
 The note CLI dispatches parsed commands to functions. The guided workflow uses a
 small editor table while keeping publication, confirmation and recovery together.
@@ -87,19 +97,21 @@ MCP connection and a host-supplied async model callback. Its single-use in-memor
 state separates research open, research closed, finalisation and complete. It
 checks cumulative read budgets before dispatch and preserves complete MCP replies
 for one final synthesis decision within the original execution limits. The MCP
-server remains stateless; other hosts and direct calls bypass this coordinator.
+server remains stateless. Other hosts and direct calls bypass this coordinator.
+`interfaces/mcp_results.py` measures the same encoded tool results for both.
 Source verification stays with existing tools, and generated answers remain
 unverified exploratory output. See [usage and enforcement boundaries](investigation.md).
 
 `diagnostics/quality.py` coordinates the audit. `graph_audit.py` replays and
-counts one review chain and checks authoritative source registrations before
+counts review events and checks authoritative source registrations before
 adding note metadata. The owner audit passes verified histories to
-`writing/sources.py` for a single evidence projection. Scoped retrieval still
+`graph/note_sources.py` for a single evidence projection. Scoped retrieval still
 selects permitted revisions before reading manifests. `names.py` checks names
 and relationship semantics, and `reports.py` assigns stable finding IDs and
 compares reports across runs.
 
-`retrieval_engine/search.py` coordinates ranking and selection. `sections.py`
+`retrieval_engine/routing.py` selects an engine for the service and CLI.
+`search.py` coordinates ranking and selection. `sections.py`
 locates verified text with its original offsets. `packages.py` groups candidates
 with their supporting evidence and qualifications before `selection.py` applies
 the response budget. Discovery keeps candidate references scoped to one request.
@@ -167,11 +179,12 @@ append-only. [Explicit reconciliation](datasets.md#when-reviews-and-curation-div
 can add a receipt for two independent histories without rewriting either
 event chain. Existing histories need no conversion.
 
-`reviewing.incoming` constrains the RDF each event can contribute before
-`reviewing.state` applies it, including on a direct local load. `reviewing.order`
-checks receipt contents and keeps the frontier of the original predecessors.
-`writing.reconciliation` checks the Git parents and incoming evidence before
-checkout. The review reader never needs Git to reconstruct a local projection.
+`graph.review_event` constrains the RDF each event can contribute before
+`graph.review_state` applies it, including on a direct local load.
+`graph.review_order` checks receipts and keeps the frontier of the original
+predecessors. `reviewing.writer` owns new decisions. `writing.reconciliation`
+checks incoming evidence and shares the all-parent history checks in
+`writing.git` with sync. Local review replay requires no Git checkout.
 
 [ADR 0047](../design_decisions/0047-unified-knowledge-library-and-graph-exploration.md)
 adds one offline snapshot opening in Graph View, with a Library button
