@@ -13,7 +13,7 @@ from pydantic import Field
 from knot.evaluation.answering import answer, budget_abstention, revalidate
 from knot.evaluation.revalidation import revalidation_report
 from knot.interfaces.access import AccessScope
-from knot.interfaces.mcp_evaluation import Budget, _encode
+from knot.interfaces.mcp_results import Budget, checked_budget, encode
 
 
 def register_answer_tool(server: MCPServer, root: Path, scope: AccessScope, ceiling: int) -> None:
@@ -55,9 +55,7 @@ def register_answer_tool(server: MCPServer, root: Path, scope: AccessScope, ceil
         Saved hashes are not signatures or access grants. Output-budget abstentions contain
         no partial answer and are not comparable receipts. This tool cannot approve or write.
         """
-        budget = ceiling if max_chars is None else max_chars
-        if budget > ceiling:
-            raise ToolError('Requested budget exceeds the server ceiling.')
+        budget = checked_budget(max_chars, ceiling)
         if (question is None) == (receipt is None) or (
             receipt is not None and explanation_revision is not None
         ):
@@ -74,7 +72,7 @@ def register_answer_tool(server: MCPServer, root: Path, scope: AccessScope, ceil
             raise ToolError(
                 'KNOT checked answer unavailable; check the local dataset, scope and arguments.'
             ) from None
-        text, size = _encode(result)
+        text, size = encode(result)
         if size > budget:
             current = budget_abstention(result['current'] if receipt is not None else result)
             result = (
@@ -82,7 +80,7 @@ def register_answer_tool(server: MCPServer, root: Path, scope: AccessScope, ceil
                 if receipt is not None
                 else current
             )
-            text, size = _encode(result)
+            text, size = encode(result)
         if size > budget:
             raise ToolError('Checked abstention cannot fit; increase the permitted budget.')
         return text

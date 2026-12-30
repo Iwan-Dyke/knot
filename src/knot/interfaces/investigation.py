@@ -204,7 +204,7 @@ class Investigation:
             # Do not expose transport exception strings or bypass denied grants.
             self._event('transport_failure', call=self._active['usage']['calls'])
             return
-        from knot.interfaces.mcp_server import result_size
+        from knot.interfaces.mcp_results import result_size
 
         size = result_size(result)
         self._active['usage']['characters'] += size - args['max_chars']

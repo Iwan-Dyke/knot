@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from knot.evaluation.explanations import abstention, answer, revalidate
 from knot.evaluation.revalidation import revalidation_report
 from knot.interfaces.access import AccessScope
-from knot.interfaces.mcp_evaluation import Budget, _encode
+from knot.interfaces.mcp_results import Budget, checked_budget, encode
 
 
 class ExplanationInput(BaseModel):
@@ -50,9 +50,7 @@ def register_explanation_tool(
         Saved hashes are not signatures or grants. Oversized output yields an unknown
         output_budget abstention; revalidation then reports not_comparable.
         """
-        budget = ceiling if max_chars is None else max_chars
-        if budget > ceiling:
-            raise ToolError('Requested budget exceeds the server ceiling.')
+        budget = checked_budget(max_chars, ceiling)
         if (request is None) == (receipt is None):
             raise ToolError('Supply exactly one of request or receipt.')
         try:
@@ -65,7 +63,7 @@ def register_explanation_tool(
             raise ToolError(
                 'KNOT explanation unavailable; check the local dataset, scope and arguments.'
             ) from None
-        text, size = _encode(result)
+        text, size = encode(result)
         if size > budget:
             current = result['current'] if receipt is not None else result
             current = abstention(current['request'], 'output_budget')
@@ -74,7 +72,7 @@ def register_explanation_tool(
                 if receipt is not None
                 else current
             )
-            text, size = _encode(result)
+            text, size = encode(result)
         if size > budget:
             raise ToolError('Explanation abstention cannot fit; increase the permitted budget.')
         return text

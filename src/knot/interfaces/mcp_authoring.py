@@ -25,6 +25,7 @@ from knot.graph.query import load_store
 from knot.graph.rdf import term_value
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.graph.review_state import inspect_assertion
+from knot.interfaces.mcp_results import text_size
 from knot.reviewing.writer import decide
 from knot.shared.vocabulary import DECLARABLE_TYPES, KINDS
 from knot.writing.navigation import theme_choices
@@ -79,15 +80,8 @@ class _OwnerTools:
     allow_review: bool
 
     def encode(self, payload: object) -> str:
-        from mcp.types import CallToolResult, TextContent
-
-        from knot.interfaces.mcp_server import result_size
-
         text = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
-        if (
-            result_size(CallToolResult(content=[TextContent(type='text', text=text)]))
-            > self.ceiling
-        ):
+        if text_size(text) > self.ceiling:
             raise ToolError(
                 'Result exceeds server ceiling; request fewer items/characters or omit metadata.'
             )

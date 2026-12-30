@@ -10,24 +10,20 @@ from typing import Annotated, Any, Literal
 from mcp import types
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from knot.graph.query import load_store
 from knot.graph.rdf import META, VOCAB, one, term_value
 from knot.interfaces.access import AccessScope
+from knot.interfaces.mcp_results import result_size as result_size
+from knot.interfaces.mcp_results import text_size
 from knot.retrieval_engine.context import _prepare, lookup
 from knot.retrieval_engine.policy import Policy
 from knot.retrieval_engine.response import _measure, _prune, serialise
 from knot.retrieval_engine.service import retrieve
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import unique_fields
-
-
-def result_size(result: CallToolResult) -> int:
-    """Canonical tool-result characters, excluding SDK protocol metadata."""
-    body = result.model_dump(mode='json', by_alias=True, exclude_none=True, exclude={'meta'})
-    return len(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n')
 
 
 def _bounded(
@@ -51,8 +47,7 @@ def _bounded(
             text = serialise(compact(view))
         else:
             text = serialise(view)
-        result = CallToolResult(content=[TextContent(type='text', text=text)])
-        if result_size(result) <= ceiling:
+        if text_size(text) <= ceiling:
             return text
         if 'candidates' in payload and payload['candidates']:
             payload['candidates'].pop()
@@ -387,10 +382,7 @@ def _register_task_reads(server: MCPServer, root: Path, ceiling: int) -> None:
                 'next_offset': end if end < len(items) else None,
             }
             text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-            if (
-                result_size(CallToolResult(content=[TextContent(type='text', text=text)]))
-                <= ceiling
-            ):
+            if text_size(text) <= ceiling:
                 return text
             if len(selected) <= 1:
                 raise ToolError('Task result exceeds server ceiling.')

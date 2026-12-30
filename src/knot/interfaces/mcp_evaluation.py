@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from knot.evaluation import CoverageRequest, answer_question, evaluate, revalidate
@@ -16,9 +15,9 @@ from knot.evaluation.questions import evaluation_answer
 from knot.evaluation.revalidation import revalidation_report, validate_receipt
 from knot.evaluation.snapshot import canonical_hash
 from knot.interfaces.access import AccessScope
+from knot.interfaces.mcp_results import Budget, checked_budget, encode
 
 IRI = Annotated[str, Field(min_length=1, max_length=2048, strict=True)]
-Budget = Annotated[int | None, Field(ge=2048, le=131072, strict=True)]
 
 
 class EvaluationInput(BaseModel):
@@ -34,13 +33,6 @@ class EvaluationInput(BaseModel):
     max_assertions: Annotated[int, Field(ge=1, le=1000)] = 1000
     max_sources: Annotated[int, Field(ge=1, le=100)] = 100
     as_of: Annotated[str | None, Field(min_length=1, max_length=128)] = None
-
-
-def _encode(payload: dict[str, Any]) -> tuple[str, int]:
-    from knot.interfaces.mcp_server import result_size
-
-    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
-    return text, result_size(CallToolResult(content=[TextContent(type='text', text=text)]))
 
 
 def _budget_abstention(payload: dict[str, Any]) -> dict[str, Any]:
@@ -65,10 +57,10 @@ def _budget_abstention(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _bounded_evaluation(payload: dict[str, Any], budget: int) -> str:
-    text, size = _encode(payload)
+    text, size = encode(payload)
     if size <= budget:
         return text
-    text, size = _encode(_budget_abstention(payload))
+    text, size = encode(_budget_abstention(payload))
     if size > budget:
         raise ToolError(
             'Budget too small for the evaluation request; select fewer criteria or increase the budget.'
@@ -77,11 +69,11 @@ def _bounded_evaluation(payload: dict[str, Any], budget: int) -> str:
 
 
 def _bounded_question(payload: dict[str, Any], budget: int) -> str:
-    text, size = _encode(payload)
+    text, size = encode(payload)
     if size > budget and 'evaluation' in payload:
         # Derive wording from the abstention, never from the now-withheld conclusion.
         payload = evaluation_answer(payload['question'], _budget_abstention(payload['evaluation']))
-        text, size = _encode(payload)
+        text, size = encode(payload)
     if size > budget:
         raise ToolError(
             'Question response cannot fit; shorten the question or increase the budget.'
@@ -90,7 +82,7 @@ def _bounded_question(payload: dict[str, Any], budget: int) -> str:
 
 
 def _bounded_revalidation(payload: dict[str, Any], budget: int) -> str:
-    text, size = _encode(payload)
+    text, size = encode(payload)
     if size <= budget:
         return text
     current = payload['current']
@@ -101,7 +93,7 @@ def _bounded_revalidation(payload: dict[str, Any], budget: int) -> str:
     else:
         current = _budget_abstention(current)
     payload = revalidation_report(payload['previous_sha256'], current, reasons=['output_budget'])
-    text, size = _encode(payload)
+    text, size = encode(payload)
     if size > budget:
         raise ToolError('Revalidation abstention cannot fit; increase the budget.')
     return text
@@ -143,9 +135,7 @@ def register_evaluation_tool(
         separately compares outcome categories, and returns only current evidence. Saved questions
         repeat name resolution. Output-budget abstention cannot certify an unchanged result.
         """
-        budget = ceiling if max_chars is None else max_chars
-        if budget > ceiling:
-            raise ToolError('Requested budget exceeds the server ceiling.')
+        budget = checked_budget(max_chars, ceiling)
         if sum(value is not None for value in (request, question, receipt)) != 1:
             raise ToolError('Supply exactly one of request, question or receipt.')
         try:
