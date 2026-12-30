@@ -1,0 +1,40 @@
+PREFIX k: <urn:knot:vocab:>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+
+# Find anything mentioning "exercise" across entity labels, assertion endpoint
+# labels, rationales, and evidence quotes. Reports review status + origin so we
+# keep Accepted vs Unreviewed honesty.
+SELECT DISTINCT ?match ?where ?status ?origin ?assertion
+WHERE {
+  GRAPH <urn:knot:metadata> {
+    {
+      ?e rdfs:label ?match .
+      FILTER(CONTAINS(LCASE(STR(?match)), "exercis"))
+      BIND("entity-label" AS ?where)
+      BIND("" AS ?status)
+      BIND("" AS ?origin)
+      BIND("" AS ?assertion)
+    }
+    UNION
+    {
+      ?assertion a k:Assertion ; k:reviewStatus ?status ; k:origin ?origin .
+      {
+        ?assertion k:subjectLabel ?match .
+        BIND("assertion-subject" AS ?where)
+      } UNION {
+        ?assertion k:objectLabel ?match .
+        BIND("assertion-object" AS ?where)
+      } UNION {
+        ?assertion k:rationale ?match .
+        BIND("assertion-rationale" AS ?where)
+      } UNION {
+        ?assertion prov:wasDerivedFrom ?ev .
+        ?ev k:quote ?match .
+        BIND("evidence-quote" AS ?where)
+      }
+      FILTER(CONTAINS(LCASE(STR(?match)), "exercis"))
+    }
+  }
+}
+ORDER BY ?where

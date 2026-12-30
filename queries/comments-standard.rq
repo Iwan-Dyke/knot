@@ -1,0 +1,14 @@
+PREFIX k: <urn:knot:vocab#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?l ?p ?o
+WHERE {
+  GRAPH <urn:knot:metadata> {
+    ?e rdfs:label ?l .
+    FILTER(CONTAINS(LCASE(STR(?l)), "coding standard")
+        || CONTAINS(LCASE(STR(?l)), "standards — guide")
+        || CONTAINS(LCASE(STR(?l)), "standards -- guide"))
+    ?e ?p ?o .
+  }
+}
+LIMIT 200

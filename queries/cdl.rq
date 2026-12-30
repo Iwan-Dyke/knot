@@ -1,0 +1,16 @@
+PREFIX k: <urn:knot:vocab:>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+
+SELECT DISTINCT ?subject ?relation ?object ?status ?quote ?snapshot
+WHERE {
+  GRAPH <urn:knot:metadata> {
+    ?assertion a k:Assertion ; k:reviewStatus ?status ; k:lifecycle k:Active ;
+      prov:wasDerivedFrom ?evidence ; k:subjectLabel ?subject ; k:objectLabel ?object .
+    ?evidence k:quote ?quote ; k:revision ?revision .
+    ?revision k:snapshotPath ?snapshot .
+    FILTER(CONTAINS(LCASE(STR(?snapshot)), "connected") || CONTAINS(LCASE(STR(?subject)), "connected data") || CONTAINS(LCASE(STR(?object)), "connected data"))
+  }
+  GRAPH ?assertion { ?s ?relation ?o }
+}
+ORDER BY ?subject
+LIMIT 60

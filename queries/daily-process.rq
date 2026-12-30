@@ -1,0 +1,14 @@
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT DISTINCT ?e ?l
+WHERE {
+  GRAPH <urn:knot:metadata> {
+    ?e rdfs:label ?l .
+    FILTER(CONTAINS(LCASE(STR(?l)), "routine")
+        || CONTAINS(LCASE(STR(?l)), "morning")
+        || CONTAINS(LCASE(STR(?l)), "agenda")
+        || CONTAINS(LCASE(STR(?l)), "daily process")
+        || CONTAINS(LCASE(STR(?l)), "day plan"))
+  }
+}
+LIMIT 40
