@@ -16,8 +16,8 @@ from knot.evaluation.access import ScopedSnapshot
 from knot.evaluation.revalidation import revalidation_report
 from knot.evaluation.snapshot import Evidence, canonical_hash
 from knot.evidence.note_schema import revision_hash
+from knot.graph.access import AccessScope
 from knot.graph.rdf import VOCAB, values
-from knot.interfaces.access import AccessScope
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, managed_path
 

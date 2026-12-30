@@ -35,7 +35,7 @@ class _Sources(PinVerifier):
 
     def read(self, revision: str) -> tuple[str, Citation]:
         if self.owner and revision.startswith(NATIVE_REVISION):
-            from knot.writing.sources import add_note_sources
+            from knot.graph.note_sources import add_note_sources
 
             add_note_sources(self.root, self.store, self.store, {}, note_revision=revision)
         return self.evidence.read_input(revision)

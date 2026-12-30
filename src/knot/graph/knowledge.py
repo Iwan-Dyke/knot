@@ -38,6 +38,9 @@ type Record = dict[str, Any]
 type Labels = dict[str, set[str]]
 
 
+type Prepared = tuple[Store, Store, list[Record], Labels]
+
+
 class _AssertionRow(Protocol):
     """Every variable in assertion_query is bound by its graph pattern."""
 

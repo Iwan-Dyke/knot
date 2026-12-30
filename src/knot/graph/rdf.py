@@ -1,4 +1,4 @@
-"""Shared RDF vocabulary, deterministic serialisation and metadata access."""
+"""Deterministic RDF serialisation and the public vocabulary and lookup API."""
 
 from __future__ import annotations
 
@@ -7,21 +7,20 @@ from collections import defaultdict
 from pathlib import Path
 from typing import cast
 
-from pyoxigraph import BlankNode, Literal, NamedNode, Store, Triple
+from pyoxigraph import Literal, NamedNode
 
+from knot.shared.rdf import ATTRIBUTED as ATTRIBUTED
+from knot.shared.rdf import BASE as BASE
+from knot.shared.rdf import DERIVED as DERIVED
+from knot.shared.rdf import LABEL as LABEL
+from knot.shared.rdf import META as META
+from knot.shared.rdf import RDF_TYPE as RDF_TYPE
+from knot.shared.rdf import VOCAB as VOCAB
+from knot.shared.rdf import Term as Term
+from knot.shared.rdf import one as one
+from knot.shared.rdf import term_value as term_value
+from knot.shared.rdf import values as values
 from knot.shared.storage import digest
-
-# KNOT stores scalar objects and identifiers. Embedded RDF-star triples
-# are outside the metadata format.
-type Term = NamedNode | BlankNode | Literal
-
-
-BASE = 'urn:knot:'
-VOCAB = 'urn:knot:vocab:'
-RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
-LABEL = 'http://www.w3.org/2000/01/rdf-schema#label'
-DERIVED = 'http://www.w3.org/ns/prov#wasDerivedFrom'
-ATTRIBUTED = 'http://www.w3.org/ns/prov#wasAttributedTo'
 
 
 def identifier(kind: str, value: str) -> str:
@@ -67,31 +66,3 @@ class Dataset:
             f'{NamedNode(graph)} {{\n' + '\n'.join('  ' + line for line in sorted(lines)) + '\n}\n'
             for graph, lines in sorted(self.graphs.items())
         )
-
-
-META = NamedNode(BASE + 'metadata')
-
-
-def term_value(term: Term | Triple) -> str:
-    """Read a scalar identifier or literal from a KNOT quad.
-
-    Oxigraph also supports quoted triples. The KNOT metadata format only
-    admits terms with a scalar value, including blank node identifiers.
-    """
-    return cast(Term, term).value
-
-
-def values(
-    store: Store, subject: str, predicate: str, graph: NamedNode | None = META
-) -> list[Term]:
-    return [
-        cast(Term, q.object)
-        for q in store.quads_for_pattern(NamedNode(subject), NamedNode(predicate), None, graph)
-    ]
-
-
-def one(store: Store, subject: str, predicate: str, graph: NamedNode | None = META) -> Term:
-    found = values(store, subject, predicate, graph)
-    if len(found) != 1:
-        raise ValueError(f'Expected one {predicate} for {subject}, found {len(found)}')
-    return found[0]

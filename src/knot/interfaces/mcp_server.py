@@ -508,7 +508,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.command == 'sources':
             from pyoxigraph import NamedNode
 
-            from knot.writing.sources import add_note_sources
+            from knot.graph.note_sources import add_note_sources
 
             store = load_store(args.data_root / 'graph', include_notes=False, allow_empty=True)
             add_note_sources(args.data_root, store, store, {})

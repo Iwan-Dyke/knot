@@ -399,7 +399,7 @@ def main(argv: list[str] | None = None) -> None:
         store = load_store(args.graph, allow_empty=True)
         records = entries(store, themes=args.theme, kind=args.kind)
         labels = record_labels(store, records)
-        from knot.writing.sources import add_note_sources
+        from knot.graph.note_sources import add_note_sources
 
         add_note_sources(args.graph.parent, store, store, labels)
         records, labels = apply_entity_labels(args.graph.parent, store, records, labels)

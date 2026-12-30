@@ -25,7 +25,7 @@ from knot.shared.generation import consistent_read
 from knot.shared.storage import digest
 
 if TYPE_CHECKING:
-    from knot.interfaces.access import AccessScope
+    from knot.graph.access import AccessScope
 
 
 OBJECTIVES = {

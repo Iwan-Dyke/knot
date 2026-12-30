@@ -14,9 +14,9 @@ from knot.evaluation.access import ScopedSnapshot, View
 from knot.evaluation.revalidation import revalidation_report
 from knot.evaluation.snapshot import canonical_hash
 from knot.evidence.note_schema import revision_hash
+from knot.graph.access import AccessScope
 from knot.graph.knowledge import record_labels
 from knot.graph.rdf import LABEL, META, VOCAB, term_value
-from knot.interfaces.access import AccessScope
 from knot.retrieval_engine.discovery_score import terms
 
 type Answer = dict[str, Any]

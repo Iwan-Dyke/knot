@@ -31,7 +31,7 @@ from knot.retrieval_engine.response import serialise as serialise
 from knot.shared.generation import consistent_read
 
 if TYPE_CHECKING:
-    from knot.interfaces.access import AccessScope
+    from knot.graph.access import AccessScope
     from knot.retrieval_engine.search import Limits
 
 

@@ -14,7 +14,7 @@ from knot.shared.storage import managed_path
 
 if TYPE_CHECKING:
     from knot.evidence.reader import EvidenceReader
-    from knot.interfaces.access import AccessScope
+    from knot.graph.access import AccessScope
 
 
 CONTEXT_FIELDS = ('id', 'relationship', 'qualification', 'reviewer')

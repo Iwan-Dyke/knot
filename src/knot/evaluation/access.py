@@ -11,13 +11,13 @@ from pyoxigraph import CanonicalizationAlgorithm, Dataset, Literal, NamedNode, S
 
 from knot.curating.evidence_accounts import _validate_group
 from knot.evaluation.snapshot import Snapshot, canonical_hash, implementation
+from knot.graph.access import AccessScope
 from knot.graph.knowledge import ORG, _records, _signature
+from knot.graph.note_sources import add_note_sources, curated_scope
 from knot.graph.query import load_store
 from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
-from knot.interfaces.access import AccessScope
 from knot.reviewing.state import read_events
 from knot.shared.storage import managed_path, unique_fields
-from knot.writing.sources import add_note_sources, curated_scope
 
 
 @dataclass

@@ -47,7 +47,7 @@ from knot.shared.storage import digest
 from knot.shared.vocabulary import local_name
 
 if TYPE_CHECKING:
-    from knot.interfaces.access import AccessScope
+    from knot.graph.access import AccessScope
 
 
 type _Collection = tuple[Envelope, list[Package], dict[str, float]]

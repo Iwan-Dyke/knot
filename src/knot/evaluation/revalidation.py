@@ -10,7 +10,7 @@ from knot.evaluation.engine import evaluate
 from knot.evaluation.questions import CONTRACT, answer_question
 from knot.evaluation.request import CoverageRequest
 from knot.evaluation.snapshot import canonical_hash
-from knot.interfaces.access import AccessScope
+from knot.graph.access import AccessScope
 
 MAX_RECEIPT_CHARS = 2_000_000
 

@@ -14,9 +14,9 @@ from knot.evaluation.access import ScopedSnapshot
 from knot.evaluation.engine import DEFINITION, evaluate
 from knot.evaluation.request import CoverageRequest
 from knot.evaluation.snapshot import canonical_hash
+from knot.graph.access import AccessScope
 from knot.graph.knowledge import record_labels
 from knot.graph.rdf import DERIVED, VOCAB, one, values
-from knot.interfaces.access import AccessScope
 
 TEMPLATE = 'Does project "PROJECT" have reviewed support for criterion "CRITERION"?'
 CONTRACT = 'reviewed-support-question/1'

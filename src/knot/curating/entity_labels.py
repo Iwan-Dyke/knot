@@ -12,7 +12,7 @@ from knot.curating.provenance import validate_sources
 from knot.shared.storage import managed_path
 
 if TYPE_CHECKING:
-    from knot.interfaces.access import AccessScope
+    from knot.graph.access import AccessScope
 
 
 def _profile(value: dict[str, Any]) -> None:

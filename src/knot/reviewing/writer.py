@@ -85,7 +85,7 @@ class ApprovalSession:
 
     def native_sources(self, store: Store) -> Store:
         """Keep adapter metadata out of the original assertion fingerprints."""
-        from knot.writing.sources import add_note_sources
+        from knot.graph.note_sources import add_note_sources
 
         if self.native is None:
             verification = Store()
@@ -109,7 +109,7 @@ def _verify_evidence(
     if action in ('accept', 'correct'):
         from knot.evidence.note_schema import REVISION
         from knot.evidence.reader import EvidenceReader
-        from knot.writing.sources import add_note_sources
+        from knot.graph.note_sources import add_note_sources
 
         if not evidence_items:
             raise ValueError('Acceptance and correction require source evidence')

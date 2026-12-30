@@ -8,8 +8,8 @@ from pathlib import Path
 from pyoxigraph import NamedNode, Store
 
 from knot.evidence.pins import NATIVE_REVISION, Citation, PinVerifier
-from knot.graph.rdf import META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.shared.generation import selected_path
+from knot.shared.rdf import META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.shared.storage import digest, unique_fields
 
 

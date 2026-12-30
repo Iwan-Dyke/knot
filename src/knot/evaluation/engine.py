@@ -13,13 +13,13 @@ from knot.evaluation.request import CoverageRequest
 from knot.evaluation.snapshot import Evidence, Snapshot, canonical_hash
 from knot.evidence.note_schema import REVISION
 from knot.graph.assertions import identity_bindings
+from knot.graph.note_sources import add_note_sources
 from knot.graph.query import load_store
 from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.reviewing.state import fingerprint, read_events
-from knot.writing.sources import add_note_sources
 
 if TYPE_CHECKING:
-    from knot.interfaces.access import AccessScope
+    from knot.graph.access import AccessScope
 
 
 class _Candidate(TypedDict):
@@ -108,7 +108,7 @@ def evaluate(
 ) -> dict[str, Any]:
     """Fresh evaluation within an explicit grant, or owner-local access when omitted."""
     from knot.evaluation.access import ScopedSnapshot, _records_for_evaluation
-    from knot.interfaces.access import AccessScope
+    from knot.graph.access import AccessScope
 
     if scope is not None and not isinstance(scope, AccessScope):
         raise ValueError('Select an AccessScope or use owner-local evaluation')

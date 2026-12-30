@@ -111,8 +111,7 @@ class TestArchitecture:
             assert 'knot.retrieval_engine.context._labels' not in imports, path
         for path in (SOURCE / 'evidence').glob('*.py'):
             assert all(
-                name.startswith(('knot.graph.rdf.', 'knot.shared.', 'knot.evidence.'))
-                for name in dependencies(path)
+                name.startswith(('knot.shared.', 'knot.evidence.')) for name in dependencies(path)
             ), path
 
     def test_note_projection_cannot_reenter_the_query_adapter(self):
@@ -120,6 +119,9 @@ class TestArchitecture:
             assert 'knot.graph.query.identity_bindings' not in dependencies(path), path
         for module in (
             'writing.notes',
+            'graph.note_sources',
+            'graph.note_projection',
+            'graph.note_entities',
             'writing.sources',
             'writing.navigation',
             'graph.assertions',
@@ -203,6 +205,7 @@ class TestArchitecture:
 
     def test_legacy_imports_share_the_same_implementation(self):
         for legacy, owner in {
+            'note_sources': 'graph.note_sources',
             'search': 'retrieval_engine.search',
             'selection': 'retrieval_engine.selection',
             'source_selection': 'retrieval_engine.source_selection',
@@ -214,6 +217,8 @@ class TestArchitecture:
                 f'knot.{owner}'
             )
         owners = {
+            'access': {'graph.access': ['AccessScope']},
+            'notes': {'evidence.revisions': ['list_notes', 'read_note', 'note_history']},
             'inventory': {'storage': ['atomic_json', 'digest']},
             'knowledge': {'vocabulary': ['KINDS', 'TYPES', 'local_name']},
             'review': {'review_state': ['apply_reviews', 'fingerprint', 'inspect_assertion']},
@@ -252,6 +257,7 @@ class TestArchitecture:
     def test_shared_leaves_have_no_application_dependencies(self):
         allowed = {
             'storage': set(),
+            'shared.rdf': set(),
             'vocabulary': set(),
             'response': set(),
             'ranking': {'vocabulary'},

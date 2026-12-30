@@ -5,20 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-from pyoxigraph import Store
-
 from knot.curating.entity_labels import apply_entity_labels
 from knot.graph.assertions import GraphInputs
 from knot.graph.knowledge import Labels as Labels
-from knot.graph.knowledge import Record, entries
+from knot.graph.knowledge import Prepared as Prepared
+from knot.graph.knowledge import entries
 from knot.graph.knowledge import record_labels as _labels
 from knot.shared.generation import consistent_read
 
 if TYPE_CHECKING:
-    from knot.interfaces.access import AccessScope
-
-
-type Prepared = tuple[Store, Store, list[Record], Labels]
+    from knot.graph.access import AccessScope
 
 
 class Match(TypedDict):
@@ -42,7 +38,7 @@ def lookup(
     if scope is None:
         store = GraphInputs.resolve(Path(root) / 'graph').load()
         labels = _labels(store, entries(store))
-        from knot.writing.sources import add_note_sources
+        from knot.graph.note_sources import add_note_sources
 
         add_note_sources(root, store, store, labels)
         _, labels = apply_entity_labels(root, store, [], labels)
@@ -69,7 +65,7 @@ def _prepare(
 ) -> Prepared:
     """Read one graph snapshot; evaluation can separate loading from traversal."""
     root = Path(root)
-    from knot.writing.sources import add_note_sources, curated_scope
+    from knot.graph.note_sources import add_note_sources, curated_scope
 
     scope = curated_scope(root, scope)
     # Owner graph projection reads all history. Retrieval first scopes ordinary

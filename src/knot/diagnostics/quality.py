@@ -27,6 +27,7 @@ from knot.diagnostics.reports import compare_reports as compare_reports
 from knot.evidence.reader import EvidenceReader
 from knot.evidence.revisions import Note, Registry, read_history, read_registry
 from knot.graph.note_entities import canonical_entities, load_entity_view
+from knot.graph.note_sources import add_audit_sources
 from knot.graph.rdf import (
     META,
     VOCAB,
@@ -36,7 +37,6 @@ from knot.graph.rdf import (
 )
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import digest, managed_path
-from knot.writing.sources import add_audit_sources
 
 AI_AUTHORS = {'codex', 'kiro', 'sage', 'chatgpt'}
 CONVERSATIONAL = re.compile(

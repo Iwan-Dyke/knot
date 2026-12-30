@@ -15,7 +15,7 @@ from knot.diagnostics.benchmark import Record, _assess, _distribution, _validate
 from knot.evaluation import CoverageRequest, answer_question, answering, evaluate, explanations
 from knot.evaluation.snapshot import Snapshot, canonical_hash
 from knot.evidence.reader import EvidenceReader
-from knot.interfaces.access import AccessScope
+from knot.graph.access import AccessScope
 from knot.retrieval_engine.context import _prepare
 from knot.retrieval_engine.policy import Policy
 from knot.retrieval_engine.response import Envelope

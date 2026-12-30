@@ -23,6 +23,7 @@ from knot.evidence.revisions import Note, NoteRevision
 from knot.graph.assertions import GraphInputs, current_projection, identity_bindings
 from knot.graph.knowledge import Record, entries, record_labels
 from knot.graph.note_projection import CURRENT, project_notes
+from knot.graph.note_sources import add_note_sources
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.presentation.library_folders import ThemeFolder, theme_folders
 from knot.presentation.library_review import pending_identities, resolved_names
@@ -40,7 +41,6 @@ from knot.shared.publication import require_published
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.shared.vocabulary import TYPES, local_name
 from knot.writing.graph_priorities import GraphPriorities, graph_priorities
-from knot.writing.sources import add_note_sources
 from knot.writing.themes import read_catalogue
 
 
