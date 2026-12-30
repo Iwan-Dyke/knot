@@ -51,6 +51,15 @@ const LibraryReviewModel = (() => {
     };
   }
 
+  /**
+   * An acknowledged or uncertain write must never be resubmitted, even if
+   * a later read fails with an ordinary validation error.
+   * @param {boolean} refreshOnly @param {number | undefined} status
+   */
+  function requiresRefresh(refreshOnly, status) {
+    return refreshOnly || status === 409 || !status || status >= 500;
+  }
+
   /** @param {LibraryIndex} index */
   function queues(index) {
     const { model, byId } = index;
@@ -203,6 +212,7 @@ const LibraryReviewModel = (() => {
     mentions,
     recordedPins,
     afterApproval,
+    requiresRefresh,
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LibraryReviewModel;

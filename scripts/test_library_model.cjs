@@ -134,6 +134,14 @@ test('Only pending, active, cited relationships enter review, independent of the
   );
 });
 
+test('A failed refresh or an uncertain write can only retry the read', () => {
+  assert.equal(Review.requiresRefresh(true, 400), true, 'saved decision, refresh failed');
+  assert.equal(Review.requiresRefresh(false, 409), true, 'stale snapshot');
+  assert.equal(Review.requiresRefresh(false, undefined), true, 'lost response');
+  assert.equal(Review.requiresRefresh(false, 500), true, 'unknown write outcome');
+  assert.equal(Review.requiresRefresh(false, 400), false, 'editable validation error');
+});
+
 test('An approval advances only its own queue and snapshot, preserving evidence and parallel edges', () => {
   const model = example();
   const claim = model.claims.ab;

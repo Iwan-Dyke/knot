@@ -248,9 +248,8 @@ const LibraryReviewEditor = (() => {
           complete(snapshot, item, receipt);
         } catch (cause) {
           const error = LibraryEditor.failure(cause);
-          // A lost response may mask a successful write. Retry only the read.
-          if (refreshOnly || error.status === 409 || !error.status || error.status >= 500) {
-            refreshOnly = true;
+          refreshOnly = LibraryReviewModel.requiresRefresh(refreshOnly, error.status);
+          if (refreshOnly) {
             status.textContent = receipt
               ? 'Decision saved. Refresh to see the updated queue.'
               : error.status === 409
