@@ -269,10 +269,10 @@ class TestNoteGraph:
         assert self.files() == before
 
     def test_projection_reads_one_committed_registry_snapshot_during_a_save(self):
-        import knot.notes as notes
+        from knot.graph import note_projection
 
         note = create_note(self.root, 'A source.', entities=[SEED])
-        original = notes.read_history
+        original = note_projection.read_history
         changed = False
 
         def interleaved(root, note_id, registry):
@@ -284,7 +284,7 @@ class TestNoteGraph:
                 )
             return original(root, note_id, registry)
 
-        with patch('knot.notes.read_history', side_effect=interleaved):
+        with patch('knot.graph.note_projection.read_history', side_effect=interleaved):
             store = load_store(self.root / 'graph')
         assert self.entities(store, note['note']) == {SEED}
         assert (

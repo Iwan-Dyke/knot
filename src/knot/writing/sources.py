@@ -22,6 +22,7 @@ from knot.evidence.revisions import (
     read_revision,
 )
 from knot.graph.assertions import identity_bindings
+from knot.graph.note_projection import project_navigation
 from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, Dataset, term_value, values
 
 if TYPE_CHECKING:
@@ -219,8 +220,6 @@ def _project_source(
         'entities': saved['entities'],
     }
     if 'navigation' in saved:
-        from knot.writing.navigation import project_navigation
-
         header['navigation'] = saved['navigation']
         project_navigation(dataset, saved, note, META.value, bindings=bindings)
         for entity in saved['navigation']['declarations']:

@@ -12,6 +12,7 @@ from pyoxigraph import QuerySolutions, RdfFormat, Store
 from knot.graph.assertions import GraphInputs
 from knot.graph.assertions import apply_identities as apply_identities
 from knot.graph.assertions import identity_bindings as identity_bindings
+from knot.graph.note_projection import project_notes
 from knot.reviewing.state import ReviewEvent
 from knot.shared.datasets import cli_data_root
 
@@ -60,9 +61,7 @@ def load_store(
         raise ValueError(f'No RDF files found in {path}')
     store = inputs.load(history=history, review_events=review_events)
     if include_notes:
-        from knot.writing.notes import build_note_projection
-
-        projection = build_note_projection(root, store)
+        projection = project_notes(root, store)
         if projection:
             store.load(input=projection, format=RdfFormat.TRIG)
         elif not inputs.files and not allow_empty:

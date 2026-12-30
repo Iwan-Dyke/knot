@@ -20,6 +20,7 @@ from knot.curating.candidates import prepare_candidate, publish_candidate
 from knot.curating.provenance import source_pin
 from knot.evidence.revisions import read_registry
 from knot.graph.knowledge import rebuild
+from knot.graph.note_entities import canonical_entities
 from knot.graph.query import load_store
 from knot.graph.rdf import term_value
 from knot.graph.resources import ONTOLOGY_PATH
@@ -28,7 +29,6 @@ from knot.reviewing.writer import decide
 from knot.shared.vocabulary import DECLARABLE_TYPES, KINDS
 from knot.writing.navigation import theme_choices
 from knot.writing.notes import (
-    _canonical_entities,
     create_note,
     list_notes,
     note_history,
@@ -340,7 +340,7 @@ def _register_note_writes(tools: _OwnerTools) -> None:
                 'derivation': None,
                 'reason': None,
             } | metadata
-            expected['entities'] = _canonical_entities(tools.root, expected['entities'])
+            expected['entities'] = canonical_entities(tools.root, expected['entities'])
             if (
                 saved['body'] != body
                 or saved['agent'] != agent

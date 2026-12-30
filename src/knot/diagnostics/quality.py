@@ -26,6 +26,7 @@ from knot.diagnostics.reports import RULESET_VERSION as RULESET_VERSION
 from knot.diagnostics.reports import compare_reports as compare_reports
 from knot.evidence.reader import EvidenceReader
 from knot.evidence.revisions import Note, Registry, read_history, read_registry
+from knot.graph.note_entities import canonical_entities, load_entity_view
 from knot.graph.rdf import (
     META,
     VOCAB,
@@ -35,7 +36,6 @@ from knot.graph.rdf import (
 )
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import digest, managed_path
-from knot.writing.notes import _canonical_entities, _entity_view
 from knot.writing.sources import add_audit_sources
 
 AI_AUTHORS = {'codex', 'kiro', 'sage', 'chatgpt'}
@@ -102,7 +102,7 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
         # A partial set of declarations cannot establish a valid entity view.
         complete = len(histories) == len(registry['notes'])
         try:
-            entity_view = _entity_view(root, current=current_notes if complete else None)
+            entity_view = load_entity_view(root, current=current_notes if complete else None)
         except READ_ERRORS as error:
             entity_error = str(error)
     association_checks = set()
@@ -117,7 +117,7 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
                     report('errors', 'invalid_note_association', revision, entity_error)
                 else:
                     try:
-                        _canonical_entities(root, entities, view=entity_view)
+                        canonical_entities(root, entities, view=entity_view)
                     except READ_ERRORS as error:
                         report('errors', 'invalid_note_association', revision, error)
             derivation = saved.get('derivation')

@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 import pytest
 
+from knot.evidence.revisions import read_revision
+from knot.graph import note_projection
 from knot.presentation.library_snapshot import build_snapshot, input_signature
 from knot.shared.storage import digest
-from knot.writing import notes
 from knot.writing.notes import create_note, save_note
 
 
@@ -106,8 +107,10 @@ class TestSnapshotInputs:
         key = first['note']
         latest = save_note(tmp_path, key, 'Today', expected=first['revision'])
         with (
-            patch.object(notes, 'read_history', wraps=notes.read_history) as history,
-            patch('knot.writing.sources.read_revision', wraps=notes.read_revision) as reopen,
+            patch.object(
+                note_projection, 'read_history', wraps=note_projection.read_history
+            ) as history,
+            patch('knot.writing.sources.read_revision', wraps=read_revision) as reopen,
         ):
             result = build_snapshot(tmp_path, render_html=False)
         assert history.call_count == 1

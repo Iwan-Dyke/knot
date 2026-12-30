@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import fcntl
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NewType, cast
 from uuid import uuid4
 
-from pyoxigraph import BlankNode, NamedNode, Store, Triple
+from pyoxigraph import Store
 
 from knot.evidence.note_schema import FIELDS as FIELDS
 from knot.evidence.note_schema import HASH as HASH
@@ -18,7 +18,6 @@ from knot.evidence.note_schema import NOTE as NOTE
 from knot.evidence.note_schema import REVISION as REVISION
 from knot.evidence.note_schema import (
     encode_manifest,
-    entity_ids,
     revision_hash,
     validate_curated_metadata,
     validate_kind,
@@ -39,68 +38,20 @@ from knot.evidence.revisions import matches_manifest as matches_manifest
 from knot.evidence.revisions import note_history as note_history
 from knot.evidence.revisions import read_note as read_note
 from knot.evidence.revisions import verify_note_lineage as verify_note_lineage
-from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, Dataset, write_bytes
+from knot.graph.note_entities import canonical_entities
+from knot.graph.note_projection import CURRENT as CURRENT
+from knot.graph.note_projection import HISTORY as HISTORY
+from knot.graph.note_projection import project_notes
+from knot.graph.rdf import write_bytes
 from knot.shared.generation import file_version
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, digest, managed_path
 from knot.writing.navigation import validate_selection
 
 type _Entities = list[str] | tuple[str, ...] | set[str] | frozenset[str]
-type _EntityView = tuple[dict[NamedNode, NamedNode], set[NamedNode | BlankNode | Triple]]
 _Keep = NewType('_Keep', object)
 
 KEEP = _Keep(object())
-CURRENT = 'urn:knot:notes'
-HISTORY = 'urn:knot:note-history'
-
-
-def _entity_view(root: str | Path, *, current: list[Note] | None = None) -> _EntityView:
-    from knot.graph.assertions import GraphInputs, identity_bindings
-    from knot.shared.vocabulary import TYPES
-
-    store = GraphInputs.resolve(Path(root) / 'graph').load()
-    bindings = identity_bindings(store)
-    sources = {
-        q.object
-        for q in store.quads_for_pattern(None, NamedNode(VOCAB + 'sourceEntity'), None, META)
-    }
-    known = {
-        q.subject for q in store.quads_for_pattern(None, NamedNode(LABEL), None, META)
-    } - sources
-    known.update(bindings.values())
-    entity_types = {NamedNode(VOCAB + kind) for kind in TYPES}
-    for graph in (META, NamedNode('urn:knot:organisation')):
-        known.update(
-            q.subject
-            for q in store.quads_for_pattern(None, NamedNode(RDF_TYPE), None, graph)
-            if q.object in entity_types
-        )
-    for assertion in store.quads_for_pattern(
-        None, NamedNode(RDF_TYPE), NamedNode(VOCAB + 'Assertion'), META
-    ):
-        for quad in store.quads_for_pattern(None, None, None, cast(NamedNode, assertion.subject)):
-            known.add(quad.subject)
-            if isinstance(quad.object, NamedNode):
-                known.add(quad.object)
-    known.update(
-        NamedNode(e['id'])
-        for n in (list_notes(root) if current is None else current)
-        for e in n.get('navigation', {}).get('declarations', [])
-    )
-    return bindings, known
-
-
-def _canonical_entities(
-    root: str | Path, entities: object, *, view: _EntityView | None = None
-) -> list[str]:
-    entities = entity_ids(entities)
-    if not entities:
-        return []
-    bindings, known = _entity_view(root) if view is None else view
-    resolved = {bindings.get(NamedNode(entity), NamedNode(entity)) for entity in entities}
-    if not resolved <= known:
-        raise ValueError('Note associations require existing entity IRIs in the identity view')
-    return sorted(entity.value for entity in resolved)
 
 
 def _now() -> str:
@@ -264,7 +215,7 @@ def create_note(
         validate_note_id(note_id)
     validate_metadata(format, title, author, agent, reason)
     validate_kind(kind)
-    entities = _canonical_entities(root, entities)
+    entities = canonical_entities(root, entities)
     validate_curated_metadata(derivation, title, author, agent)
     if derivation is not None:
         from knot.curating.provenance import validate_sources
@@ -356,7 +307,7 @@ def save_note(
         metadata.update(
             entities=previous['entities']
             if entities is KEEP
-            else _canonical_entities(root, entities),
+            else canonical_entities(root, entities),
             kind=selected_kind,
         )
         selected_navigation = _edit(navigation, previous.get('navigation'))
@@ -404,67 +355,4 @@ def build_note_projection(root: str | Path, store: Store) -> bytes:
     The registry is read once. Immutable ancestors stay consistent even if a save
     publishes a new head while this snapshot is being projected. No index is kept.
     """
-    return _project_notes(root, store)
-
-
-def _project_notes(
-    root: str | Path, store: Store, visit: Callable[[str, list[Note]], None] | None = None
-) -> bytes:
-    """Let the Library retain history metadata in the same pass that verifies the chains."""
-    from knot.graph.assertions import identity_bindings
-
-    root = Path(root).resolve()
-    registry = read_registry(root)
-    bindings = identity_bindings(store)
-    dataset = Dataset()
-    for note in sorted(registry['notes']):
-        history = read_history(root, note, registry)
-        if visit is not None:
-            visit(note, history)
-        latest = history[-1]
-        from knot.writing.navigation import project_navigation
-
-        project_navigation(dataset, latest, note, CURRENT, bindings=bindings)
-        dataset.add(note, RDF_TYPE, VOCAB + 'Note', graph=CURRENT)
-        dataset.add(note, VOCAB + 'currentRevision', latest['revision'], graph=CURRENT)
-        for entity in latest['entities']:
-            target = bindings.get(NamedNode(entity), NamedNode(entity)).value
-            dataset.add(note, VOCAB + 'associatedEntity', target, graph=CURRENT)
-        for saved in history:
-            revision = saved['revision']
-            project_navigation(dataset, saved, revision, HISTORY)
-            dataset.add(note, VOCAB + 'revision', revision, graph=HISTORY)
-            dataset.add(revision, RDF_TYPE, VOCAB + 'NoteRevision', graph=HISTORY)
-            dataset.add(revision, VOCAB + 'note', note, graph=HISTORY)
-            if derivation := saved.get('derivation'):
-                for pin in derivation['sources']:
-                    dataset.add(revision, DERIVED, pin['revision'], graph=HISTORY)
-            if saved['parent'] is not None:
-                dataset.add(revision, VOCAB + 'previousRevision', saved['parent'], graph=HISTORY)
-            for entity in saved['entities']:
-                dataset.add(revision, VOCAB + 'associatedEntity', entity, graph=HISTORY)
-            for key, value in (
-                ('snapshotPath', saved['body_path']),
-                ('sha256', saved['body_sha256']),
-                ('manifestSha256', revision_hash(revision)),
-                ('manifestPath', f'notes/revisions/{revision_hash(revision)}.json'),
-                ('format', saved['format']),
-                ('savingAgent', saved['agent']),
-                ('revisionReason', saved['reason']),
-            ):
-                if value is not None:
-                    dataset.add(revision, VOCAB + key, value, literal=True, graph=HISTORY)
-            for subject, graph in [(revision, HISTORY)] + (
-                [(note, CURRENT)] if saved is latest else []
-            ):
-                for predicate, value in (
-                    (LABEL, saved['title']),
-                    (VOCAB + 'author', saved['author']),
-                    (VOCAB + 'createdAt', saved['created_at']),
-                    (VOCAB + 'modifiedAt', saved['modified_at']),
-                ):
-                    if value is not None:
-                        dataset.add(subject, predicate, value, literal=True, graph=graph)
-                if saved['kind'] is not None:
-                    dataset.add(subject, VOCAB + 'noteKind', VOCAB + saved['kind'], graph=graph)
-    return dataset.text().encode('utf-8')
+    return project_notes(root, store)
