@@ -228,6 +228,19 @@ class TestArchitecture:
             for name in dependencies(path):
                 assert not in_modules(name, forbidden), (path, name)
 
+    def test_mcp_clients_and_tools_do_not_import_server_dispatch(self):
+        server = 'knot.interfaces.mcp_server'
+        adapters = (SOURCE / 'interfaces').glob('mcp_*.py')
+        for path in (*adapters, module_path('interfaces.investigation')):
+            if path != module_path('interfaces.mcp_server'):
+                for name in dependencies(path):
+                    assert not in_modules(name, {server}), (path, name)
+
+    def test_git_checks_do_not_depend_on_sync_dispatch(self):
+        for module in ('writing.git', 'writing.reconciliation'):
+            for name in dependencies(module_path(module)):
+                assert not in_modules(name, {'knot.writing.sync'}), (module, name)
+
     def test_all_legacy_modules_resolve_to_their_implementation(self):
         for path in (SOURCE / '_compat').glob('*.py'):
             if path.stem == '__init__':
