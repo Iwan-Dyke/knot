@@ -16,7 +16,7 @@ from knot.graph.knowledge import ORG, _records, _signature
 from knot.graph.note_sources import add_note_sources, curated_scope
 from knot.graph.query import load_store
 from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
-from knot.reviewing.state import read_events
+from knot.graph.review_state import read_events
 from knot.shared.storage import managed_path, unique_fields
 
 

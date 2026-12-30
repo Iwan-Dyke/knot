@@ -16,7 +16,7 @@ from knot.graph.assertions import identity_bindings
 from knot.graph.note_sources import add_note_sources
 from knot.graph.query import load_store
 from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
-from knot.reviewing.state import fingerprint, read_events
+from knot.graph.review_state import fingerprint, read_events
 
 if TYPE_CHECKING:
     from knot.graph.access import AccessScope

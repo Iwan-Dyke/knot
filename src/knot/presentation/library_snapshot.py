@@ -25,6 +25,7 @@ from knot.graph.knowledge import Record, entries, record_labels
 from knot.graph.note_projection import CURRENT, project_notes
 from knot.graph.note_sources import add_note_sources
 from knot.graph.rdf import DERIVED, LABEL, META, RDF_TYPE, VOCAB, one, term_value, values
+from knot.graph.review_state import ReviewEvent, read_events
 from knot.presentation.library_folders import ThemeFolder, theme_folders
 from knot.presentation.library_review import pending_identities, resolved_names
 from knot.presentation.markup import render_markup
@@ -35,7 +36,6 @@ from knot.presentation.relationship_labels import (
     relationship_label,
 )
 from knot.reviewing.identities import history as identity_history
-from knot.reviewing.state import ReviewEvent, read_events
 from knot.shared.generation import consistent_read
 from knot.shared.publication import require_published
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path

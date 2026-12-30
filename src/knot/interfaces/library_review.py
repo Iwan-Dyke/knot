@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from knot.graph.knowledge import Record, rebuild
+from knot.graph.review_order import review_token
 from knot.presentation.library_review import approved_history
 from knot.presentation.library_snapshot import Snapshot, input_signature, signature_after_append
 from knot.reviewing.identities import decide_identity
-from knot.reviewing.order import review_token
 from knot.reviewing.writer import ApprovalSession, decide
 from knot.shared.storage import managed_path
 

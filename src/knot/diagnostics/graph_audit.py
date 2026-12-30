@@ -23,7 +23,7 @@ from knot.graph.rdf import (
     term_value,
     values,
 )
-from knot.reviewing.state import read_events, replay_reviews
+from knot.graph.review_state import read_events, replay_reviews
 from knot.shared.publication import require_published
 from knot.shared.storage import managed_path
 

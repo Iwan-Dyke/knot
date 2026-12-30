@@ -24,7 +24,7 @@ from knot.graph.note_entities import canonical_entities
 from knot.graph.query import load_store
 from knot.graph.rdf import term_value
 from knot.graph.resources import ONTOLOGY_PATH
-from knot.reviewing.state import inspect_assertion
+from knot.graph.review_state import inspect_assertion
 from knot.reviewing.writer import decide
 from knot.shared.vocabulary import DECLARABLE_TYPES, KINDS
 from knot.writing.navigation import theme_choices

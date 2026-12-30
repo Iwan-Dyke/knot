@@ -13,7 +13,7 @@ from knot.graph.assertions import GraphInputs
 from knot.graph.assertions import apply_identities as apply_identities
 from knot.graph.assertions import identity_bindings as identity_bindings
 from knot.graph.note_projection import project_notes
-from knot.reviewing.state import ReviewEvent
+from knot.graph.review_state import ReviewEvent
 from knot.shared.datasets import cli_data_root
 
 

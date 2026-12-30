@@ -9,7 +9,7 @@ from typing import cast
 from pyoxigraph import NamedNode, Quad, RdfFormat, Store
 
 from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, one, term_value
-from knot.reviewing.state import ReviewEvent, read_events, remove_inactive, replay_reviews
+from knot.graph.review_state import ReviewEvent, read_events, remove_inactive, replay_reviews
 from knot.shared.publication import require_published
 from knot.shared.storage import managed_path
 

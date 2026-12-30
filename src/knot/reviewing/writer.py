@@ -29,13 +29,13 @@ from knot.graph.rdf import (
     term_value,
     values,
 )
-from knot.reviewing.state import EVENTS as EVENTS
-from knot.reviewing.state import ReviewEvent, replay_reviews, review_frontier
-from knot.reviewing.state import apply_reviews as apply_reviews
-from knot.reviewing.state import fingerprint as fingerprint
-from knot.reviewing.state import inspect_assertion as inspect_assertion
-from knot.reviewing.state import read_events as read_events
-from knot.reviewing.state import set_value as set_value
+from knot.graph.review_state import EVENTS as EVENTS
+from knot.graph.review_state import ReviewEvent, replay_reviews, review_frontier
+from knot.graph.review_state import apply_reviews as apply_reviews
+from knot.graph.review_state import fingerprint as fingerprint
+from knot.graph.review_state import inspect_assertion as inspect_assertion
+from knot.graph.review_state import read_events as read_events
+from knot.graph.review_state import set_value as set_value
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import digest, managed_path, unique_fields

@@ -26,7 +26,7 @@ from knot.graph.rdf import (
     term_value,
     write_bytes,
 )
-from knot.reviewing.state import apply_reviews
+from knot.graph.review_state import apply_reviews
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
 

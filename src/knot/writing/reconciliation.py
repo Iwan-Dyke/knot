@@ -18,9 +18,8 @@ from knot.graph.assertions import GraphInputs
 from knot.graph.knowledge import rebuild
 from knot.graph.note_sources import add_note_sources
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, values
-from knot.ingestion.identity import verify_identity_changes
-from knot.reviewing.order import verify_join_branches
-from knot.reviewing.state import (
+from knot.graph.review_order import verify_join_branches
+from knot.graph.review_state import (
     EVENTS,
     ReviewEvent,
     fingerprint,
@@ -28,6 +27,7 @@ from knot.reviewing.state import (
     read_events,
     replay_reviews,
 )
+from knot.ingestion.identity import verify_identity_changes
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.writing.git import Git
 

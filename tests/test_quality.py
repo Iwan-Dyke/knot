@@ -35,14 +35,14 @@ class TestQuality:
         assert quality_data.files() == before
 
     def test_audit_preserves_accepted_reviews_and_all_files(self, quality_data):
-        from knot.reviewing import state
+        from knot.graph import review_state
 
         quality_data.claim()
         decide(
             quality_data.root, 'urn:claim', 'accept', reviewer='Owner', reason='Checked original.'
         )
         before = quality_data.files()
-        with patch.object(state, 'managed_path', wraps=state.managed_path) as paths:
+        with patch.object(review_state, 'managed_path', wraps=review_state.managed_path) as paths:
             result = audit(quality_data.root)
         assert sum(str(call.args[1]).endswith('.trig') for call in paths.call_args_list) == 1
         assert result['counts']['review_events'] == 1
