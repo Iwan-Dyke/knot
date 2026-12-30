@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import fcntl
-import json
 from collections.abc import Collection
 from pathlib import Path
 from typing import TypedDict
 
 from knot.shared.publication import dataset_lock
-from knot.shared.storage import atomic_json, managed_path
+from knot.shared.storage import atomic_json, managed_path, read_settings
 
 PATH = 'organisation/graph-priorities.json'
 LEVELS = ('normal', 'important', 'landmark')
@@ -24,21 +23,10 @@ class PriorityConflict(ValueError):
     """Two owner sessions changed the same choice."""
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError(f'Duplicate key in {PATH}')
-    return result
-
-
 def _read(root: Path) -> GraphPriorities:
-    path = managed_path(root, PATH)
-    if not path.exists():
-        return {'automatic': False, 'records': {}}
-    try:
-        data = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_unique)
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise ValueError(f'Invalid JSON in {PATH}') from error
+    data = read_settings(
+        root, PATH, default={'schema_version': 1, 'automatic': False, 'records': {}}
+    )
     if (
         not isinstance(data, dict)
         or set(data) != {'schema_version', 'automatic', 'records'}

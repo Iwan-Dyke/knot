@@ -5,15 +5,30 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+from functools import partial
 from pathlib import Path
 
 
-def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def unique_fields(
+    pairs: list[tuple[str, object]], *, duplicate: str = 'Duplicate JSON field'
+) -> dict[str, object]:
     """JSON object hook for decisions and immutable state. Never pick a last writer."""
     fields = dict(pairs)
     if len(fields) != len(pairs):
-        raise ValueError('Duplicate JSON field')
+        raise ValueError(duplicate)
     return fields
+
+
+def read_settings(root: Path, relative: str, *, default: object) -> object:
+    """Load optional UTF-8 settings with duplicate-key checks at every depth."""
+    path = managed_path(root, relative)
+    if not path.exists():
+        return default
+    unique = partial(unique_fields, duplicate=f'Duplicate key in {relative}')
+    try:
+        return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f'Invalid JSON in {relative}') from error
 
 
 def managed_path(root: str | Path, relative: str | Path) -> Path:

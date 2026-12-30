@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -10,7 +9,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from knot.graph.knowledge import Record
-from knot.shared.storage import managed_path
+from knot.shared.storage import read_settings
 
 PATH = 'organisation/library-folders.json'
 
@@ -22,13 +21,6 @@ class ThemeFolder(TypedDict):
     title: str
     notes: list[str]
     folders: list[ThemeFolder]
-
-
-def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError(f'Duplicate key in {PATH}')
-    return result
 
 
 def _slug(value: object) -> bool:
@@ -115,12 +107,9 @@ class _Plan:
 
 
 def _read(root: Path) -> dict[str, _Plan]:
-    path = managed_path(root, PATH)
-    if not path.exists():
-        return {}
     try:
-        data = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_unique)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        data = read_settings(root, PATH, default={'schema_version': 1, 'themes': {}})
+    except RecursionError as error:
         raise ValueError(f'Invalid JSON in {PATH}') from error
     if (
         not isinstance(data, dict)
