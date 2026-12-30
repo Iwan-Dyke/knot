@@ -24,7 +24,7 @@ ACTOR_TYPES = {VOCAB + 'Person', VOCAB + 'Group', 'http://www.w3.org/ns/prov#Age
 SPECIFIC_TYPES = {
     VOCAB + kind
     for kind in (
-        'Person Group Project Document Book Event Decision Action Outcome Concept Capability '
+        'Person Group Project Document Book Event Decision Action Task Outcome Concept Capability '
         'Competency MasteryCriterion Framework RoleGrade Tool Note'
     ).split()
 }

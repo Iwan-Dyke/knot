@@ -263,6 +263,7 @@ class TestMCP:
                 'knot_evaluate',
                 'knot_explain',
                 'knot_answer',
+                'knot_tasks',
             }
             assert all(t.annotations.read_only_hint for t in listed.tools)
             assert all(t.annotations.open_world_hint is False for t in listed.tools)
@@ -325,7 +326,7 @@ class TestMCP:
             evidence = json.loads(response.content[0].text)
             assert CLAIM in evidence['assertions']
             assert all('handle' in m for m in evidence['matches'])
-            assert len((await client.list_tools()).tools) == 5
+            assert len((await client.list_tools()).tools) == 6
 
     @pytest.mark.asyncio
     async def test_broad_discovery_does_not_expose_denied_subjects(self):
@@ -439,6 +440,7 @@ class TestMCP:
                 'knot_evaluate',
                 'knot_explain',
                 'knot_answer',
+                'knot_tasks',
             }
             result = await client.call_tool('knot_lookup', {'query': 'Recovery'})
             assert not result.is_error

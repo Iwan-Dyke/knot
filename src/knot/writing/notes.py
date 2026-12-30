@@ -502,6 +502,16 @@ class StaleRevision(ValueError):
     """The current head no longer matches the writer's expected revision."""
 
 
+def registry_token(root: str | Path) -> str:
+    """An optimistic token for a decision based on several native note heads."""
+    return digest(_encode(_registry(root)))
+
+
+def _check_registry(registry: _Registry, expected: str | None) -> None:
+    if expected is not None and digest(_encode(registry)) != expected:
+        raise StaleRevision('Note registry changed; reload before saving')
+
+
 def create_note(
     root: str | Path,
     body: str | bytes = '',
@@ -517,6 +527,7 @@ def create_note(
     navigation: dict[str, Any] | None = None,
     note_id: str | None = None,
     review_safe: bool = False,
+    expected_registry: str | None = None,
 ) -> Note:
     """Create an independent note and its first immutable revision."""
     content = _body(body)
@@ -537,6 +548,7 @@ def create_note(
     root = Path(root).resolve()
     with _writer(root, review_safe=review_safe):
         registry = _registry(root)
+        _check_registry(registry, expected_registry)
         note = note_id or NOTE + str(uuid4())
         if note in registry['notes']:
             raise NoteExists('Note identifier already exists')
@@ -612,6 +624,7 @@ def save_note(
     derivation: dict[str, Any] | None | _Keep = KEEP,
     navigation: dict[str, Any] | None | _Keep = KEEP,
     review_safe: bool = False,
+    expected_registry: str | None = None,
 ) -> Note:
     """Save against an expected head; omitted state is preserved, None clears it.
 
@@ -624,6 +637,7 @@ def save_note(
     root = Path(root).resolve()
     with _writer(root, review_safe=review_safe):
         registry = _registry(root)
+        _check_registry(registry, expected_registry)
         previous = _history(root, note, registry)[-1]
         if previous['revision'] != expected:
             raise StaleRevision('Note head changed; reload before saving')

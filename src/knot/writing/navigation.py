@@ -11,6 +11,7 @@ from uuid import UUID
 from pyoxigraph import NamedNode
 
 from knot.graph.rdf import DERIVED, LABEL, RDF_TYPE, VOCAB, Dataset
+from knot.shared.task_identity import declares_task
 
 
 def theme_choices(root: str | Path) -> list[dict[str, Any]]:
@@ -20,7 +21,7 @@ def theme_choices(root: str | Path) -> list[dict[str, Any]]:
 
 
 def validate_navigation(value: object, body: str | None = None) -> None:
-    from knot.shared.vocabulary import TYPES
+    from knot.shared.vocabulary import DECLARABLE_TYPES
     from knot.writing.notes import _note_id
 
     if not isinstance(value, dict) or set(value) != {'themes', 'links', 'declarations'}:
@@ -60,7 +61,7 @@ def validate_navigation(value: object, body: str | None = None) -> None:
         if str(UUID(entity['id'].removeprefix('urn:knot:entity:'))) != entity['id'][16:]:
             raise ValueError('Invalid declared entity UUID')
         if (
-            entity['type'] not in TYPES
+            entity['type'] not in DECLARABLE_TYPES
             or not isinstance(entity['label'], str)
             or not entity['label'].strip()
         ):
@@ -138,6 +139,8 @@ def project_navigation(
         eid = (bindings or {}).get(original, original).value
         dataset.add(eid, LABEL, entity['label'], literal=True, graph=graph)
         dataset.add(eid, RDF_TYPE, VOCAB + entity['type'], graph=graph)
+        if declares_task(saved, entity):
+            dataset.add(eid, RDF_TYPE, VOCAB + 'Task', graph=graph)
         dataset.add(eid, DERIVED, saved['revision'], graph=graph)
         dataset.add(eid, VOCAB + 'reviewStatus', VOCAB + 'Unreviewed', graph=graph)
         dataset.add(eid, VOCAB + 'quote', entity['quote'], literal=True, graph=graph)

@@ -18,6 +18,7 @@ from knot.diagnostics.reports import READ_ERRORS, Counts, Reporter
 from knot.graph.assertions import identity_bindings
 from knot.graph.rdf import META, VOCAB, term_value, values
 from knot.shared.storage import managed_path
+from knot.shared.task_identity import declares_task
 from knot.shared.vocabulary import TYPES
 from knot.writing.notes import Note
 
@@ -197,6 +198,10 @@ def audit_names(
         for declared in (saved.get('navigation') or {}).get('declarations', []):
             entity = bindings.get(declared['id'], declared['id'])
             canonical_types[entity].add(VOCAB + declared['type'])
+            if declares_task(saved, declared):
+                canonical_types[entity].add(VOCAB + 'Task')
+            canonical_labels.setdefault(entity, set()).add(declared['label'])
+            current_labels.setdefault(entity, declared['label'])
     endpoints, literal_counts = graph.endpoints, graph.literal_counts
     collisions: SetsById = defaultdict(set)
     for entity, aliases in sorted(canonical_labels.items()):

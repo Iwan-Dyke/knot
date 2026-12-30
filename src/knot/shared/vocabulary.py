@@ -22,6 +22,7 @@ TYPES = {
     'Event',
     'Decision',
     'Action',
+    'Task',
     'Outcome',
     'Concept',
     'Capability',
@@ -31,6 +32,11 @@ TYPES = {
     'Group',
     'Tool',
 }
+
+
+# Task typing is projected from a verified Action-backed task record. Writing
+# the new type directly would break earlier native manifest readers.
+DECLARABLE_TYPES = TYPES - {'Task'}
 
 
 def local_name(iri: str) -> str:

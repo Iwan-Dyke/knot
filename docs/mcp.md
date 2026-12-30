@@ -328,3 +328,7 @@ Core commands do not require the SDK. Protocol tests require the `dev` or `mcp`
 extra; core scope tests run independently. [ADR 0021](../design_decisions/0021-scoped-local-mcp-server.md)
 records the transport and access decisions. Remote HTTP hosting and multi-user
 authentication remain separate work.
+
+## Current task state
+
+For explicit tasks, whole-dataset readers can call `knot_tasks` with an exact task entity or status and bounded pagination. This returns operational task state and pinned evidence, rather than treating a historical TODO as current. Owner-write sessions also expose `knot_task_create` and `knot_task_decide`; see [Tasks](tasks.md). Scoped readers receive neither the global task projection nor task writes.

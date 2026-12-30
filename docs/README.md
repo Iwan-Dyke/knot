@@ -16,6 +16,7 @@ Both work without a pre-existing dataset.
 | [Evaluation](evaluation.md) | Deterministic coverage via CLI and scoped MCP, checked question templates, requests, receipts and limits |
 | [Decision explanations](explanations.md) | Preview, explicitly review, withdraw and reuse exact source-backed wording |
 | [Viewer](viewer.md) | Library, Graph, Questions, Review, Idle, optional local editing, synthetic demo, visual themes and the supported legacy viewer |
+| [Tasks](tasks.md) | Source-backed commitments, current task state and Work Agenda compatibility |
 | [Reviews](reviews.md) | Assertion acceptance/correction, history and identity review |
 | [Organisation](organisation.md) | Add/import knowledge themes, type suggestions and separate theme review |
 | [Datasets](datasets.md) | Folder selection, authoritative files, backups, import and Git limitations |
@@ -60,6 +61,7 @@ launcher or package. The command families are intentionally distinct:
 
 | Task | Command |
 | --- | --- |
+| Create or inspect explicit commitments | `knot task create`, `knot task list`, `knot task decide` |
 | Capture, revise or resume notes | `knot add`, `knot save`, `knot resume`; `just notes` exposes the same CLI |
 | Write a curated note interactively | `knot curate` |
 | Validate/publish an assertion candidate JSON file | `just curate check FILE`, `just curate publish FILE` |

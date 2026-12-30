@@ -24,7 +24,7 @@ from knot.graph.rdf import term_value
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.reviewing.state import inspect_assertion
 from knot.reviewing.writer import decide
-from knot.shared.vocabulary import KINDS, TYPES
+from knot.shared.vocabulary import DECLARABLE_TYPES, KINDS
 from knot.writing.navigation import theme_choices
 from knot.writing.notes import (
     _canonical_entities,
@@ -180,7 +180,7 @@ def _register_catalogue(tools: _OwnerTools) -> None:
                 'write_enabled': True,
                 'review_enabled': tools.allow_review,
                 'kinds': sorted(KINDS),
-                'entity_types': sorted(TYPES),
+                'entity_types': sorted(DECLARABLE_TYPES),
                 'metadata_fields': sorted(METADATA),
                 'navigation': {
                     'themes': [{'id': 'existing-theme-slug', 'label': 'Catalogue label'}],
@@ -535,6 +535,74 @@ def _register_review(tools: _OwnerTools) -> None:
             )
 
 
+def _register_tasks(tools: _OwnerTools) -> None:
+    from knot.interfaces import task_client
+
+    @tools.tool(write=True)
+    def knot_task_create(
+        entity: Identifier,
+        title: ShortText,
+        why: ShortText,
+        kind: Literal['commitment', 'review'],
+        source_revision: Identifier,
+        quote: Body,
+        character_offset: Offset,
+        agent: ShortText,
+        related_entities: list[Identifier] | None = None,
+        due: str | None = None,
+    ) -> str:
+        """Create an explicit source-backed Task. Retain the entity UUID for retries.
+
+        Choose commitment only for an explicit owner commitment; uncertain follow-ups
+        require review. Evidence and related entities must already exist.
+        """
+        return tools.encode(
+            task_client.create_task(
+                tools.root,
+                entity=entity,
+                title=title,
+                why=why,
+                kind=kind,
+                source_revision=source_revision,
+                quote=quote,
+                character_offset=character_offset,
+                agent=agent,
+                related_entities=related_entities,
+                due=due,
+            )
+        )
+
+    @tools.tool(write=True)
+    def knot_task_decide(
+        id: Identifier,
+        revision: Identifier,
+        expected: Identifier | None,
+        command: Literal['focus', 'next', 'later', 'accept', 'complete', 'dismiss', 'reopen'],
+    ) -> str:
+        """Apply an explicitly authorised task decision using the last observed revisions.
+
+        Task decisions are not claim acceptance. Never infer completion.
+        """
+        result = task_client.project(
+            tools.root,
+            {
+                'id': id,
+                'revision': revision,
+                'expected': expected,
+                'command': command,
+            },
+        )
+        if result['state'] != 'agenda':
+            return tools.encode(result)
+        return tools.encode(
+            {
+                'state': 'agenda',
+                'expected': result['expected'],
+                'item': next(row for row in result['items'] if row['id'] == id),
+            }
+        )
+
+
 def register_owner_tools(
     server: MCPServer, root: Path, ceiling: int, *, allow_review: bool
 ) -> None:
@@ -545,4 +613,5 @@ def register_owner_tools(
     _register_candidates(tools)
     _register_assertions(tools)
     _register_maintenance(tools)
+    _register_tasks(tools)
     _register_review(tools)

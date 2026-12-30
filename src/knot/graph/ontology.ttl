@@ -11,6 +11,7 @@ k:Book a rdfs:Class ; rdfs:subClassOf k:Document ; rdfs:comment "A book as a wor
 k:Event a rdfs:Class ; rdfs:subClassOf k:Entity ; rdfs:comment "An occurrence situated in time or context." .
 k:Decision a rdfs:Class ; rdfs:subClassOf k:Entity ; rdfs:comment "A recorded choice, not evidence that its intended outcome occurred." .
 k:Action a rdfs:Class ; rdfs:subClassOf k:Entity ; rdfs:comment "An activity undertaken or proposed; assertion context distinguishes these." .
+k:Task a rdfs:Class ; rdfs:subClassOf k:Action ; rdfs:comment "An explicitly tracked actionable commitment or proposed follow-up; its operational state is separate from evidence review." .
 k:Outcome a rdfs:Class ; rdfs:subClassOf k:Entity ; rdfs:comment "A reported result, subject to its assertion's provenance and uncertainty." .
 k:Concept a rdfs:Class ; rdfs:subClassOf k:Entity ; rdfs:comment "An idea or abstraction usable across different subjects." .
 k:Capability a rdfs:Class ; rdfs:subClassOf k:Concept ; rdfs:comment "An ability; its definition is distinct from an assessment of a person." .

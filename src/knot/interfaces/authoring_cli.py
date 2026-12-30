@@ -15,7 +15,7 @@ from knot.graph.resources import ONTOLOGY_PATH
 from knot.interfaces.console import _ask, _choose, _evidence, _required, _wizard
 from knot.retrieval_engine.context import lookup
 from knot.shared.storage import atomic_json, managed_path
-from knot.shared.vocabulary import KINDS, TYPES
+from knot.shared.vocabulary import DECLARABLE_TYPES, KINDS
 from knot.writing.authoring import (
     _draft_path,
     agent_task,
@@ -57,7 +57,7 @@ def _entities(root: str | Path, draft: Draft) -> None:
                     'These names already exist. Create a distinct referent anyway? [y/N]'
                 ).lower() not in ('y', 'yes'):
                     continue
-            kind = _choose('Entity type', [(t, t) for t in sorted(TYPES)])
+            kind = _choose('Entity type', [(t, t) for t in sorted(DECLARABLE_TYPES)])
             if kind is None:
                 continue
             evidence = _evidence(draft['body'])

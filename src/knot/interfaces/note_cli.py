@@ -28,6 +28,7 @@ def _app_hint(result: Mapping[str, Any], data_root: str | Path) -> None:
 
 
 DELEGATES = {
+    'task': ('knot.interfaces.task_cli', True, 'Create, list and update source-backed tasks'),
     'answer': (
         'knot.interfaces.answer_cli',
         True,

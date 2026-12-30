@@ -341,6 +341,62 @@ def _register_retrieval_tools(
         return _bounded(result, budget, compact_response=compact, diagnostics=diagnostics)
 
 
+def _register_task_reads(server: MCPServer, root: Path, ceiling: int) -> None:
+    """A whole-dataset grant is required; a scoped snapshot is not global task state."""
+    from knot.interfaces import task_client
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+        ),
+        structured_output=False,
+    )
+    def knot_tasks(
+        entity: str | None = None,
+        status: Literal['open', 'review', 'done', 'dismissed'] | None = None,
+        offset: Annotated[int, Field(ge=0, strict=True)] = 0,
+        limit: Annotated[int, Field(ge=1, le=100, strict=True)] = 20,
+    ) -> str:
+        """Read current KNOT task decisions, source evidence and related entity IDs.
+
+        Available only to a whole-dataset reader. Pass the exact task entity or ID
+        to distinguish current operational state from historical source prose.
+        """
+        try:
+            result = task_client.project(root)
+        except (ValueError, TypeError, OSError, KeyError):
+            raise ToolError('Task projection unavailable; inspect dataset state.') from None
+        if result['state'] != 'agenda':
+            raise ToolError('Task projection invalid; inspect task evidence and decisions.')
+        items = sorted(
+            (
+                row
+                for row in result['items']
+                if (entity is None or entity in (row.get('entity'), row['id']))
+                and (status is None or status == row['status'])
+            ),
+            key=lambda row: row['id'],
+        )
+        selected = items[offset : offset + limit]
+        while True:
+            end = offset + len(selected)
+            payload = {
+                'expected': result['expected'],
+                'items': selected,
+                'total': len(items),
+                'next_offset': end if end < len(items) else None,
+            }
+            text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+            if (
+                result_size(CallToolResult(content=[TextContent(type='text', text=text)]))
+                <= ceiling
+            ):
+                return text
+            if len(selected) <= 1:
+                raise ToolError('Task result exceeds server ceiling.')
+            selected.pop()
+
+
 def create_server(
     root: str | Path,
     scope: AccessScope = AccessScope(),
@@ -367,7 +423,14 @@ def create_server(
         version='0.3.0',
         log_level='WARNING',
         subscriptions=False,
-        instructions=_instructions(allow_write=allow_write),
+        instructions=_instructions(allow_write=allow_write)
+        + (
+            ' For current commitments and completion state, use knot_tasks rather than '
+            'treating historical TODO prose as current. Task decisions are distinct from '
+            'assertion review; never infer completion.'
+            if scope.whole_dataset
+            else ''
+        ),
     )
     _register_retrieval_tools(server, root, scope, ceiling)
 
@@ -382,6 +445,9 @@ def create_server(
     from knot.interfaces.mcp_answering import register_answer_tool
 
     register_answer_tool(server, root, scope, ceiling)
+
+    if scope.whole_dataset:
+        _register_task_reads(server, root, ceiling)
 
     if allow_write:
         from knot.interfaces.mcp_authoring import register_owner_tools
