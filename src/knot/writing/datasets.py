@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from knot.shared.datasets import config_path, read_config
+from knot.shared.datasets import config_path, read_config, resolve_data_root
 from knot.shared.storage import atomic_json, managed_path, validate_dataset_paths
 
 TRANSIENTS = ('drafts/', 'views/', '.local-runtime/', 'notes/.lock', 'reviews/.lock')
@@ -26,6 +26,17 @@ def is_dataset(root: str | Path) -> bool:
     return managed_path(root, 'notes/registry.json').is_file() or any(
         managed_path(root, 'graph').glob('*.trig')
     )
+
+
+def require_existing_dataset(root: Path) -> None:
+    """Owner clients must use an explicit canonical dataset without redirects or creation."""
+    if (
+        not isinstance(root, Path)
+        or not root.is_absolute()
+        or root != resolve_data_root(root)
+        or not is_dataset(root)
+    ):
+        raise ValueError('Missing or redirected dataset')
 
 
 def select(root: str | Path) -> Path:

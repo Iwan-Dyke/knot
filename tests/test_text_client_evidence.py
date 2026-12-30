@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from retrieval_fixture import ROUTE, make_fixture
 
+from knot.interfaces import task_client
 from knot.interfaces import text_client as client
 from knot.writing.notes import create_note, read_note
 
@@ -45,14 +46,19 @@ class TestEditorEvidence:
             client.save(root, note, 'Stale edit', expected=original, agent='Fixture')
         assert registry.read_bytes() == raw
 
-    def test_requires_an_explicit_canonical_dataset(self, tmp_path):
+    @pytest.mark.parametrize(
+        'snapshot', [client.snapshot, task_client.snapshot], ids=['text', 'tasks']
+    )
+    def test_requires_an_explicit_canonical_dataset(self, tmp_path, snapshot):
         real = tmp_path / 'real'
         make_fixture(real)
         link = tmp_path / 'alias'
         link.symlink_to(real, target_is_directory=True)
-        for invalid in (None, Path('.'), link):
-            with pytest.raises(ValueError, match='dataset'):
-                client.snapshot(invalid)
+        absent = tmp_path / 'absent'
+        for invalid in (None, Path('.'), link, absent):
+            with pytest.raises(ValueError, match='Missing or redirected dataset'):
+                snapshot(invalid)
+        assert not absent.exists()
 
     def test_snapshot_and_exact_passage_remain_tied_to_one_generation(self, root):
         signature, model = client.snapshot(root)

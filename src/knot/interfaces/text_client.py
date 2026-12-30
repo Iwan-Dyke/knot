@@ -12,11 +12,10 @@ from knot.evidence.pins import SourcePin
 from knot.presentation import library_snapshot
 from knot.presentation.library_query import Table, preview
 from knot.presentation.library_snapshot import Snapshot, build_snapshot, input_signature
-from knot.shared.datasets import resolve_data_root
 from knot.shared.generation import DatasetChanged, read_generation
 from knot.shared.storage import DATASET_DIRECTORIES, digest
 from knot.shared.vocabulary import local_name as local_name
-from knot.writing.datasets import is_dataset
+from knot.writing.datasets import require_existing_dataset
 from knot.writing.notes import Note, NoteExists, StaleRevision, create_note, read_note, save_note
 
 CONTRACT = 'knot.text/1'
@@ -74,19 +73,9 @@ class Conflict(ValueError):
         self.current = {key: latest[key] for key in ('body', 'revision', 'format', 'title')}
 
 
-def _check(root: Path) -> None:
-    if (
-        not isinstance(root, Path)
-        or not root.is_absolute()
-        or root != resolve_data_root(root)
-        or not is_dataset(root)
-    ):
-        raise ValueError('Missing or redirected dataset')
-
-
 @contextmanager
 def _reading(root: Path) -> Iterator[None]:
-    _check(root)
+    require_existing_dataset(root)
     try:
         with read_generation(root):
             yield
@@ -228,7 +217,7 @@ def create(
     reason: str | None = None,
 ) -> str:
     """Return the revision. Only an identical original write may be retried."""
-    _check(root)
+    require_existing_dataset(root)
     if not isinstance(body, str) or not note or not agent:
         raise ValueError('Missing editor input')
     try:
@@ -265,7 +254,7 @@ def save(
     root: Path, note: str, body: str, *, expected: str, agent: str, reason: str | None = None
 ) -> str:
     """Edit only ordinary notes. Native locking and head validation remain authoritative."""
-    _check(root)
+    require_existing_dataset(root)
     if not isinstance(body, str) or not expected or not agent:
         raise ValueError('Missing editor input')
     if read_note(root, note).get('derivation') is not None:

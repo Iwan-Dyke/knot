@@ -16,10 +16,9 @@ from knot.presentation.task_records import (
     restore,
     task_body,
 )
-from knot.shared.datasets import resolve_data_root
 from knot.shared.generation import read_generation
 from knot.shared.task_identity import QUALIFICATIONS, task_key, task_note
-from knot.writing.datasets import is_dataset
+from knot.writing.datasets import require_existing_dataset
 from knot.writing.notes import (
     NoteExists,
     StaleRevision,
@@ -32,18 +31,8 @@ from knot.writing.notes import (
 CONTRACT = 'knot.tasks/1'
 
 
-def _check(root: Path) -> None:
-    if (
-        not isinstance(root, Path)
-        or not root.is_absolute()
-        or root != resolve_data_root(root)
-        or not is_dataset(root)
-    ):
-        raise ValueError('Missing or redirected dataset')
-
-
 def snapshot(root: Path) -> dict[str, Any]:
-    _check(root)
+    require_existing_dataset(root)
     with read_generation(root):
         model = build_snapshot(root, render_html=False)
         return {**model, 'task_registry_token': registry_token(root)}
@@ -117,7 +106,7 @@ def create_task(
     'commitment' is explicitly owned; 'review' requires an owner's choice.
     This creates a curated record, not an accepted substantive assertion.
     """
-    _check(root)
+    require_existing_dataset(root)
     note = task_note(entity)
     body = task_body(title, why, kind, due)
     if not agent or not isinstance(agent, str) or len(quote) > 800:
