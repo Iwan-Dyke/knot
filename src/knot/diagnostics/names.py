@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
-import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +11,10 @@ from typing import TYPE_CHECKING
 from pyoxigraph import Literal, NamedNode
 
 from knot.curating.entity_labels import apply_entity_labels
+from knot.curating.names import CONTEXT_NAME as CONTEXT_NAME
+from knot.curating.names import GENERIC_NAMES, name_issues, normalise_name
+from knot.curating.names import NUMERIC_NAME as NUMERIC_NAME
+from knot.curating.names import name_warnings as name_warnings
 from knot.curating.rules import relationship_warnings
 from knot.diagnostics.reports import READ_ERRORS, Counts, Reporter
 from knot.evidence.revisions import Note
@@ -24,58 +26,6 @@ from knot.shared.vocabulary import TYPES
 
 if TYPE_CHECKING:
     from knot.diagnostics.graph_audit import GraphAudit, SetsById
-
-GENERIC_NAMES = {'result', 'update', 'meeting', 'question', 'action', 'notes', 'untitled'}
-NUMERIC_NAME = re.compile(r'[+-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?')
-CONTEXT_NAME = re.compile(
-    r'^(?:built|reviewed|completed|delivered|implemented|selected|improved|resolved|'
-    r'achieved|updated|suitable candidate selected|successfully|the team|this|that|it)(?:\W|$)',
-    re.IGNORECASE,
-)
-
-
-def _normalise(label: str) -> str:
-    return ' '.join(re.findall(r'\w+', unicodedata.normalize('NFKC', label).casefold()))
-
-
-def _name_issues(label: str) -> dict[str, str]:
-    """Conservative review prompts, not rules for rejecting natural language or identity."""
-    issues = {}
-    normalised = _normalise(label)
-    if NUMERIC_NAME.fullmatch(label.strip()):
-        issues['numeric_entity_name'] = (
-            'Numeric-only referent: confirm whether this is a title/identifier or an attribute value'
-        )
-    if normalised in GENERIC_NAMES | {'team', 'project', 'work', 'outcome', 'event', 'activity'}:
-        issues['generic_entity_name'] = 'Name lacks a distinguishing subject or scope'
-    if CONTEXT_NAME.search(label.strip()):
-        issues['context_dependent_entity_name'] = (
-            'Claim-like or deictic phrase: identify its subject, activity or reported outcome'
-        )
-    words = normalised.split()
-    if len(words) >= 20 or (
-        len(words) >= 10
-        and (
-            label.rstrip().endswith(('.', '!', '?'))
-            or re.search(r'\b(is|are|was|were|has|have|will|should|can|could)\b', normalised)
-        )
-    ):
-        issues['sentence_like_entity'] = (
-            'Sentence-like name: consider a note/assertion or a concise referent name'
-        )
-    if len(re.split(r'\s*[;|]\s*|\s+/\s+', label)) >= 3:
-        issues['compound_entity_candidate'] = (
-            'Several listed subjects may be independent referents; inspect granularity without splitting automatically'
-        )
-    return issues
-
-
-def name_warnings(label: str) -> list[dict[str, str]]:
-    """Shared editorial prompts; a name cannot establish a referent's identity."""
-    return [
-        {'code': code, 'detail': detail, 'label': label}
-        for code, detail in _name_issues(label).items()
-    ]
 
 
 @dataclass(frozen=True)
@@ -206,7 +156,7 @@ def audit_names(
     collisions: SetsById = defaultdict(set)
     for entity, aliases in sorted(canonical_labels.items()):
         for label in sorted(aliases):
-            normalised = _normalise(label)
+            normalised = normalise_name(label)
             if not normalised or normalised in GENERIC_NAMES or label.startswith('urn:'):
                 report(
                     'warnings',
@@ -239,7 +189,7 @@ def audit_names(
         if kinds & ((entity_types - {VOCAB + 'Document', VOCAB + 'Note'}) | {VOCAB + 'Entity'})
     }
     current_collisions: SetsById = defaultdict(set)
-    name_issues: SetsById = defaultdict(set)
+    affected_by_issue: SetsById = defaultdict(set)
     for entity in sorted(entity_referents):
         if not canonical_labels.get(entity):
             report('warnings', 'missing_entity_name', entity, 'No human-readable label found')
@@ -248,11 +198,11 @@ def audit_names(
         current_label = current_labels.get(entity)
         if current_label is None:
             continue
-        normalised = _normalise(current_label)
+        normalised = normalise_name(current_label)
         if normalised:
             current_collisions[normalised].add(entity)
-        for code, detail in _name_issues(current_label).items():
-            name_issues[code].add(entity)
+        for code, detail in name_issues(current_label).items():
+            affected_by_issue[code].add(entity)
             report('warnings', code, entity, detail, label=current_label)
     duplicate_groups = [ids for ids in current_collisions.values() if len(ids) > 1]
     for name, entities in sorted(current_collisions.items()):
@@ -272,9 +222,9 @@ def audit_names(
         ('current_generic_name_nodes', 'generic_entity_name'),
         ('current_context_dependent_name_nodes', 'context_dependent_entity_name'),
     ):
-        counts[key] = len(name_issues[code])
+        counts[key] = len(affected_by_issue[code])
     counts['current_granularity_candidate_nodes'] = len(
-        name_issues['sentence_like_entity'] | name_issues['compound_entity_candidate']
+        affected_by_issue['sentence_like_entity'] | affected_by_issue['compound_entity_candidate']
     )
     counts['current_name_duplicate_groups'] = len(duplicate_groups)
     counts['current_name_duplicate_nodes'] = sum(map(len, duplicate_groups))

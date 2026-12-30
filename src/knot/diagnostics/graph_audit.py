@@ -8,8 +8,8 @@ from pathlib import Path
 
 from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
+from knot.curating.names import NUMERIC_NAME
 from knot.curating.rules import validate_relationship
-from knot.diagnostics.names import NUMERIC_NAME
 from knot.diagnostics.reports import READ_ERRORS, Counts, Reporter
 from knot.evidence.note_schema import REVISION
 from knot.graph.rdf import (

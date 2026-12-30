@@ -11,6 +11,7 @@ from typing import Any, TypedDict, cast, overload
 
 from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
+from knot.curating.names import name_warnings
 from knot.curating.provenance import SourcePin, _Sources, _validate_pins
 from knot.curating.rules import relationship_warnings, validate_relationship
 from knot.evidence.note_schema import REVISION
@@ -29,6 +30,9 @@ from knot.graph.rdf import (
 from knot.graph.review_state import apply_reviews
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
+from knot.shared.storage import managed_path
+from knot.shared.theme_definitions import theme_choices
+from knot.shared.vocabulary import KINDS
 
 
 class CandidatePreview(TypedDict):
@@ -91,33 +95,26 @@ def _endpoint(value: object, *, literal: bool = False) -> NamedNode | Literal:
     return Literal(value['value'])
 
 
-def _safe_path(root: Path, relative: str | Path) -> Path:
-    from knot.shared.storage import managed_path
-
-    return managed_path(root, relative)
-
-
 def _raw_store(root: Path) -> Store:
     store = Store()
-    for path in sorted(_safe_path(root, 'graph').glob('*.trig')):
-        store.load(path=_safe_path(root, path.relative_to(root)), format=RdfFormat.TRIG)
+    for path in sorted(managed_path(root, 'graph').glob('*.trig')):
+        store.load(path=managed_path(root, path.relative_to(root)), format=RdfFormat.TRIG)
     return store
 
 
 def validate_classification(root: str | Path, classification: object) -> None:
-    if classification is not None:
-        from knot.shared.vocabulary import KINDS
-        from knot.writing.navigation import theme_choices
-
-        if (
-            not isinstance(classification, dict)
-            or set(classification) != {'kind', 'themes'}
-            or classification['kind'] not in KINDS
-            or not isinstance(classification['themes'], list)
-            or any(
-                t not in {v['id'] for v in theme_choices(root)} for t in classification['themes']
-            )
-        ):
+    if classification is None:
+        return
+    if (
+        not isinstance(classification, dict)
+        or set(classification) != {'kind', 'themes'}
+        or classification['kind'] not in KINDS
+        or not isinstance(classification['themes'], list)
+    ):
+        raise ValueError('Invalid candidate classification')
+    if classification['themes']:
+        available = {theme['id'] for theme in theme_choices(root)}
+        if any(theme not in available for theme in classification['themes']):
             raise ValueError('Invalid candidate classification')
 
 
@@ -200,7 +197,6 @@ def _candidate_warnings(
         subject=canonical_subject,
         object=canonical_object,
     )
-    from knot.diagnostics.names import name_warnings
 
     for endpoint in ('subject', 'object'):
         if 'id' in candidate[endpoint]:
@@ -295,8 +291,8 @@ def publish_candidate(root: str | Path, candidate: dict[str, Any]) -> dict[str, 
     # Fail invalid input before even creating a lock. Recheck under the same lock
     # used by review writes so retry cannot undo an intervening owner decision.
     prepare_candidate(root, candidate)
-    path = _safe_path(root, 'graph/additions.trig')
-    lock_path = _safe_path(root, 'reviews/.lock')
+    path = managed_path(root, 'graph/additions.trig')
+    lock_path = managed_path(root, 'reviews/.lock')
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with dataset_lock(root), lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

@@ -39,9 +39,9 @@ from knot.reviewing.identities import history as identity_history
 from knot.shared.generation import consistent_read
 from knot.shared.publication import require_published
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
+from knot.shared.theme_definitions import read_catalogue
 from knot.shared.vocabulary import TYPES, local_name
 from knot.writing.graph_priorities import GraphPriorities, graph_priorities
-from knot.writing.themes import read_catalogue
 
 
 def _fingerprints(

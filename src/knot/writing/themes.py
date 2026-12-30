@@ -2,30 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, managed_path
+from knot.shared.theme_definitions import read_catalogue as read_catalogue
 from knot.shared.theme_definitions import validate_themes
-
-
-def read_catalogue(root: str | Path) -> dict[str, Any]:
-    path = managed_path(root, 'organisation/catalogue.json')
-    catalogue = (
-        json.loads(path.read_bytes())
-        if path.exists()
-        else {
-            'themes': [],
-            'entity_types': {},
-            'overrides': {},
-        }
-    )
-    if not isinstance(catalogue, dict):
-        raise ValueError('Organisation catalogue must be an object')
-    validate_themes(catalogue.get('themes'))
-    return catalogue
 
 
 def add_themes(root: str | Path, definitions: list[dict[str, Any]]) -> list[dict[str, Any]]:

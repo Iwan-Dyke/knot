@@ -10,12 +10,7 @@ from pyoxigraph import NamedNode
 from knot.evidence.note_schema import validate_navigation as validate_navigation
 from knot.evidence.revisions import list_notes, read_note
 from knot.graph.note_projection import project_navigation as project_navigation
-
-
-def theme_choices(root: str | Path) -> list[dict[str, Any]]:
-    from knot.writing.themes import read_catalogue
-
-    return read_catalogue(root)['themes']
+from knot.shared.theme_definitions import theme_choices as theme_choices
 
 
 def validate_selection(

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
+from typing import Any
+
+from knot.shared.storage import managed_path
 
 
 def validate_themes(themes: object) -> None:
@@ -33,3 +38,24 @@ def validate_themes(themes: object) -> None:
             raise ValueError('Theme description must be text')
         if type(theme.get('include_frameworks', False)) is not bool:
             raise ValueError('Theme include_frameworks must be a boolean')
+
+
+def read_catalogue(root: str | Path) -> dict[str, Any]:
+    path = managed_path(root, 'organisation/catalogue.json')
+    catalogue = (
+        json.loads(path.read_bytes())
+        if path.exists()
+        else {
+            'themes': [],
+            'entity_types': {},
+            'overrides': {},
+        }
+    )
+    if not isinstance(catalogue, dict):
+        raise ValueError('Organisation catalogue must be an object')
+    validate_themes(catalogue.get('themes'))
+    return catalogue
+
+
+def theme_choices(root: str | Path) -> list[dict[str, Any]]:
+    return read_catalogue(root)['themes']

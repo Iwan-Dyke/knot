@@ -6,7 +6,7 @@ from pyoxigraph import Store
 
 from knot.diagnostics.reports import Counts, Reporter
 from knot.evidence.revisions import Note
-from knot.presentation.relationship_labels import association_labels, relationship_label
+from knot.graph.relationship_labels import association_labels, relationship_label
 
 
 def audit_captions(

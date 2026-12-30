@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import copy
 import json
+from unittest.mock import patch
 
 import pytest
 from pyoxigraph import Literal, NamedNode
 
-from knot.curation import prepare_candidate, publish_candidate
+from knot.curation import prepare_candidate, publish_candidate, validate_classification
 from knot.curation_rules import relationship_warnings, validate_relationship
 from knot.notes import create_note, read_note
 from knot.provenance import source_pin
@@ -62,6 +63,20 @@ class TestCuration:
         assert not retried['created']
         assert self.files() == after_review
         assert read_note(self.root, self.source['note']) == self.source
+
+    def test_classification_checks_all_themes_against_one_catalogue(self):
+        themes = [{'id': 'habitats'}, {'id': 'seasons'}]
+        with patch('knot.curating.candidates.theme_choices', return_value=themes) as choices:
+            validate_classification(self.root, {'kind': 'Observation', 'themes': []})
+            choices.assert_not_called()
+            validate_classification(
+                self.root, {'kind': 'Observation', 'themes': ['seasons', 'habitats']}
+            )
+            choices.assert_called_once_with(self.root)
+            with pytest.raises(ValueError, match='Invalid candidate classification'):
+                validate_classification(
+                    self.root, {'kind': 'Observation', 'themes': ['seasons', 'missing']}
+                )
 
     def test_invalid_candidates_leave_all_files_unchanged(self, subtests):
         before = self.files()
