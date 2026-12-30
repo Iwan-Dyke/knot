@@ -19,9 +19,9 @@ from knot.evidence.pins import Citation
 from knot.evidence.reader import EvidenceReader
 from knot.retrieval_engine.context import Prepared, _prepare
 from knot.retrieval_engine.graph import _retrieve
-from knot.retrieval_engine.policy import Policy
+from knot.retrieval_engine.policy import Limits, Policy
 from knot.retrieval_engine.response import Envelope, _quotation, serialise
-from knot.retrieval_engine.search import Limits, _retrieve_ranked
+from knot.retrieval_engine.search import _retrieve_ranked
 from knot.shared.datasets import cli_data_root
 from knot.shared.generation import consistent_read
 from knot.shared.storage import digest

@@ -71,43 +71,96 @@ class _NoteAudit:
     current: list[Note]
 
 
-def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter) -> _NoteAudit:
+def _load_notes(
+    root: Path, counts: Counts, report: Reporter
+) -> tuple[Registry, dict[str, list[Note]], _NoteAudit]:
     revisions: dict[str, Note] = {}
     bodies: SetsById = defaultdict(set)
-    valid_derivations: dict[str, dict[str, Any]] = {}
-    conversational = []
     try:
         registry = read_registry(root)
     except READ_ERRORS as error:
         report('errors', 'invalid_note_registry', 'notes/registry.json', error)
         registry = {'schema_version': 2, 'notes': {}, 'history': {}}
     counts['native_notes'] = len(registry['notes'])
-    histories = []
+    histories = {}
     for note in sorted(registry['notes']):
         try:
             history = read_history(root, note, registry)
         except READ_ERRORS as error:
             report('errors', 'invalid_note_history', note, error)
             continue
-        histories.append((note, history))
+        histories[note] = history
         for saved in history:
             revision = saved['revision']
             revisions[revision] = saved
             bodies[saved['body_sha256']].add(revision)
 
     current_notes = [revisions[head] for head in registry['notes'].values() if head in revisions]
-    _audit_native_sources(root, graph.store, registry, revisions, report)
+    return registry, histories, _NoteAudit(revisions, bodies, current_notes)
+
+
+def _report_coverage(
+    audit: _NoteAudit,
+    valid_derivations: dict[str, dict[str, Any]],
+    conversational: list[Note],
+    counts: Counts,
+    report: Reporter,
+) -> None:
+    revisions, current_notes = audit.revisions, audit.current
+    heads = {saved['revision'] for saved in current_notes}
+    counts['native_revisions'] = len(revisions)
+    covered_captures = set()
+    for revision in sorted(heads & valid_derivations.keys()):
+        for pin in valid_derivations[revision]['sources']:
+            source = revisions.get(pin['revision'])
+            if source is not None:
+                # Equal bytes in another logical note do not curate this source.
+                covered_captures.add((source['note'], pin['sha256']))
+    source_notes = [saved for saved in current_notes if not saved.get('derivation')]
+    curated = [saved for saved in current_notes if saved.get('derivation')]
+    counts['current_note_heads_read'] = len(current_notes)
+    counts['current_source_notes'] = len(source_notes)
+    counts['current_curated_notes'] = len(curated)
+    counts['current_valid_curated_notes'] = sum(
+        saved['revision'] in valid_derivations for saved in curated
+    )
+    counts['current_source_notes_with_curation'] = sum(
+        (saved['note'], saved['body_sha256']) in covered_captures for saved in source_notes
+    )
+    uncovered = [
+        saved
+        for saved in conversational
+        if (saved['note'], saved['body_sha256']) not in covered_captures
+    ]
+    counts['conversational_source_captures'] = len(conversational)
+    counts['conversational_captures_with_curation'] = len(conversational) - len(uncovered)
+    counts['uncurated_conversational_captures'] = len(uncovered)
+    for saved in uncovered:
+        report(
+            'warnings',
+            'conversational_note',
+            saved['note'],
+            'Possible conversational instruction without a current verified curation of this '
+            'source body; preserve the source and consider a curated note',
+        )
+
+
+def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter) -> _NoteAudit:
+    registry, histories, audit = _load_notes(root, counts, report)
+    valid_derivations: dict[str, dict[str, Any]] = {}
+    conversational = []
+    _audit_native_sources(root, graph.store, registry, audit.revisions, report)
     entity_view, entity_error = None, None
-    if any(saved['entities'] for saved in revisions.values()):
+    if any(saved['entities'] for saved in audit.revisions.values()):
         # A partial set of declarations cannot establish a valid entity view.
         complete = len(histories) == len(registry['notes'])
         try:
-            entity_view = load_entity_view(root, current=current_notes if complete else None)
+            entity_view = load_entity_view(root, current=audit.current if complete else None)
         except READ_ERRORS as error:
             entity_error = str(error)
     association_checks = set()
     reader = None
-    for note, history in histories:
+    for note, history in histories.items():
         for saved in history:
             revision = saved['revision']
             entities = tuple(saved['entities'])
@@ -145,43 +198,8 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
                 note,
                 'AI-authored writing has no machine-readable derivation; inspect prose provenance',
             )
-    counts['native_revisions'] = len(revisions)
-    covered_captures = set()
-    for revision in sorted(set(registry['notes'].values()) & valid_derivations.keys()):
-        for pin in valid_derivations[revision]['sources']:
-            source = revisions.get(pin['revision'])
-            if source is not None:
-                # Equal bytes in another logical note do not curate this source.
-                covered_captures.add((source['note'], pin['sha256']))
-    source_notes = [saved for saved in current_notes if not saved.get('derivation')]
-    curated = [saved for saved in current_notes if saved.get('derivation')]
-    counts['current_note_heads_read'] = len(current_notes)
-    counts['current_source_notes'] = len(source_notes)
-    counts['current_curated_notes'] = len(curated)
-    counts['current_valid_curated_notes'] = sum(
-        saved['revision'] in valid_derivations for saved in curated
-    )
-    counts['current_source_notes_with_curation'] = sum(
-        (saved['note'], saved['body_sha256']) in covered_captures for saved in source_notes
-    )
-    uncovered = [
-        saved
-        for saved in conversational
-        if (saved['note'], saved['body_sha256']) not in covered_captures
-    ]
-    counts['conversational_source_captures'] = len(conversational)
-    counts['conversational_captures_with_curation'] = len(conversational) - len(uncovered)
-    counts['uncurated_conversational_captures'] = len(uncovered)
-    for saved in uncovered:
-        report(
-            'warnings',
-            'conversational_note',
-            saved['note'],
-            'Possible conversational instruction without a current verified curation of this '
-            'source body; preserve the source and consider a curated note',
-        )
-
-    return _NoteAudit(revisions, bodies, current_notes)
+    _report_coverage(audit, valid_derivations, conversational, counts, report)
+    return audit
 
 
 def _audit_native_sources(
