@@ -66,6 +66,14 @@ def curated_scope(root: str | Path, scope: AccessScope | None) -> AccessScope | 
     for revision, value in saved.items():
         if value['body_sha256'] != pins[revision]:
             raise ValueError('Source grant no longer matches the dataset')
+    denied = _denied_inputs(native, saved, pins)
+    return AccessScope(revisions=tuple(pair for pair in scope.revisions if pair[0] not in denied))
+
+
+def _denied_inputs(
+    native: set[str], saved: dict[str, NoteRevision[None]], pins: dict[str, str]
+) -> set[str]:
+    """Walk only already-granted manifests. Count input edges, including cached suffixes."""
     admitted: dict[str, bool] = {}
     depths: dict[str, int] = {}
 
@@ -95,8 +103,7 @@ def curated_scope(root: str | Path, scope: AccessScope | None) -> AccessScope | 
         depths[revision] = depth
         return result
 
-    denied = {revision for revision in native if not eligible(revision, set())}
-    return AccessScope(revisions=tuple(pair for pair in scope.revisions if pair[0] not in denied))
+    return {revision for revision in native if not eligible(revision, set())}
 
 
 def _registered_sources(store: Store) -> set[str]:
@@ -348,6 +355,86 @@ def add_audit_sources(
     return errors
 
 
+def _check_heads(
+    registry: Registry, verified_heads: Mapping[str, NoteRevision[None]] | None
+) -> None:
+    if verified_heads is not None and (
+        set(verified_heads) != set(registry['notes'].values())
+        or any(
+            saved['revision'] != key
+            or registry['notes'].get(saved['note']) != key
+            or not matches_manifest(saved)
+            for key, saved in verified_heads.items()
+        )
+    ):
+        raise ValueError('Verified note heads changed during projection. Please retry.')
+
+
+@dataclass(frozen=True)
+class _SourceView:
+    heads: dict[str, str]
+    sources: dict[str, _Source]
+    bindings: dict[NamedNode, NamedNode]
+
+
+def _select_sources(
+    root: Path,
+    store: Store,
+    pins: dict[str, str] | None,
+    allowed: set[str],
+    note_revision: str | None,
+    verified_heads: Mapping[str, NoteRevision[None]] | None,
+) -> _SourceView:
+    """Keep searchable heads distinct from additional evidence-only revisions."""
+    registry = read_registry(root)
+    restricted = pins is not None
+    if restricted and registry['schema_version'] != 2:
+        raise ValueError('Run index_note_revisions locally before granting native revisions')
+    registered_sources = _registered_sources(store)
+    if 'history' not in registry and (note_revision is not None or registered_sources):
+        histories = {
+            note: [r['revision'] for r in read_history(root, note, registry)]
+            for note in registry['notes']
+        }
+    else:
+        histories = registry.get('history', {})
+    _check_heads(registry, verified_heads)
+    manifests = _Manifests(root, _members(histories), verified_heads or {})
+    verified = _verify_manifests(
+        manifests,
+        store,
+        allowed if restricted else registered_sources,
+        pins,
+    )
+    heads = _latest_granted(histories, allowed) if restricted else registry['notes']
+    selected = heads
+    if note_revision is not None:
+        if note_revision not in manifests.members:
+            raise ValueError('Unavailable note revision')
+        selected = {manifests.members[note_revision]: note_revision}
+    bindings = identity_bindings(store)
+    sources: dict[str, _Source] = {revision: verified[revision] for revision in registered_sources}
+    if note_revision is not None:
+        # Selecting an exact text head must not remove permitted provenance needed
+        # by display overlays or evidence-account qualifications. Keep the normal
+        # view's heads as evidence only; text eligibility still follows selected.
+        if restricted:
+            for revision in heads.values():
+                sources[revision] = verified[revision]
+        else:
+            for note, revision in heads.items():
+                sources[revision] = read_revision(root, note, revision, verify_body=False)
+    for note, revision in selected.items():
+        if revision in verified:
+            sources[revision] = verified[revision]
+        elif verified_heads is not None:
+            sources[revision] = verified_heads[revision]
+        else:
+            sources[revision] = read_revision(root, note, revision, verify_body=False)
+    _include_derivation_inputs(manifests, sources, pins)
+    return _SourceView(selected, sources, bindings)
+
+
 def add_note_sources(
     root: str | Path,
     store: Store,
@@ -372,69 +459,12 @@ def add_note_sources(
         revision_hash(note_revision)
         if restricted and note_revision not in allowed:
             raise ValueError('Unavailable note revision')
-    root = Path(root).resolve()
-    registry = read_registry(root)
-    if restricted and registry['schema_version'] != 2:
-        raise ValueError('Run index_note_revisions locally before granting native revisions')
-    histories = registry.get('history', {})
-    registered_sources = _registered_sources(store)
-    if 'history' not in registry and (note_revision is not None or registered_sources):
-        histories = {
-            note: [r['revision'] for r in read_history(root, note, registry)]
-            for note in registry['notes']
-        }
-    if verified_heads is not None and (
-        set(verified_heads) != set(registry['notes'].values())
-        or any(
-            saved['revision'] != key
-            or registry['notes'].get(saved['note']) != key
-            or not matches_manifest(saved)
-            for key, saved in verified_heads.items()
-        )
-    ):
-        raise ValueError('Verified note heads changed during projection. Please retry.')
-    manifests = _Manifests(root, _members(histories), verified_heads or {})
-    verified = _verify_manifests(
-        manifests,
-        store,
-        allowed if restricted else registered_sources,
-        pins,
+    view = _select_sources(
+        Path(root).resolve(), store, pins, allowed, note_revision, verified_heads
     )
-    if note_revision is not None:
-        selected = {
-            note: note_revision
-            for note, revisions in histories.items()
-            if note_revision in revisions
-        }
-        if not selected:
-            raise ValueError('Unavailable note revision')
-    elif restricted:
-        selected = _latest_granted(histories, allowed)
-    else:
-        selected = registry['notes']
-    bindings = identity_bindings(store)
     dataset = Dataset()
-    sources: dict[str, _Source] = {revision: verified[revision] for revision in registered_sources}
-    if note_revision is not None:
-        # Selecting an exact text head must not remove permitted provenance needed
-        # by display overlays or evidence-account qualifications. Keep the normal
-        # view's heads as evidence only; text eligibility still follows selected.
-        if restricted:
-            for revision in _latest_granted(histories, allowed).values():
-                sources[revision] = verified[revision]
-        else:
-            for note, revision in registry['notes'].items():
-                sources[revision] = read_revision(root, note, revision, verify_body=False)
-    for note, revision in selected.items():
-        if revision in verified:
-            sources[revision] = verified[revision]
-        elif verified_heads is not None:
-            sources[revision] = verified_heads[revision]
-        else:
-            sources[revision] = read_revision(root, note, revision, verify_body=False)
-    _include_derivation_inputs(manifests, sources, pins)
-    for revision, saved in sorted(sources.items()):
-        text_head = selected.get(saved['note']) == revision
+    for revision, saved in sorted(view.sources.items()):
+        text_head = view.heads.get(saved['note']) == revision
         currentness = (
             'EvidenceRevision'
             if not text_head
@@ -448,9 +478,9 @@ def add_note_sources(
             dataset,
             saved,
             revision,
-            bindings,
+            view.bindings,
             labels,
             text_head=text_head,
             currentness=currentness,
         )
-    _load_projection(store, original, sources.keys(), dataset.text().encode())
+    _load_projection(store, original, view.sources.keys(), dataset.text().encode())
