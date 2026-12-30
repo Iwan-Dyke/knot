@@ -7,8 +7,8 @@ from pathlib import Path
 from pyoxigraph import Store
 
 from knot.evidence.pins import MAX_DERIVATION_DEPTH as MAX_DERIVATION_DEPTH
+from knot.evidence.pins import NATIVE_REVISION, Citation, PinVerifier, SourcePin
 from knot.evidence.pins import PIN_FIELDS as PIN_FIELDS
-from knot.evidence.pins import Citation, PinVerifier, SourcePin
 from knot.evidence.pins import validate_derivation as validate_derivation
 from knot.evidence.pins import validate_pins as _validate_pins
 from knot.evidence.reader import EvidenceReader
@@ -34,10 +34,9 @@ class _Sources(PinVerifier):
         super().__init__(self.read)
 
     def read(self, revision: str) -> tuple[str, Citation]:
-        from knot.writing.notes import REVISION
-        from knot.writing.sources import add_note_sources
+        if self.owner and revision.startswith(NATIVE_REVISION):
+            from knot.writing.sources import add_note_sources
 
-        if self.owner and revision.startswith(REVISION):
             add_note_sources(self.root, self.store, self.store, {}, note_revision=revision)
         return self.evidence.read_input(revision)
 

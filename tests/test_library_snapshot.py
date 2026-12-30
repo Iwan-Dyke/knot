@@ -106,8 +106,8 @@ class TestSnapshotInputs:
         key = first['note']
         latest = save_note(tmp_path, key, 'Today', expected=first['revision'])
         with (
-            patch.object(notes, '_history', wraps=notes._history) as history,
-            patch('knot.writing.sources._read_revision', wraps=notes._read_revision) as reopen,
+            patch.object(notes, 'read_history', wraps=notes.read_history) as history,
+            patch('knot.writing.sources.read_revision', wraps=notes.read_revision) as reopen,
         ):
             result = build_snapshot(tmp_path, render_html=False)
         assert history.call_count == 1

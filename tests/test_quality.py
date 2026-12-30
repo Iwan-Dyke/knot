@@ -681,8 +681,9 @@ class TestQuality:
 
     @pytest.mark.parametrize('indexed', [True, False], ids=['indexed', 'legacy'])
     def test_audit_reuses_views_across_distinct_notes_and_associations(self, quality_data, indexed):
+        from knot.evidence import revisions
         from knot.graph.query import load_store
-        from knot.writing import notes, sources
+        from knot.writing import sources
 
         data = Dataset()
         for index in range(6):
@@ -710,7 +711,7 @@ class TestQuality:
         before = quality_data.files()
         with (
             patch('knot.graph.query.load_store', wraps=load_store) as loads,
-            patch.object(notes, '_verified', wraps=notes._verified) as reads,
+            patch.object(revisions, 'verified_bytes', wraps=revisions.verified_bytes) as reads,
             patch.object(
                 sources, '_load_projection', wraps=sources._load_projection
             ) as projections,

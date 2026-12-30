@@ -25,6 +25,7 @@ from knot.diagnostics.reports import REPORT_VERSION as REPORT_VERSION
 from knot.diagnostics.reports import RULESET_VERSION as RULESET_VERSION
 from knot.diagnostics.reports import compare_reports as compare_reports
 from knot.evidence.reader import EvidenceReader
+from knot.evidence.revisions import Note, Registry, read_history, read_registry
 from knot.graph.rdf import (
     META,
     VOCAB,
@@ -34,14 +35,7 @@ from knot.graph.rdf import (
 )
 from knot.shared.datasets import cli_data_root
 from knot.shared.storage import digest, managed_path
-from knot.writing.notes import (
-    Note,
-    _canonical_entities,
-    _entity_view,
-    _history,
-    _Registry,
-    _registry,
-)
+from knot.writing.notes import _canonical_entities, _entity_view
 from knot.writing.sources import add_audit_sources
 
 AI_AUTHORS = {'codex', 'kiro', 'sage', 'chatgpt'}
@@ -83,7 +77,7 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
     valid_derivations: dict[str, dict[str, Any]] = {}
     conversational = []
     try:
-        registry = _registry(root)
+        registry = read_registry(root)
     except READ_ERRORS as error:
         report('errors', 'invalid_note_registry', 'notes/registry.json', error)
         registry = {'schema_version': 2, 'notes': {}, 'history': {}}
@@ -91,7 +85,7 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
     histories = []
     for note in sorted(registry['notes']):
         try:
-            history = _history(root, note, registry)
+            history = read_history(root, note, registry)
         except READ_ERRORS as error:
             report('errors', 'invalid_note_history', note, error)
             continue
@@ -191,7 +185,7 @@ def _audit_notes(root: Path, graph: GraphAudit, counts: Counts, report: Reporter
 
 
 def _audit_native_sources(
-    root: Path, store: Store, registry: _Registry, revisions: dict[str, Note], report: Reporter
+    root: Path, store: Store, registry: Registry, revisions: dict[str, Note], report: Reporter
 ) -> None:
     if not revisions:
         return
@@ -248,7 +242,7 @@ def _audit_evidence(
             path = term_value(quad.object)
             try:
                 sha = one(store, revision, VOCAB + 'sha256').value
-                # _history already verified these bytes and recorded this exact
+                # read_history already verified these bytes and recorded this exact
                 # revision. A matching hash alone cannot vouch for another path.
                 saved = notes.revisions.get(revision)
                 if saved and saved['body_path'] == path and saved['body_sha256'] == sha:

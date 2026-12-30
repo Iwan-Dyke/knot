@@ -11,6 +11,12 @@ from uuid import uuid4
 from knot.curating.candidates import prepare_candidate, publish_candidate, validate_classification
 from knot.curating.provenance import source_pin, validate_sources
 from knot.curating.rules import relationship_warnings, validate_relationship
+from knot.evidence.note_schema import (
+    validate_curated_metadata,
+    validate_kind,
+    validate_metadata,
+    validate_note_id,
+)
 from knot.graph.rdf import VOCAB, term_value
 from knot.retrieval_engine.context import lookup
 from knot.shared.storage import atomic_json, managed_path
@@ -38,11 +44,10 @@ def validate_draft(root: str | Path, draft: dict[str, Any]) -> None:
         or draft['version'] != 1
     ):
         raise ValueError('Invalid authoring draft')
-    from knot.writing.notes import _curated_metadata, _kind, _metadata, _note_id
 
     if draft['root'] != str(Path(root).resolve()):
         raise ValueError('Draft belongs to a different dataset; select its --data-root explicitly')
-    _note_id(draft['note'])
+    validate_note_id(draft['note'])
     if not isinstance(draft['body'], str) or not draft['body'].strip():
         raise ValueError('Draft needs note text')
     metadata = draft['metadata']
@@ -59,13 +64,13 @@ def validate_draft(root: str | Path, draft: dict[str, Any]) -> None:
     }
     if set(metadata) - allowed:
         raise ValueError('Unsupported draft metadata')
-    _kind(metadata.get('kind'))
-    _metadata(
+    validate_kind(metadata.get('kind'))
+    validate_metadata(
         metadata.get('format', 'markdown'),
         *(metadata.get(k) for k in ('title', 'author', 'agent', 'reason')),
     )
     derivation = metadata.get('derivation')
-    _curated_metadata(derivation, *(metadata.get(k) for k in ('title', 'author', 'agent')))
+    validate_curated_metadata(derivation, *(metadata.get(k) for k in ('title', 'author', 'agent')))
     if derivation is not None:
         validate_sources(root, derivation['sources'])
     navigation = metadata['navigation']

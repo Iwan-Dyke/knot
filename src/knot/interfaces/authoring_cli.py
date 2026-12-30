@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from knot.curating.rules import DOMAIN_PREDICATES, relationship_warnings
+from knot.evidence.revisions import list_notes, read_note
 from knot.graph.rdf import VOCAB, term_value, write_bytes
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.interfaces.console import _ask, _choose, _evidence, _required, _wizard
@@ -25,7 +26,6 @@ from knot.writing.authoring import (
     validate_draft,
 )
 from knot.writing.navigation import theme_choices
-from knot.writing.notes import list_notes, read_note
 
 type Draft = dict[str, Any]
 

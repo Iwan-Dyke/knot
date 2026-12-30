@@ -14,11 +14,11 @@ from knot.diagnostics.benchmark import (
     _validate_labels,
 )
 from knot.evidence.reader import EvidenceReader
+from knot.evidence.revisions import list_notes
 from knot.retrieval_engine.context import _prepare
 from knot.shared.datasets import cli_data_root
 from knot.shared.generation import consistent_read
 from knot.shared.storage import digest
-from knot.writing.notes import list_notes
 
 
 def _key(label: Record) -> JudgementKey:

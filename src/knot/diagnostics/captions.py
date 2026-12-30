@@ -5,8 +5,8 @@ from collections.abc import Iterator
 from pyoxigraph import Store
 
 from knot.diagnostics.reports import Counts, Reporter
+from knot.evidence.revisions import Note
 from knot.presentation.relationship_labels import association_labels, relationship_label
-from knot.writing.notes import Note
 
 
 def audit_captions(

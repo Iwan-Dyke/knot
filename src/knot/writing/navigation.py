@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 from pyoxigraph import NamedNode
 
+from knot.evidence.note_schema import validate_navigation as validate_navigation
+from knot.evidence.revisions import list_notes, read_note
 from knot.graph.rdf import DERIVED, LABEL, RDF_TYPE, VOCAB, Dataset
 from knot.shared.task_identity import declares_task
 
@@ -20,75 +20,10 @@ def theme_choices(root: str | Path) -> list[dict[str, Any]]:
     return read_catalogue(root)['themes']
 
 
-def validate_navigation(value: object, body: str | None = None) -> None:
-    from knot.shared.vocabulary import DECLARABLE_TYPES
-    from knot.writing.notes import _note_id
-
-    if not isinstance(value, dict) or set(value) != {'themes', 'links', 'declarations'}:
-        raise ValueError('Navigation requires themes, links and declarations')
-    if any(not isinstance(items, list) for items in value.values()):
-        raise ValueError('Navigation fields must be lists')
-    for theme in value['themes']:
-        if (
-            not isinstance(theme, dict)
-            or set(theme) != {'id', 'label'}
-            or not isinstance(theme['id'], str)
-            or not re.fullmatch('[a-z][a-z0-9-]*', theme['id'])
-            or not isinstance(theme['label'], str)
-            or not theme['label'].strip()
-        ):
-            raise ValueError('Invalid theme selection')
-    for link in value['links']:
-        if (
-            not isinstance(link, dict)
-            or set(link) != {'note', 'reason'}
-            or not isinstance(link['reason'], str)
-            or not link['reason'].strip()
-        ):
-            raise ValueError('Note links need a target and explanation')
-        _note_id(link['note'])
-    for entity in value['declarations']:
-        if not isinstance(entity, dict) or set(entity) != {
-            'id',
-            'label',
-            'type',
-            'quote',
-            'offset',
-        }:
-            raise ValueError('Invalid entity declaration')
-        if not isinstance(entity['id'], str) or not entity['id'].startswith('urn:knot:entity:'):
-            raise ValueError('Invalid declared entity identifier')
-        if str(UUID(entity['id'].removeprefix('urn:knot:entity:'))) != entity['id'][16:]:
-            raise ValueError('Invalid declared entity UUID')
-        if (
-            entity['type'] not in DECLARABLE_TYPES
-            or not isinstance(entity['label'], str)
-            or not entity['label'].strip()
-        ):
-            raise ValueError('Entity needs a name and supported type')
-        if (
-            not isinstance(entity['quote'], str)
-            or not entity['quote']
-            or type(entity['offset']) is not int
-            or entity['offset'] < 0
-        ):
-            raise ValueError('Entity declaration needs exact source text and offset')
-        if (
-            body is not None
-            and body[entity['offset'] : entity['offset'] + len(entity['quote'])] != entity['quote']
-        ):
-            raise ValueError('Entity quotation does not match note text')
-    for field, key in (('themes', 'id'), ('links', 'note'), ('declarations', 'id')):
-        ids = [item[key] for item in value[field]]
-        if len(ids) != len(set(ids)):
-            raise ValueError('Duplicate navigation selection')
-
-
 def validate_selection(
     root: str | Path, value: dict[str, Any], body: str, *, previous: dict[str, Any] | None = None
 ) -> None:
     from knot.graph.assertions import GraphInputs
-    from knot.writing.notes import list_notes, read_note
 
     validate_navigation(value, body)
     catalogue = {t['id']: t['label'] for t in theme_choices(root)}

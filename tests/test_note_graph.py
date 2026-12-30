@@ -272,7 +272,7 @@ class TestNoteGraph:
         import knot.notes as notes
 
         note = create_note(self.root, 'A source.', entities=[SEED])
-        original = notes._history
+        original = notes.read_history
         changed = False
 
         def interleaved(root, note_id, registry):
@@ -284,7 +284,7 @@ class TestNoteGraph:
                 )
             return original(root, note_id, registry)
 
-        with patch('knot.notes._history', side_effect=interleaved):
+        with patch('knot.notes.read_history', side_effect=interleaved):
             store = load_store(self.root / 'graph')
         assert self.entities(store, note['note']) == {SEED}
         assert (

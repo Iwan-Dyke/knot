@@ -11,7 +11,9 @@ from typing import TypedDict
 from pyoxigraph import NamedNode, RdfFormat, Store
 
 from knot.diagnostics.quality import audit
+from knot.evidence.note_schema import REVISION
 from knot.evidence.reader import EvidenceReader
+from knot.evidence.revisions import read_registry, verify_note_lineage
 from knot.graph.assertions import GraphInputs
 from knot.graph.knowledge import rebuild
 from knot.graph.rdf import DERIVED, META, RDF_TYPE, VOCAB, one, values
@@ -27,7 +29,6 @@ from knot.reviewing.state import (
 )
 from knot.shared.storage import DATASET_DIRECTORIES, digest, managed_path
 from knot.writing.git import Git
-from knot.writing.notes import REVISION, _registry, verify_note_lineage
 from knot.writing.sources import add_note_sources
 
 _GENERATED = {'graph/organisation.trig', 'graph/ontology.trig', 'organisation/generated.json'}
@@ -150,7 +151,7 @@ def _verify_forward_reviews(
 
     # A legacy registry has no membership index. The native adapter must
     # verify its complete chains, including old bodies, to establish membership.
-    if 'history' not in _registry(candidate):
+    if 'history' not in read_registry(candidate):
         git.materialise(
             {
                 name: oid

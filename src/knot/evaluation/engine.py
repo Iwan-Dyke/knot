@@ -11,11 +11,11 @@ from pyoxigraph import Literal, NamedNode, Quad, Store
 from knot.curating.evidence_accounts import annotate_accounts
 from knot.evaluation.request import CoverageRequest
 from knot.evaluation.snapshot import Evidence, Snapshot, canonical_hash
+from knot.evidence.note_schema import REVISION
 from knot.graph.assertions import identity_bindings
 from knot.graph.query import load_store
 from knot.graph.rdf import ATTRIBUTED, DERIVED, META, RDF_TYPE, VOCAB, one, term_value, values
 from knot.reviewing.state import fingerprint, read_events
-from knot.writing.notes import REVISION
 from knot.writing.sources import add_note_sources
 
 if TYPE_CHECKING:

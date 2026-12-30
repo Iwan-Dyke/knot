@@ -18,6 +18,7 @@ from pydantic import Field
 
 from knot.curating.candidates import prepare_candidate, publish_candidate
 from knot.curating.provenance import source_pin
+from knot.evidence.revisions import read_registry
 from knot.graph.knowledge import rebuild
 from knot.graph.query import load_store
 from knot.graph.rdf import term_value
@@ -28,7 +29,6 @@ from knot.shared.vocabulary import DECLARABLE_TYPES, KINDS
 from knot.writing.navigation import theme_choices
 from knot.writing.notes import (
     _canonical_entities,
-    _registry,
     create_note,
     list_notes,
     note_history,
@@ -319,13 +319,13 @@ def _register_note_writes(tools: _OwnerTools) -> None:
         metadata = _metadata(metadata)
         if not agent.strip():
             raise ValueError('Supply the actual saving agent')
-        existing = note in _registry(tools.root)['notes']
+        existing = note in read_registry(tools.root)['notes']
         if not existing:
             try:
                 saved = create_note(tools.root, body, note_id=note, agent=agent, **metadata)
             except ValueError:
                 # A concurrent identical request may have committed the reserved ID.
-                if note not in _registry(tools.root)['notes']:
+                if note not in read_registry(tools.root)['notes']:
                     raise
                 existing = True
         if existing:

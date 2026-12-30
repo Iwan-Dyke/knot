@@ -13,11 +13,11 @@ from knot.evaluation import explanations, questions
 from knot.evaluation.access import ScopedSnapshot, View
 from knot.evaluation.revalidation import revalidation_report
 from knot.evaluation.snapshot import canonical_hash
+from knot.evidence.note_schema import revision_hash
 from knot.graph.knowledge import record_labels
 from knot.graph.rdf import LABEL, META, VOCAB, term_value
 from knot.interfaces.access import AccessScope
 from knot.retrieval_engine.discovery_score import terms
-from knot.writing.notes import _revision_hash
 
 type Answer = dict[str, Any]
 type _Option = tuple[explanations.Request, str | None, list[explanations.Receipt]]
@@ -193,7 +193,7 @@ def answer(
     if not isinstance(question, str) or not 1 <= len(question) <= 2000:
         raise ValueError('Supply a question of 1–2000 characters')
     if explanation_revision is not None:
-        _revision_hash(explanation_revision)
+        revision_hash(explanation_revision)
     if scope is not None and not isinstance(scope, AccessScope):
         raise TypeError('Supply an AccessScope')
     match = re.fullmatch(questions.DECISION_PATTERN, question.strip(), re.I)

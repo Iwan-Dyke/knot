@@ -278,9 +278,9 @@ class TestProvenance:
         boundary = AccessScope(revisions=tuple((p['revision'], p['sha256']) for p in sources[:-1]))
         beyond = AccessScope(revisions=tuple((p['revision'], p['sha256']) for p in sources))
         with (
-            patch('knot.note_sources._registry', return_value=registry),
+            patch('knot.note_sources.read_registry', return_value=registry),
             patch(
-                'knot.note_sources._read_revision',
+                'knot.note_sources.read_revision',
                 side_effect=lambda root, note, rev, **kw: saved[rev],
             ),
         ):

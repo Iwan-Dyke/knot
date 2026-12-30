@@ -15,11 +15,11 @@ from knot.evaluation import questions
 from knot.evaluation.access import ScopedSnapshot
 from knot.evaluation.revalidation import revalidation_report
 from knot.evaluation.snapshot import Evidence, canonical_hash
+from knot.evidence.note_schema import revision_hash
 from knot.graph.rdf import VOCAB, values
 from knot.interfaces.access import AccessScope
 from knot.shared.publication import dataset_lock
 from knot.shared.storage import atomic_json, managed_path
-from knot.writing.notes import _revision_hash
 
 type Request = dict[str, str]
 type Receipt = dict[str, Any]
@@ -39,7 +39,7 @@ def _request(request: object) -> Request:
     if any(not isinstance(v, str) or not 1 <= len(v) <= 2048 for v in request.values()):
         raise ValueError('Request values must be nonempty strings of at most 2048 characters')
     NamedNode(request['decision'])
-    _revision_hash(request['revision'])
+    revision_hash(request['revision'])
     return dict(request)
 
 

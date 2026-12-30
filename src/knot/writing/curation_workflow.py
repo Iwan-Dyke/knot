@@ -8,8 +8,9 @@ from typing import Any
 from pyoxigraph import NamedNode
 
 from knot.curating.provenance import _Sources
+from knot.evidence.note_schema import REVISION
+from knot.evidence.revisions import list_notes
 from knot.graph.rdf import LABEL, META, VOCAB, term_value, values
-from knot.writing.notes import REVISION, list_notes
 
 
 def source_choices(root: str | Path) -> list[dict[str, str]]:

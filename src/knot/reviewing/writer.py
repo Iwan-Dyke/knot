@@ -107,8 +107,8 @@ def _verify_evidence(
 ) -> None:
     """Recheck acceptance evidence strictly and keep rejection available for bad locators."""
     if action in ('accept', 'correct'):
+        from knot.evidence.note_schema import REVISION
         from knot.evidence.reader import EvidenceReader
-        from knot.writing.notes import REVISION
         from knot.writing.sources import add_note_sources
 
         if not evidence_items:

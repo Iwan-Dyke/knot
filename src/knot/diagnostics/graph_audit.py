@@ -11,6 +11,7 @@ from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 from knot.curating.rules import validate_relationship
 from knot.diagnostics.names import NUMERIC_NAME
 from knot.diagnostics.reports import READ_ERRORS, Counts, Reporter
+from knot.evidence.note_schema import REVISION
 from knot.graph.rdf import (
     ATTRIBUTED,
     DERIVED,
@@ -25,7 +26,6 @@ from knot.graph.rdf import (
 from knot.reviewing.state import read_events, replay_reviews
 from knot.shared.publication import require_published
 from knot.shared.storage import managed_path
-from knot.writing.notes import REVISION
 
 type SetsById = dict[str, set[str]]
 

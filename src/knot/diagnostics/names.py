@@ -15,12 +15,12 @@ from pyoxigraph import Literal, NamedNode
 from knot.curating.entity_labels import apply_entity_labels
 from knot.curating.rules import relationship_warnings
 from knot.diagnostics.reports import READ_ERRORS, Counts, Reporter
+from knot.evidence.revisions import Note
 from knot.graph.assertions import identity_bindings
 from knot.graph.rdf import META, VOCAB, term_value, values
 from knot.shared.storage import managed_path
 from knot.shared.task_identity import declares_task
 from knot.shared.vocabulary import TYPES
-from knot.writing.notes import Note
 
 if TYPE_CHECKING:
     from knot.diagnostics.graph_audit import GraphAudit, SetsById

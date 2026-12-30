@@ -13,6 +13,7 @@ from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
 from knot.curating.provenance import SourcePin, _Sources, _validate_pins
 from knot.curating.rules import relationship_warnings, validate_relationship
+from knot.evidence.note_schema import REVISION
 from knot.graph.assertions import identity_bindings
 from knot.graph.rdf import (
     ATTRIBUTED,
@@ -28,7 +29,6 @@ from knot.graph.rdf import (
 from knot.reviewing.state import apply_reviews
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
-from knot.writing.notes import REVISION
 
 
 class CandidatePreview(TypedDict):

@@ -10,19 +10,19 @@ from typing import TYPE_CHECKING, Any, overload
 
 from pyoxigraph import NamedNode, RdfFormat, Store
 
-from knot.graph.assertions import identity_bindings
-from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, Dataset, term_value, values
-from knot.writing.notes import (
-    REVISION,
+from knot.evidence.note_schema import REVISION, revision_hash
+from knot.evidence.pins import MAX_DERIVATION_DEPTH
+from knot.evidence.revisions import (
     Note,
     NoteRevision,
-    _history,
-    _read_revision,
-    _Registry,
-    _registry,
-    _revision_hash,
+    Registry,
     matches_manifest,
+    read_history,
+    read_registry,
+    read_revision,
 )
+from knot.graph.assertions import identity_bindings
+from knot.graph.rdf import LABEL, META, RDF_TYPE, VOCAB, Dataset, term_value, values
 
 if TYPE_CHECKING:
     from knot.interfaces.access import AccessScope
@@ -47,7 +47,6 @@ def curated_scope(root: str | Path, scope: AccessScope | None) -> AccessScope | 
     """
     if scope is None or scope.whole_dataset:
         return scope
-    from knot.curating.provenance import MAX_DERIVATION_DEPTH
     from knot.interfaces.access import AccessScope
 
     pins = dict(scope.revisions)
@@ -55,7 +54,7 @@ def curated_scope(root: str | Path, scope: AccessScope | None) -> AccessScope | 
     if not native:
         return scope
     root = Path(root).resolve()
-    registry = _registry(root)
+    registry = read_registry(root)
     if registry['schema_version'] != 2:
         raise ValueError('Run index_note_revisions locally before granting native revisions')
     members = {
@@ -66,7 +65,7 @@ def curated_scope(root: str | Path, scope: AccessScope | None) -> AccessScope | 
     }
     if native - members.keys():
         raise ValueError('Unavailable note revision')
-    saved = {r: _read_revision(root, note, r, verify_body=False) for r, note in members.items()}
+    saved = {r: read_revision(root, note, r, verify_body=False) for r, note in members.items()}
     for revision, value in saved.items():
         if value['body_sha256'] != pins[revision]:
             raise ValueError('Source grant no longer matches the dataset')
@@ -138,7 +137,7 @@ class _Manifests:
     def read(self, revision: str) -> _Source:
         if revision in self.verified:
             return self.verified[revision]
-        return _read_revision(self.root, self.members[revision], revision, verify_body=False)
+        return read_revision(self.root, self.members[revision], revision, verify_body=False)
 
 
 def _verify_manifests(
@@ -239,8 +238,8 @@ def _project_source(
     for predicate, value in (
         ('snapshotPath', saved['body_path']),
         ('sha256', saved['body_sha256']),
-        ('manifestPath', f'notes/revisions/{_revision_hash(revision)}.json'),
-        ('manifestSha256', _revision_hash(revision)),
+        ('manifestPath', f'notes/revisions/{revision_hash(revision)}.json'),
+        ('manifestSha256', revision_hash(revision)),
         ('noteMetadata', json.dumps(header, sort_keys=True, ensure_ascii=False)),
     ):
         dataset.add(revision, VOCAB + predicate, value, literal=True)
@@ -280,19 +279,21 @@ def _load_projection(
         original.load(input=raw, format=RdfFormat.TRIG)
 
 
-def _audit_manifests(root: Path, registry: _Registry, revisions: Mapping[str, Note]) -> _Manifests:
+def _audit_manifests(root: Path, registry: Registry, revisions: Mapping[str, Note]) -> _Manifests:
     if 'history' in registry:
         return _Manifests(root, _members(registry['history']), revisions)
     # An unindexed registry requires complete ancestry to prove membership.
     members = {revision: saved['note'] for revision, saved in revisions.items()}
     for note, head in registry['notes'].items():
         if members.get(head) != note:
-            members.update((saved['revision'], note) for saved in _history(root, note, registry))
+            members.update(
+                (saved['revision'], note) for saved in read_history(root, note, registry)
+            )
     return _Manifests(root, members, revisions)
 
 
 def add_audit_sources(
-    root: Path, store: Store, registry: _Registry, revisions: Mapping[str, Note]
+    root: Path, store: Store, registry: Registry, revisions: Mapping[str, Note]
 ) -> dict[str, Exception]:
     """Project owner histories once, isolating unavailable historical inputs.
 
@@ -373,18 +374,18 @@ def add_note_sources(
             raise ValueError('Unavailable note revision')
         return
     if note_revision is not None:
-        _revision_hash(note_revision)
+        revision_hash(note_revision)
         if restricted and note_revision not in allowed:
             raise ValueError('Unavailable note revision')
     root = Path(root).resolve()
-    registry = _registry(root)
+    registry = read_registry(root)
     if restricted and registry['schema_version'] != 2:
         raise ValueError('Run index_note_revisions locally before granting native revisions')
     histories = registry.get('history', {})
     registered_sources = _registered_sources(store)
     if 'history' not in registry and (note_revision is not None or registered_sources):
         histories = {
-            note: [r['revision'] for r in _history(root, note, registry)]
+            note: [r['revision'] for r in read_history(root, note, registry)]
             for note in registry['notes']
         }
     if verified_heads is not None and (
@@ -428,14 +429,14 @@ def add_note_sources(
                 sources[revision] = verified[revision]
         else:
             for note, revision in registry['notes'].items():
-                sources[revision] = _read_revision(root, note, revision, verify_body=False)
+                sources[revision] = read_revision(root, note, revision, verify_body=False)
     for note, revision in selected.items():
         if revision in verified:
             sources[revision] = verified[revision]
         elif verified_heads is not None:
             sources[revision] = verified_heads[revision]
         else:
-            sources[revision] = _read_revision(root, note, revision, verify_body=False)
+            sources[revision] = read_revision(root, note, revision, verify_body=False)
     _include_derivation_inputs(manifests, sources, pins)
     for revision, saved in sorted(sources.items()):
         text_head = selected.get(saved['note']) == revision
