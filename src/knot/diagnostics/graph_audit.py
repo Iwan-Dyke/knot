@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
@@ -30,25 +30,37 @@ from knot.shared.storage import managed_path
 type SetsById = dict[str, set[str]]
 
 
-def _index() -> SetsById:
-    return defaultdict(set)
-
-
 @dataclass(frozen=True)
 class GraphAudit:
     """Indexes built during one audit. Rejected assertions still need exact evidence."""
 
     store: Store
-    evidence_claims: SetsById = field(default_factory=_index)
-    revision_claims: SetsById = field(default_factory=_index)
-    labels: SetsById = field(default_factory=_index)
-    types: SetsById = field(default_factory=_index)
-    endpoints: set[str] = field(default_factory=set)
-    active_triples: list[tuple[str, Quad]] = field(default_factory=list)
-    active_assertions: set[str] = field(default_factory=set)
-    endpoint_labels: list[tuple[str, str]] = field(default_factory=list)
-    literal_counts: Counter[str] = field(default_factory=Counter)
-    assertion_endpoints: SetsById = field(default_factory=_index)
+    evidence_claims: SetsById
+    revision_claims: SetsById
+    labels: SetsById
+    types: SetsById
+    endpoints: set[str]
+    active_triples: list[tuple[str, Quad]]
+    active_assertions: set[str]
+    endpoint_labels: list[tuple[str, str]]
+    literal_counts: Counter[str]
+    assertion_endpoints: SetsById
+
+
+def _empty_audit(store: Store) -> GraphAudit:
+    return GraphAudit(
+        store=store,
+        evidence_claims=defaultdict(set),
+        revision_claims=defaultdict(set),
+        labels=defaultdict(set),
+        types=defaultdict(set),
+        endpoints=set(),
+        active_triples=[],
+        active_assertions=set(),
+        endpoint_labels=[],
+        literal_counts=Counter(),
+        assertion_endpoints=defaultdict(set),
+    )
 
 
 def _reviewed_store(
@@ -151,7 +163,7 @@ def _check_registrations(graph: GraphAudit, report: Reporter) -> None:
 
 def audit_graph(root: Path, counts: Counts, report: Reporter) -> GraphAudit:
     store, events = _reviewed_store(root, counts, report)
-    graph = GraphAudit(store)
+    graph = _empty_audit(store)
     assertions = sorted(
         term_value(q.subject)
         for q in store.quads_for_pattern(

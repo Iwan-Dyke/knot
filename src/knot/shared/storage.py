@@ -9,10 +9,12 @@ from functools import partial
 from pathlib import Path
 
 
-def unique_fields(
-    pairs: list[tuple[str, object]], *, duplicate: str = 'Duplicate JSON field'
-) -> dict[str, object]:
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """JSON object hook for decisions and immutable state. Never pick a last writer."""
+    return _unique_fields(pairs, duplicate='Duplicate JSON field')
+
+
+def _unique_fields(pairs: list[tuple[str, object]], *, duplicate: str) -> dict[str, object]:
     fields = dict(pairs)
     if len(fields) != len(pairs):
         raise ValueError(duplicate)
@@ -24,7 +26,7 @@ def read_settings(root: Path, relative: str, *, default: object) -> object:
     path = managed_path(root, relative)
     if not path.exists():
         return default
-    unique = partial(unique_fields, duplicate=f'Duplicate key in {relative}')
+    unique = partial(_unique_fields, duplicate=f'Duplicate key in {relative}')
     try:
         return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
     except (UnicodeError, json.JSONDecodeError) as error:
