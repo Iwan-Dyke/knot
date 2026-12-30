@@ -10,12 +10,14 @@ import json
 import os
 import subprocess
 import sys
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 import pytest
 from retrieval_fixture import SEED, make_fixture
 
 from knot.discovery import discover, gather
+from knot.interfaces.note_cli import DELEGATES
 from knot.retrieval import Policy, retrieve, serialise
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/knot'
@@ -52,9 +54,55 @@ def _imports(tree: ast.AST, package: str) -> set[str]:
     return {name for name in names if name.startswith('knot.')}
 
 
-def dependencies(path: Path) -> set[str]:
-    package = '.'.join(path.parent.relative_to(SOURCE.parent).parts)
+def dependencies(path: Path, source: Path | None = None) -> set[str]:
+    package = '.'.join(path.parent.relative_to((source or SOURCE).parent).parts)
     return _imports(ast.parse(path.read_text()), package)
+
+
+def in_modules(name: str, modules: set[str]) -> bool:
+    """Match whole names, including imports of a member from a module."""
+    return any(name == module or name.startswith(module + '.') for module in modules)
+
+
+def _dependency_graph(source: Path) -> dict[str, set[str]]:
+    """Include local imports, type references and the CLI's lazy module table."""
+    files = {
+        '.'.join(path.relative_to(source.parent).with_suffix('').parts).removesuffix(
+            '.__init__'
+        ): path
+        for path in source.rglob('*.py')
+    }
+    graph = {module: set() for module in files}
+    for module, path in files.items():
+        for name in dependencies(path, source):
+            # A from-import can name either a submodule or one of its members.
+            target = name if name in files else name.rpartition('.')[0]
+            assert target in files, (module, name)
+            graph[module].add(target)
+    if 'knot.interfaces.note_cli' in graph:
+        for target, _, _ in DELEGATES.values():
+            assert target in graph, target
+            graph['knot.interfaces.note_cli'].add(target)
+    return graph
+
+
+def _package_graph(modules: dict[str, set[str]]) -> dict[str, set[str]]:
+    packages: dict[str, set[str]] = {}
+    for module, targets in modules.items():
+        owner = module.removeprefix('knot.').partition('.')[0]
+        dependencies = packages.setdefault(owner, set())
+        for target in targets:
+            package = target.removeprefix('knot.').partition('.')[0]
+            if package != owner:
+                dependencies.add(package)
+    return packages
+
+
+def _assert_acyclic(graph: dict[str, set[str]]) -> None:
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as error:
+        pytest.fail('Circular dependency ' + ' → '.join(error.args[1]))
 
 
 def responses(root):
@@ -84,6 +132,43 @@ class TestArchitecture:
             'knot.graph.query.load_store',
             'knot.writing.notes',
         }
+
+    @pytest.mark.parametrize(
+        'statement',
+        [
+            'import knot.retrieval_engine.discovery as d',
+            'from knot.retrieval_engine.discovery import discover as d',
+            'from knot.retrieval_engine import discovery as d',
+            'from . import discovery as d',
+        ],
+    )
+    def test_dependency_boundaries_match_whole_module_names(self, statement):
+        tree = ast.parse(f'def load():\n    {statement}')
+        (name,) = _imports(tree, 'knot.retrieval_engine')
+        assert in_modules(name, {'knot.retrieval_engine.discovery'})
+        assert not in_modules(name, {'knot.retrieval_engine.discover'})
+
+    def test_module_and_package_dependencies_are_acyclic(self):
+        graph = _dependency_graph(SOURCE)
+        _assert_acyclic(graph)
+        _assert_acyclic(_package_graph(graph))
+
+    def test_detects_package_cycle_without_a_module_cycle(self, tmp_path):
+        source = tmp_path / 'knot'
+        for name in ('first', 'second'):
+            (source / name).mkdir(parents=True)
+            (source / name / 'model.py').touch()
+        (source / 'first/client.py').write_text('def read():\n    from ..second import model\n')
+        (source / 'second/client.py').write_text(
+            'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import knot.first.model as m\n\ndef read(): pass\n'
+        )
+        graph = _dependency_graph(source)
+        _assert_acyclic(graph)
+        with pytest.raises(CycleError, match='cycle'):
+            TopologicalSorter(_package_graph(graph)).prepare()
+        (source / 'first/model.py').write_text('from ..second.client import read\n')
+        with pytest.raises(CycleError, match='cycle'):
+            TopologicalSorter(_dependency_graph(source)).prepare()
 
     def test_text_client_is_an_outward_facing_adapter(self):
         client = 'knot.interfaces.text_client'
@@ -132,19 +217,16 @@ class TestArchitecture:
                     assert name.split('.')[1] != 'writing', module
 
     def test_authoring_core_does_not_depend_on_terminal_interfaces(self):
-        # Historical workflow entry points remain thin compatibility delegates.
-        delegates = {
-            'writing.authoring': {'choose_draft', 'run_workflow'},
-            'writing.curation_workflow': {'select_sources', 'prepare_curation', 'edit_curation'},
-        }
-        for module, compatibility in delegates.items():
-            tree = ast.parse(module_path(module).read_text())
-            for node in tree.body:
-                if isinstance(node, ast.FunctionDef) and node.name in compatibility:
-                    continue
-                for child in ast.walk(node):
-                    if isinstance(child, ast.ImportFrom) and child.module:
-                        assert not child.module.startswith('knot.interfaces.'), module
+        for path in (SOURCE / 'writing').rglob('*.py'):
+            forbidden = {'knot.interfaces'}
+            if path.stem in {'drafts', 'source_choices', 'notes', 'navigation'}:
+                forbidden |= {
+                    'knot.writing.authoring',
+                    'knot.writing.curation_workflow',
+                    'knot.writing.console',
+                }
+            for name in dependencies(path):
+                assert not in_modules(name, forbidden), (path, name)
 
     def test_all_legacy_modules_resolve_to_their_implementation(self):
         for path in (SOURCE / '_compat').glob('*.py'):
@@ -196,12 +278,12 @@ class TestArchitecture:
     def test_implementations_do_not_import_compatibility_modules(self):
         legacy = {p.stem for p in (SOURCE / '_compat').glob('*.py')} - {'__init__'}
         assert legacy
+        aliases = {f'knot.{name}' for name in legacy}
         for path in SOURCE.rglob('*.py'):
             if '_compat' in path.parts:
                 continue
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    assert node.module not in {f'knot.{name}' for name in legacy}, str(path)
+            for name in dependencies(path):
+                assert not in_modules(name, aliases | {'knot._compat'}), (path, name)
 
     def test_legacy_imports_share_the_same_implementation(self):
         for legacy, owner in {
@@ -218,6 +300,14 @@ class TestArchitecture:
             )
         owners = {
             'access': {'graph.access': ['AccessScope']},
+            'interfaces.authoring_cli': {'writing.authoring': ['choose_draft', 'run_workflow']},
+            'interfaces.curation_cli': {
+                'writing.curation_workflow': ['select_sources', 'prepare_curation', 'edit_curation']
+            },
+            'authoring': {'writing.drafts': ['new_draft', 'publish_draft', 'draft_warnings']},
+            'reviewing.state': {
+                'graph.review_state': ['read_events', 'replay_reviews', 'fingerprint']
+            },
             'retrieval_engine.search': {'retrieval_policy': ['Limits']},
             'notes': {'evidence.revisions': ['list_notes', 'read_note', 'note_history']},
             'inventory': {'storage': ['atomic_json', 'digest']},
@@ -249,11 +339,13 @@ class TestArchitecture:
 
     def test_lower_layers_do_not_import_retrieval_facade(self):
         for path in SOURCE.rglob('*.py'):
-            if path.stem in {'retrieval', 'cli', 'mcp_server', 'authoring', 'benchmark'}:
+            if path.parent.name in {'interfaces', 'diagnostics', '_compat'}:
                 continue
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.ImportFrom):
-                    assert node.module != 'knot.retrieval', str(path)
+            for name in dependencies(path):
+                assert not in_modules(name, {'knot.retrieval', 'knot.retrieval_engine.service'}), (
+                    path,
+                    name,
+                )
 
     def test_shared_leaves_have_no_application_dependencies(self):
         allowed = {
@@ -272,16 +364,10 @@ class TestArchitecture:
             'reviewing.order': {'graph.review_order'},
             'retrieval_policy': set(),
         }
-        for module, dependencies in allowed.items():
-            tree = ast.parse(module_path(module).read_text())
-            actual = {
-                node.module.removeprefix('knot.')
-                for node in ast.walk(tree)
-                if isinstance(node, ast.ImportFrom)
-                and node.module
-                and node.module.startswith('knot.')
-            }
-            assert actual <= {OWNERS.get(d, d) for d in dependencies}, module
+        for module, owners in allowed.items():
+            permitted = {f'knot.{OWNERS.get(d, d)}' for d in owners}
+            for name in dependencies(module_path(module)):
+                assert in_modules(name, permitted), (module, name)
 
     def test_retrieval_engines_do_not_depend_on_discovery_or_interfaces(self):
         forbidden = {
@@ -304,10 +390,11 @@ class TestArchitecture:
             'selection',
             'source_selection',
         ):
-            tree = ast.parse(module_path(module).read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    assert node.module.removeprefix('knot.') not in forbidden, module
+            for name in dependencies(module_path(module)):
+                assert not in_modules(name.removeprefix('knot.'), forbidden | {'interfaces'}), (
+                    module,
+                    name,
+                )
 
     @pytest.mark.integration
     def test_frozen_wire_responses(self, subtests, tmp_path):
