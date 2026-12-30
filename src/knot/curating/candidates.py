@@ -12,9 +12,10 @@ from typing import Any, TypedDict, cast, overload
 from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
 from knot.curating.names import name_warnings
-from knot.curating.provenance import SourcePin, _Sources, _validate_pins
-from knot.curating.rules import relationship_warnings, validate_relationship
+from knot.curating.provenance import _Sources, owner_sources
+from knot.curating.rules import relationship_warnings
 from knot.evidence.note_schema import REVISION
+from knot.evidence.pins import SourcePin, validate_pins
 from knot.graph.assertions import identity_bindings
 from knot.graph.rdf import (
     ATTRIBUTED,
@@ -27,6 +28,7 @@ from knot.graph.rdf import (
     term_value,
     write_bytes,
 )
+from knot.graph.relationships import validate_relationship
 from knot.graph.review_state import apply_reviews
 from knot.shared.datasets import cli_data_root
 from knot.shared.publication import dataset_lock
@@ -233,14 +235,14 @@ def prepare_candidate(root: str | Path, candidate: dict[str, Any]) -> CandidateP
     stamp = datetime.fromisoformat(_text(candidate['generated_at'], 'generation time'))
     if stamp.tzinfo is None:
         raise ValueError('Candidate generation time requires a timezone')
-    _validate_pins(candidate['sources'])
+    validate_pins(candidate['sources'])
     if aid in {subject, obj, agent, predicate} or aid.value in {
         pin['revision'] for pin in candidate['sources']
     }:
         raise ValueError('Assertion identifier collision with another resource role')
 
     # The source verifier owns hashes, locators, ancestry and derived input closure.
-    verifier = _Sources(root, None)
+    verifier = owner_sources(root)
     accounts: set[str] = set()
     for pin in candidate['sources']:
         accounts.update(verifier.verify(pin, set()))

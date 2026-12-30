@@ -10,18 +10,20 @@ from uuid import uuid4
 
 from knot.curating.candidates import prepare_candidate, publish_candidate, validate_classification
 from knot.curating.provenance import source_pin, validate_sources
-from knot.curating.rules import relationship_warnings, validate_relationship
+from knot.curating.rules import relationship_warnings
 from knot.evidence.note_schema import (
     validate_curated_metadata,
     validate_kind,
     validate_metadata,
     validate_note_id,
 )
+from knot.evidence.revisions import list_notes, read_note
 from knot.graph.rdf import VOCAB, term_value
+from knot.graph.relationships import validate_relationship
 from knot.retrieval_engine.context import lookup
 from knot.shared.storage import atomic_json, managed_path
 from knot.writing.navigation import validate_selection
-from knot.writing.notes import create_note, list_notes, read_note
+from knot.writing.notes import create_note
 
 type Draft = dict[str, Any]
 
@@ -38,9 +40,67 @@ def new_draft(body: str, metadata: dict[str, Any], *, root: str | Path) -> Draft
     }
 
 
-def validate_draft(root: str | Path, draft: Draft) -> None:
+def _validate_endpoint(
+    root: str | Path, endpoint: dict[str, str], draft: Draft, declared: dict[str, dict[str, Any]]
+) -> None:
+    if set(endpoint) != {'id', 'label'} or not endpoint['label'].strip():
+        raise ValueError('Relationship endpoints need identity and label')
+    eid = endpoint['id']
+    if eid == draft['note']:
+        if endpoint['label'] != (draft['metadata'].get('title') or 'This note'):
+            raise ValueError('Use the note title for its endpoint label')
+    elif eid in declared:
+        if endpoint['label'] != declared[eid]['label']:
+            raise ValueError('Use the declared entity name')
+    elif eid not in {c['id'] for c in lookup(root, eid)['candidates']}:
+        raise ValueError('Select an existing endpoint or declare it in this note')
+
+
+def _validate_relationships(root: str | Path, draft: Draft) -> None:
     from pyoxigraph import NamedNode
 
+    declared = {e['id']: e for e in draft['metadata']['navigation']['declarations']}
+    ids = set()
+    for relation in draft['relationships']:
+        required = {
+            'id',
+            'subject',
+            'predicate',
+            'object',
+            'origin',
+            'rationale',
+            'quote',
+            'offset',
+            'generated_at',
+        }
+        if not isinstance(relation, dict) or set(relation) - {'classification'} != required:
+            raise ValueError('Invalid relationship draft')
+        validate_classification(root, relation.get('classification'))
+        if relation['id'] in ids or not relation['id'].startswith('urn:knot:assertion:'):
+            raise ValueError('Invalid or repeated assertion ID')
+        ids.add(relation['id'])
+        if relation['origin'] not in ('Explicit', 'Inferred') or not relation['rationale'].strip():
+            raise ValueError('Relationship needs origin and rationale')
+        if datetime.fromisoformat(relation['generated_at']).tzinfo is None:
+            raise ValueError('Relationship timestamp needs timezone')
+        offset, quote = relation['offset'], relation['quote']
+        if (
+            type(offset) is not int
+            or offset < 0
+            or not quote
+            or draft['body'][offset : offset + len(quote)] != quote
+        ):
+            raise ValueError('Relationship evidence must match exact note text')
+        for key in ('subject', 'object'):
+            _validate_endpoint(root, relation[key], draft, declared)
+        validate_relationship(
+            NamedNode(relation['subject']['id']),
+            NamedNode(relation['predicate']),
+            NamedNode(relation['object']['id']),
+        )
+
+
+def validate_draft(root: str | Path, draft: Draft) -> None:
     if (
         set(draft) != {'root', 'version', 'note', 'body', 'metadata', 'relationships', 'saved'}
         or draft['version'] != 1
@@ -79,58 +139,7 @@ def validate_draft(root: str | Path, draft: Draft) -> None:
     validate_selection(
         root, navigation, draft['body'], previous=navigation if draft['saved'] else None
     )
-    declared = {e['id']: e for e in navigation['declarations']}
-    ids = set()
-    for relation in draft['relationships']:
-        required = {
-            'id',
-            'subject',
-            'predicate',
-            'object',
-            'origin',
-            'rationale',
-            'quote',
-            'offset',
-            'generated_at',
-        }
-        if not isinstance(relation, dict) or set(relation) - {'classification'} != required:
-            raise ValueError('Invalid relationship draft')
-        validate_classification(root, relation.get('classification'))
-        if relation['id'] in ids or not relation['id'].startswith('urn:knot:assertion:'):
-            raise ValueError('Invalid or repeated assertion ID')
-        ids.add(relation['id'])
-        if relation['origin'] not in ('Explicit', 'Inferred') or not relation['rationale'].strip():
-            raise ValueError('Relationship needs origin and rationale')
-        if datetime.fromisoformat(relation['generated_at']).tzinfo is None:
-            raise ValueError('Relationship timestamp needs timezone')
-        offset, quote = relation['offset'], relation['quote']
-        if (
-            type(offset) is not int
-            or offset < 0
-            or not quote
-            or draft['body'][offset : offset + len(quote)] != quote
-        ):
-            raise ValueError('Relationship evidence must match exact note text')
-        for key in ('subject', 'object'):
-            endpoint = relation[key]
-            if set(endpoint) != {'id', 'label'} or not endpoint['label'].strip():
-                raise ValueError('Relationship endpoints need identity and label')
-            eid = endpoint['id']
-            if eid == draft['note']:
-                if endpoint['label'] != (metadata.get('title') or 'This note'):
-                    raise ValueError('Use the note title for its endpoint label')
-                continue
-            if eid in declared:
-                if endpoint['label'] != declared[eid]['label']:
-                    raise ValueError('Use the declared entity name')
-                continue
-            if eid not in {c['id'] for c in lookup(root, eid)['candidates']}:
-                raise ValueError('Select an existing endpoint or declare it in this note')
-        validate_relationship(
-            NamedNode(relation['subject']['id']),
-            NamedNode(relation['predicate']),
-            NamedNode(relation['object']['id']),
-        )
+    _validate_relationships(root, draft)
 
 
 def resolve_draft_path(root: str | Path, path: str | Path) -> Path:

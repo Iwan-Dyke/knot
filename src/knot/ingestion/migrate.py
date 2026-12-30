@@ -12,7 +12,6 @@ from typing import Any
 
 from pyoxigraph import NamedNode, RdfFormat, Store
 
-from knot.curating.rules import validate_relationship
 from knot.graph.rdf import (
     ATTRIBUTED,
     BASE,
@@ -26,6 +25,7 @@ from knot.graph.rdf import (
     term_value,
     write_bytes,
 )
+from knot.graph.relationships import validate_relationship
 from knot.ingestion.frameworks import build_frameworks
 from knot.ingestion.inventory import Inventory, verify_sources
 from knot.shared.datasets import cli_data_root

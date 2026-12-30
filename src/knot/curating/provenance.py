@@ -41,6 +41,11 @@ class _Sources(PinVerifier):
         return self.evidence.read_input(revision)
 
 
+def owner_sources(root: str | Path) -> _Sources:
+    """Resolve authoring inputs against owner history. Scoped reads supply their own store."""
+    return _Sources(root, None)
+
+
 def validate_sources(
     root: str | Path,
     sources: list[SourcePin],

@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from knot.curating.rules import DOMAIN_PREDICATES, relationship_warnings
+from knot.curating.rules import relationship_warnings
 from knot.evidence.revisions import list_notes, read_note
 from knot.graph.rdf import VOCAB, term_value, write_bytes
+from knot.graph.relationships import DOMAIN_PREDICATES
 from knot.graph.resources import ONTOLOGY_PATH
 from knot.retrieval_engine.context import lookup
 from knot.shared.storage import atomic_json, managed_path

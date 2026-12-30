@@ -16,8 +16,7 @@ from uuid import uuid4
 
 from pyoxigraph import Literal, NamedNode, RdfFormat, Store
 
-from knot.curating.provenance import SourcePin
-from knot.curating.rules import validate_relationship
+from knot.evidence.pins import SourcePin, validate_pins
 from knot.graph.rdf import (
     ATTRIBUTED,
     DERIVED,
@@ -29,6 +28,8 @@ from knot.graph.rdf import (
     term_value,
     values,
 )
+from knot.graph.relationships import validate_relationship
+from knot.graph.review_order import START
 from knot.graph.review_state import EVENTS as EVENTS
 from knot.graph.review_state import ReviewEvent, replay_reviews, review_frontier
 from knot.graph.review_state import apply_reviews as apply_reviews
@@ -79,7 +80,7 @@ class ApprovalSession:
         self.root = root.resolve()
         self.version = version
         self.store: Store | None = None
-        self.previous = 'urn:knot:review:start'
+        self.previous = START
         self.native: Store | None = None
         self.appended: tuple[Path, str] | None = None
 
@@ -224,6 +225,42 @@ def _add_correction(
     return new_id
 
 
+def _validate_decision(
+    action: str,
+    reviewer: str,
+    reason: str,
+    replacement: dict[str, Any] | None,
+    accept_replacement: bool,
+) -> None:
+    if not all(
+        isinstance(value, str) and value.strip() for value in (reviewer, reason)
+    ) or action not in ('accept', 'reject', 'correct'):
+        raise ValueError('A valid action, reviewer and reason are required')
+    if type(accept_replacement) is not bool or (accept_replacement and action != 'correct'):
+        raise ValueError('accept_replacement must be a boolean for a correction')
+    if action == 'correct':
+        required = ('subject', 'predicate', 'object', 'subject_label', 'object_label', 'rationale')
+        if not isinstance(replacement, dict) or any(
+            not isinstance(replacement.get(key), str) or not replacement[key].strip()
+            for key in required
+        ):
+            raise ValueError(f'Replacement requires: {", ".join(required)}')
+        validate_relationship(
+            NamedNode(replacement['subject']),
+            NamedNode(replacement['predicate']),
+            _replacement_object(replacement),
+        )
+
+
+def _correction_sources(replacement: dict[str, Any]) -> list[SourcePin]:
+    sources = replacement.get('additional_sources', [])
+    if not isinstance(sources, list):
+        raise ValueError('Additional correction sources must be a list of source pins')
+    if sources:
+        validate_pins(sources)
+    return sources
+
+
 def decide(
     root: str | Path,
     target: str,
@@ -252,24 +289,7 @@ def decide(
         or root != session.root
     ):
         raise ValueError('An approval session requires a guarded claim approval')
-    if not all(
-        isinstance(value, str) and value.strip() for value in (reviewer, reason)
-    ) or action not in ('accept', 'reject', 'correct'):
-        raise ValueError('A valid action, reviewer and reason are required')
-    if type(accept_replacement) is not bool or (accept_replacement and action != 'correct'):
-        raise ValueError('accept_replacement must be a boolean for a correction')
-    if action == 'correct':
-        required = ('subject', 'predicate', 'object', 'subject_label', 'object_label', 'rationale')
-        if not isinstance(replacement, dict) or any(
-            not isinstance(replacement.get(key), str) or not replacement[key].strip()
-            for key in required
-        ):
-            raise ValueError(f'Replacement requires: {", ".join(required)}')
-        validate_relationship(
-            NamedNode(replacement['subject']),
-            NamedNode(replacement['predicate']),
-            _replacement_object(replacement),
-        )
+    _validate_decision(action, reviewer, reason, replacement, accept_replacement)
     directory = managed_path(root, 'reviews/events')
     directory.mkdir(parents=True, exist_ok=True)
     with dataset_lock(root), managed_path(root, 'reviews/.lock').open('a') as lock:
@@ -281,7 +301,7 @@ def decide(
             store = load_store(
                 root / 'graph', history=True, include_notes=False, review_events=events
             )
-            previous = events[-1]['id'] if events else 'urn:knot:review:start'
+            previous = events[-1]['id'] if events else START
         detail = inspect_assertion(store, target)
         if detail['lifecycle'] != 'Active':
             raise ValueError('Cannot review a superseded assertion')
@@ -289,15 +309,11 @@ def decide(
             expected_frontier is not None and expected_frontier != review_frontier(store)
         ):
             raise ValueError('Review state changed; inspect the assertion again')
-        additional_sources: list[SourcePin] = []
-        if action == 'correct' and replacement is not None:
-            additional_sources = replacement.get('additional_sources', [])
-            if not isinstance(additional_sources, list):
-                raise ValueError('Additional correction sources must be a list of source pins')
-            if additional_sources:
-                from knot.curating.provenance import _validate_pins
-
-                _validate_pins(additional_sources)
+        additional_sources = (
+            _correction_sources(replacement)
+            if action == 'correct' and replacement is not None
+            else []
+        )
         # Outside a session the adapter can reuse this private store after pinning the RDF.
         original = fingerprint(store, target)
         _verify_evidence(root, store, action, detail['evidence'], additional_sources, session)

@@ -1,4 +1,4 @@
-"""Owner-local source selection for the shared, resumable note authoring workflow."""
+"""Interactive source and passage selection for a resumable curation draft."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from knot.curating.provenance import _Sources, source_pin
+from knot.curating.provenance import owner_sources, source_pin
 from knot.shared.storage import atomic_json
 from knot.writing import console
 from knot.writing.drafts import Draft
@@ -83,7 +83,7 @@ def select_sources(root: str | Path, draft: Draft, path: Path) -> None:
         if selected is None:
             continue
         try:
-            text, source = _Sources(root, None).read(selected['revision'])
+            text, source = owner_sources(root).read(selected['revision'])
         except (ValueError, OSError) as error:
             print(
                 f'Cannot use this source: {error}. Select another source or preserve readable '

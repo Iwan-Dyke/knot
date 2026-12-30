@@ -7,7 +7,7 @@ from typing import Any
 
 from pyoxigraph import NamedNode
 
-from knot.curating.provenance import _Sources
+from knot.curating.provenance import owner_sources
 from knot.evidence.note_schema import REVISION
 from knot.evidence.revisions import list_notes
 from knot.graph.rdf import LABEL, META, VOCAB, term_value, values
@@ -22,7 +22,7 @@ def source_choices(root: str | Path) -> list[dict[str, str]]:
         }
         for note in list_notes(root)
     ]
-    store = _Sources(root, None).store
+    store = owner_sources(root).store
     for quad in store.quads_for_pattern(None, NamedNode(VOCAB + 'snapshotPath'), None, META):
         revision = term_value(quad.subject)
         if revision.startswith(REVISION):
@@ -47,7 +47,7 @@ def source_choices(root: str | Path) -> list[dict[str, str]]:
 
 def review_sources(root: str | Path, derivation: dict[str, Any]) -> list[str]:
     lines = [f'Derivation: {derivation["method"]}', f'Qualification: {derivation["qualification"]}']
-    reader = _Sources(root, None)
+    reader = owner_sources(root)
     for pin in derivation['sources']:
         _, source = reader.read(pin['revision'])
         note = source.get('native_note', {})

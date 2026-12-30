@@ -148,8 +148,8 @@ def _register_catalogue(tools: _OwnerTools) -> None:
         if section == 'predicates':
             from pyoxigraph import NamedNode, RdfFormat, Store
 
-            from knot.curating.rules import DOMAIN_PREDICATES
             from knot.graph.rdf import VOCAB
+            from knot.graph.relationships import DOMAIN_PREDICATES
 
             store = Store()
             store.load(path=ONTOLOGY_PATH, format=RdfFormat.TURTLE)

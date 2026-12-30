@@ -9,7 +9,6 @@ from pathlib import Path
 from pyoxigraph import Literal, NamedNode, Quad, RdfFormat, Store
 
 from knot.curating.names import NUMERIC_NAME
-from knot.curating.rules import validate_relationship
 from knot.diagnostics.reports import READ_ERRORS, Counts, Reporter
 from knot.evidence.note_schema import REVISION
 from knot.graph.rdf import (
@@ -23,6 +22,7 @@ from knot.graph.rdf import (
     term_value,
     values,
 )
+from knot.graph.relationships import validate_relationship
 from knot.graph.review_state import ReviewEvent, read_events, replay_reviews
 from knot.shared.publication import require_published
 from knot.shared.storage import managed_path

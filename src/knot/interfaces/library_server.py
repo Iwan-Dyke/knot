@@ -17,7 +17,7 @@ from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
-from knot.curating.rules import RELATIONSHIP_IRIS
+from knot.graph.relationships import RELATIONSHIP_IRIS
 from knot.interfaces.library_review import ReviewConflict, review
 from knot.presentation.browser import open_url
 from knot.presentation.library import render_snapshot
