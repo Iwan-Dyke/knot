@@ -32,17 +32,34 @@ class TestSelection:
         )
         return {'envelope': envelope, 'relevance': relevance, 'terms': terms, 'key': name}
 
-    def test_best_combination_can_displace_expensive_highest_rank(self):
+    @pytest.mark.parametrize(
+        ('strategy', 'expected', 'trials'),
+        [
+            ('rank', ['large'], 7),
+            ('value', ['large'], 7),
+            ('relevance_first', ['large'], 7),
+            ('density', ['result', 'choice'], 7),
+            ('sum_density', ['result', 'choice'], 7),
+            ('best', ['result', 'choice'], 9),
+        ],
+    )
+    def test_selection_keeps_order_trials_and_prior_omissions(self, strategy, expected, trials):
+        self.base['omissions']['limits'] = {'candidates': 3, 'characters': 9}
         packages = [
             self.package('large', 'Design background. ' * 240, 1, ['design']),
             self.package('choice', 'Different design choice. ' * 65, 0.85, ['design']),
             self.package('result', 'An observed result. ' * 65, 0.85, ['result']),
         ]
-        result = _select(self.base, packages, self.policy, {'design': 1, 'result': 1})
-        assert 'choice' in result['source_context']
-        assert 'result' in result['source_context']
-        assert 'large' not in result['source_context']
-        assert len(serialise(result)) <= self.policy.max_chars
+        result = _select(
+            self.base, packages, self.policy, {'design': 1, 'result': 1}, strategy=strategy
+        )
+        assert list(result['sources']) == expected
+        assert result['selection']['trials'] == trials
+        assert result['omissions']['limits'] == {
+            'candidates': 3,
+            'characters': 9 + len(packages) - len(expected),
+        }
+        assert result['usage']['characters'] == len(serialise(result)) <= self.policy.max_chars
 
     def test_overlap_shares_storage_without_changing_citation_quotations(self):
         text = 'A documented outcome. Caveat: attribution remains uncertain.\n'
