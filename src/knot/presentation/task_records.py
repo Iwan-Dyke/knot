@@ -24,6 +24,8 @@ KINDS = {
 }
 CHECKLIST = 'urn:knot:note:' + str(uuid5(NAMESPACE_URL, 'emacs-workbench/work-agenda/1'))
 TITLE = 'Work Agenda decisions'
+COMPLETION_NOTE_LIMIT = 500
+COMPLETION_PREFIX = '  - Completion · '
 HEADER = '# Work Agenda\n\nPriorities and decisions saved in Workbench.\n\n'
 PRIORITIES = ('focus', 'next', 'later')
 ROW = re.compile(
@@ -209,6 +211,22 @@ def actions(model: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return items
 
 
+def _completion(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > COMPLETION_NOTE_LIMIT
+        or any(unicodedata.category(c) in ('Cc', 'Cs', 'Zl', 'Zp') for c in value)
+    ):
+        raise ValueError('Invalid completion note')
+    return value
+
+
+def _literal(value: str) -> str:
+    """Keep the owner's words literal in the secondary Markdown checklist."""
+    return re.sub(r'([\\`*_\[\]<>!&])', r'\\\1', value)
+
+
 def restore(model: dict[str, Any], items: dict[str, dict[str, Any]]) -> str | None:
     """Refuse unrecognised checklist edits. Never regenerate over user content."""
     note = model['notes'].get(CHECKLIST)
@@ -222,7 +240,14 @@ def restore(model: dict[str, Any], items: dict[str, dict[str, Any]]) -> str | No
         or not body.startswith(HEADER)
     ):
         raise ValueError('Unexpected checklist')
+    item = None
     for line in body[len(HEADER) :].splitlines():
+        if line.startswith(COMPLETION_PREFIX):
+            if not item or item['status'] != 'done' or 'completion_note' in item:
+                raise ValueError('Unexpected completion note')
+            raw = line.removeprefix(COMPLETION_PREFIX)
+            item['completion_note'] = _completion(re.sub(r'\\(.)', r'\1', raw))
+            continue
         match = ROW.fullmatch(line)
         if not match:
             raise ValueError('Unknown decision')
@@ -252,27 +277,33 @@ def checklist(items: dict[str, dict[str, Any]]) -> str:
                 f'- [{tick}] {row["status"].title()} · {row["priority"].title()} · '
                 f'{title} <!-- {key} {row["changed"]} -->\n'
             )
+            if 'completion_note' in row:
+                lines.append(f'{COMPLETION_PREFIX}{_literal(row["completion_note"])}\n')
     return ''.join(lines)
 
 
-def decide(row: dict[str, Any], command: str) -> bool:
+def decide(row: dict[str, Any], command: str, completion_note: str | None = None) -> bool:
     """The owner alone changes priority or resolves a suggestion."""
     status = row['status']
+    if completion_note is not None and command != 'complete':
+        raise ValueError('Only complete accepts a completion note')
     if status == 'open' and command in PRIORITIES:
         if row['priority'] == command:
             return False
         row['priority'] = command
     elif command == 'complete' and status == 'open':
+        if completion_note is not None:
+            row['completion_note'] = _completion(completion_note)
         row['status'] = 'done'
     elif command == 'accept' and status == 'review':
         row['status'] = 'open'
     elif command == 'dismiss' and status in ('review', 'open'):
         row['status'] = 'dismissed'
     elif command == 'reopen' and status in ('done', 'dismissed'):
+        row.pop('completion_note', None)
         row['status'] = 'open' if status == 'done' or row['kind'] != 'review' else 'review'
     else:
         raise ValueError('Decision not allowed')
     row['changed'] = datetime.now(timezone.utc).isoformat(timespec='microseconds')
-    # This secondary note is Markdown. Keep action text literal, including links.
-    row['saved_title'] = re.sub(r'([\\`*_\[\]<>!&])', r'\\\1', row['title'])
+    row['saved_title'] = _literal(row['title'])
     return True

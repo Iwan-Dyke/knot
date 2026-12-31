@@ -43,6 +43,20 @@ MCP readers can use `knot_tasks`; owner authoring additionally exposes
 `knot_task_create` and `knot_task_decide`. Scoped readers do not receive a global
 task list. Tool availability is not authorisation to decide for the owner.
 
+## Record how you finished
+
+An owner editor can offer a short explanation when you complete a task, for
+example “Sent the updated brief to the launch team”. The explanation and tick
+share a single revision of **Work Agenda decisions**. The source and its
+quotation are unchanged. Leaving the explanation out preserves the original
+checklist format. Reopening clears the current explanation and keeps it in
+the earlier revision.
+
+Saving stays local. [Dataset synchronisation](datasets.md#git-refresh-and-push)
+is a separate owner action and may publish other notes and commits. See the
+[owner API](reference/python-api.md#owner-local-tasks-and-synchronisation)
+for capability checks and limits.
+
 ## Compatibility
 
 The versioned `knot.tasks/1` owner-local contract uses native curated task
@@ -56,3 +70,7 @@ clients cannot manage new tasks, and after a new task decision they refuse unkno
 checklist rows. Upgrade Workbench before ticking new tasks. Rehearse the new
 publication and tick/reopen on a disposable copy. No data migration is necessary
 to read legacy actions.
+
+Upgrade KNOT on all machines before saving a completion explanation. An older
+task reader refuses the extended checklist, protecting the new rows from an
+accidental rewrite. The note history remains readable through the note API.

@@ -16,6 +16,9 @@ from knot.presentation.task_records import (
     restore,
     task_body,
 )
+from knot.presentation.task_records import (
+    COMPLETION_NOTE_LIMIT as COMPLETION_NOTE_LIMIT,
+)
 from knot.shared.generation import read_generation
 from knot.shared.task_identity import QUALIFICATIONS, task_key, task_note
 from knot.writing.datasets import require_existing_dataset
@@ -62,7 +65,7 @@ def _project(
         row = items.get(update['id'])
         if not row or update['revision'] != row['revision'] or update['expected'] != revision:
             return {'state': 'conflict'}
-        if decide(row, update['command']):
+        if decide(row, update['command'], update.get('completion_note')):
             body = checklist(items)
             origin = dict(
                 agent='KNOT Task client',

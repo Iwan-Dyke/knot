@@ -6,7 +6,7 @@ import pytest
 
 from knot.interfaces import task_client
 from knot.writing.examples import build_examples
-from knot.writing.notes import create_note, note_history, read_note
+from knot.writing.notes import create_note, note_history, read_note, save_note
 
 
 @pytest.fixture
@@ -84,6 +84,79 @@ def test_create_complete_reopen_and_preserve_source(setup):
         w['code'] == 'missing_entity_name' and w['record'] == item['entity']
         for w in quality['warnings']
     )
+
+
+def test_optional_completion_explanation_shares_the_decision_revision(setup):
+    root, source, task = setup
+    item = task_client.create_task(root, **task)
+    update = dict(id=item['id'], revision=item['revision'], expected=None, command='complete')
+    note = r'Sent the [demo](https://invalid.example) & ticket #42, café ✓ <draft> C:\demo'
+    done = task_client.project(root, dict(update, completion_note=note))
+    assert done['items'][0]['completion_note'] == note
+    assert task_client.project(root) == done
+    history = note_history(root, task_client.CHECKLIST)
+    assert len(history) == 1
+    body = read_note(root, task_client.CHECKLIST)['body']
+    assert '- [x] Done' in body and 'Completion' in body
+    assert '<draft>' not in body and '[demo](' not in body
+    assert task_client.project(root, dict(update, completion_note='Changed'))['state'] == 'conflict'
+    reopened = task_client.project(root, dict(update, command='reopen', expected=done['expected']))
+    assert 'completion_note' not in reopened['items'][0]
+    assert task_client.project(root) == reopened
+    assert read_note(root, task_client.CHECKLIST, revision=done['expected'])['body'] == body
+    again = task_client.project(root, dict(update, expected=reopened['expected']))
+    assert 'completion_note' not in again['items'][0]
+    assert read_note(root, source['note']) == source
+    assert len(note_history(root, item['note'])) == 1
+
+
+@pytest.mark.parametrize(
+    ('command', 'note'),
+    [
+        ('focus', 'Wrong place'),
+        ('complete', 'x\n- [x] Done'),
+        ('complete', 'x\u2028y'),
+        ('complete', 'a' * 501),
+        ('complete', 42),
+        ('complete', 'x\x00y'),
+    ],
+)
+def test_invalid_completion_never_ticks_the_task(setup, command, note):
+    root, _, task = setup
+    item = task_client.create_task(root, **task)
+    before = task_client.project(root)
+    with pytest.raises(ValueError, match='completion'):
+        task_client.project(
+            root,
+            dict(
+                id=item['id'],
+                revision=item['revision'],
+                expected=None,
+                command=command,
+                completion_note=note,
+            ),
+        )
+    assert task_client.project(root) == before
+
+
+@pytest.mark.parametrize('edit', ['duplicate', 'orphan', 'not-done'])
+def test_unrecognised_completion_rows_cannot_be_overwritten(setup, edit):
+    root, _, task = setup
+    item = task_client.create_task(root, **task)
+    update = dict(id=item['id'], revision=item['revision'], expected=None, command='complete')
+    done = task_client.project(root, dict(update, completion_note='Checked with the team'))
+    note = task_client.CHECKLIST
+    body = read_note(root, note)['body']
+    line = body.splitlines(keepends=True)[-1]
+    malformed = {
+        'duplicate': body + line,
+        'orphan': body[: body.index('- [x] Done')] + line,
+        'not-done': body.replace('- [x] Done', '- [ ] Open'),
+    }[edit]
+    changed = save_note(root, note, malformed, expected=done['expected'])
+    assert task_client.project(root)['state'] == 'invalid_checklist'
+    assert task_client.project(root, update)['state'] == 'invalid_checklist'
+    assert read_note(root, note)['revision'] == changed['revision']
 
 
 def test_ordinary_todo_is_not_silently_imported(setup):
