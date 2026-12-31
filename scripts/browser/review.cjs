@@ -130,17 +130,33 @@ async function checkReview({ page, folder }) {
   assert.equal(await current(page), selected);
   assert.equal(await search.inputValue(), '', 'The query is local to the session');
 
+  // Open the list between the resize and the media query's change event.
+  // The later notification must not undo a user's choice or hide focused input.
+  await page.evaluate(() => {
+    window.addEventListener('resize', () => document.getElementById('review-browse').click(), {
+      once: true,
+    });
+  });
+  const browse = page.locator('#review-browse');
+  await page.setViewportSize({ width: 820, height: 844 });
+  await nextPaint(page);
+  assert.equal(await browse.getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'review-search');
+  await page.setViewportSize({ width: 1130, height: 844 });
+  await nextPaint(page);
+  assert.equal(await browse.getAttribute('aria-expanded'), 'false');
+
   for (const width of [820, 700, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await fits(page);
-    await page.locator('#review-browse').press('Enter');
+    await browse.press('Enter');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'review-search');
     await fits(page);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'review-browse');
     if (width === 390) await page.screenshot({ path: path.join(folder, 'review-narrow.png') });
   }
-  await page.locator('#review-browse').click();
+  await browse.click();
   await page.locator('.review-row').first().click();
   await page.getByRole('button', { name: 'Next review item' }).click();
   await fits(page);

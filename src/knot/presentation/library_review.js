@@ -80,7 +80,10 @@ const LibraryReviewQueue = (() => {
     nav.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && compact.matches && !search.value) closeList();
     });
-    compact.addEventListener('change', () => browse(false));
+    compact.addEventListener('change', () => {
+      // On entry the user may already have opened the list in the new layout.
+      if (!compact.matches) browse(false);
+    });
     for (const kind of ['claims', 'identities', 'history']) {
       $('review-' + kind).addEventListener('click', () => navigate(route(kind)));
     }
