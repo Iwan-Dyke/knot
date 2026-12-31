@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from knot.shared.generation import Version, file_version
@@ -14,13 +15,27 @@ from knot.writing.datasets import TRANSIENTS, is_dataset
 from knot.writing.git import IMMUTABLE_PATHS, Git, protect_commits
 
 
-def _repository(data_root: str | Path) -> tuple[Git, str, str, str, bool]:
+class LocalChanges(ValueError):
+    """Refresh would disturb a dirty checkout."""
+
+
+class MissingUpstream(ValueError):
+    """The owner interface only acts on a configured standalone dataset."""
+
+
+def _repository(
+    data_root: str | Path, *, standalone_only: bool = False
+) -> tuple[Git, str, str, str, bool]:
     data_root = validate_dataset_paths(data_root)
     require_published(data_root)
 
     git = Git(data_root)
+    if standalone_only and not (data_root / '.git').exists():
+        raise MissingUpstream
     root = Path(git('rev-parse', '--show-toplevel')).resolve()
     standalone = data_root == root and is_dataset(root)
+    if standalone_only and not standalone:
+        raise MissingUpstream
     if not standalone and data_root != root / 'data':
         raise ValueError(
             'Git synchronisation requires a dataset repository root or its data/ directory'
@@ -32,6 +47,8 @@ def _repository(data_root: str | Path) -> tuple[Git, str, str, str, bool]:
         tracking = True
     except ValueError:
         tracking = False
+    if standalone_only and not tracking:
+        raise MissingUpstream
     try:
         remote = git('config', '--get', f'branch.{branch}.remote')
         destination = git('config', '--get', f'branch.{branch}.merge')
@@ -42,6 +59,13 @@ def _repository(data_root: str | Path) -> tuple[Git, str, str, str, bool]:
             raise ValueError(
                 'Configure a Git upstream for this branch before synchronising'
             ) from exc
+    if standalone_only and (
+        remote not in git('remote').splitlines()
+        or not remote.isprintable()
+        or not destination.isprintable()
+        or remote.startswith('-')
+    ):
+        raise MissingUpstream
     if remote == '.' or not destination.startswith('refs/heads/'):
         raise ValueError('Git synchronisation requires an upstream branch on a remote')
     return git, remote, destination, prefix, tracking
@@ -50,7 +74,7 @@ def _repository(data_root: str | Path) -> tuple[Git, str, str, str, bool]:
 def _clean(git: Git) -> None:
     changes = git('status', '--porcelain', '--untracked-files=all')
     if changes:
-        raise ValueError(
+        raise LocalChanges(
             'Refresh stopped: uncommitted changes exist. Commit your work first '
             '(knot push handles knowledge data; application edits need a separate commit).'
             f'\n{changes}'
@@ -101,9 +125,16 @@ def _protect_history(git: Git, prefix: str, local: str, upstream: str) -> None:
 
 
 def refresh(
-    data_root: str | Path, *, plan: bool = False, reconcile: tuple[str, str] | None = None
+    data_root: str | Path,
+    *,
+    plan: bool = False,
+    reconcile: tuple[str, str] | None = None,
+    standalone_only: bool = False,
+    quiet: bool = False,
 ) -> None:
-    git, remote, destination, prefix, tracking = _repository(data_root)
+    git, remote, destination, prefix, tracking = _repository(
+        data_root, standalone_only=standalone_only
+    )
     if not tracking:
         raise ValueError(
             'No upstream commits available; use knot push for the initial dataset commit'
@@ -113,9 +144,11 @@ def refresh(
     _clean(git)
     branch = git('symbolic-ref', 'HEAD')
     local = git('rev-parse', 'HEAD')
-    print(f'Refreshing from: {remote} {destination}', file=sys.stderr)
+    if not quiet:
+        print(f'Refreshing from: {remote} {destination}', file=sys.stderr)
     try:
-        git('fetch', '--no-tags', '--', remote, destination)
+        scope = ('--no-recurse-submodules',) if standalone_only else ()
+        git('fetch', '--no-tags', *scope, '--', remote, destination)
         upstream = git('rev-parse', '--verify', 'FETCH_HEAD^{commit}')
         # Another fetch in this checkout can replace FETCH_HEAD with a different branch.
         if upstream != git('rev-parse', '--verify', '@{upstream}^{commit}'):
@@ -149,7 +182,8 @@ def refresh(
         raise ValueError(
             f'Refresh failed. Resolve the Git issue before retrying knot refresh.\n{exc}'
         ) from exc
-    print(result or 'Refresh complete.')
+    if not quiet:
+        print(result or 'Refresh complete.')
 
 
 def _proposal(git: Git, prefix: str, paths: list[str]) -> tuple[str, dict[str, Version]]:
@@ -176,8 +210,35 @@ def _proposal(git: Git, prefix: str, paths: list[str]) -> tuple[str, dict[str, V
     return state, files
 
 
-def push(data_root: str | Path) -> None:
-    git, remote, destination, prefix, tracking = _repository(data_root)
+@dataclass(frozen=True, repr=False)
+class PushPlan:
+    git: Git
+    remote: str
+    destination: str
+    prefix: str
+    tracking: bool
+    branch: str
+    tip: str
+    staged: list[str]
+    paths: list[str]
+    proposal: tuple[str, dict[str, Version]]
+    changes: str
+    pending: str
+    push_url: str | None
+
+
+def _single_target(git: Git, remote: str) -> str:
+    targets = git('remote', 'get-url', '--push', '--all', remote).splitlines()
+    if len(targets) != 1:
+        raise MissingUpstream
+    return targets[0]
+
+
+def prepare_push(data_root: str | Path, *, standalone_only: bool = False) -> PushPlan:
+    """Collect the identical publication scope for terminal and owner clients."""
+    git, remote, destination, prefix, tracking = _repository(
+        data_root, standalone_only=standalone_only
+    )
     excluded = tuple(prefix + name for name in TRANSIENTS)
     staged = git('diff', '--cached', '--no-relative', '--name-only', '-z').split('\0')
     if any(
@@ -195,30 +256,58 @@ def push(data_root: str | Path) -> None:
     ]
     branch = git('symbolic-ref', '--quiet', '--short', 'HEAD')
     proposal = _proposal(git, prefix, paths)
-    changes = git('status', '--short', '--untracked-files=all', '--', *paths)
+    changes = git(
+        'status',
+        '--porcelain' if standalone_only else '--short',
+        '--untracked-files=all',
+        '--',
+        *paths,
+    )
     if tracking:
         tip = git('rev-parse', 'HEAD')
-        pending = git('log', '--oneline', f'@{{upstream}}..{tip}')
+        output = (
+            ('--no-color', '--no-decorate', '--no-notes', '--no-show-signature')
+            if standalone_only
+            else ()
+        )
+        pending = git('log', '--oneline', *output, f'@{{upstream}}..{tip}')
     else:
         try:
             tip = git('rev-parse', 'HEAD')
             pending = git('log', '--oneline', tip)
         except ValueError:
             tip = pending = ''
-    print(f'Push destination: {remote} {destination}', file=sys.stderr)
-    if pending:
-        print(f'Pending commits (all will be pushed):\n{pending}', file=sys.stderr)
-    if changes:
-        print(f'Knowledge changes to commit:\n{changes}', file=sys.stderr)
-        message = console.ask('Commit message (Enter to cancel):').strip()
-        if not message:
-            print('Cancelled; nothing staged or committed.', file=sys.stderr)
-            return
+    return PushPlan(
+        git,
+        remote,
+        destination,
+        prefix,
+        tracking,
+        branch,
+        tip,
+        staged,
+        paths,
+        proposal,
+        changes,
+        pending,
+        _single_target(git, remote) if standalone_only else None,
+    )
+
+
+def publish(plan: PushPlan, message: str, *, quiet: bool = False) -> None:
+    """Apply only the reviewed plan. A later local commit is never pushed by accident."""
+    git, prefix, tip = plan.git, plan.prefix, plan.tip
+    remote, destination = plan.remote, plan.destination
+    if plan.changes:
+        if not message.strip():
+            raise ValueError('Expected a commit message')
         with dataset_lock(git.root, exclusive=True):
             index = git('diff', '--cached', '--no-relative', '--name-only', '-z')
-            if index.split('\0') != staged or proposal != _proposal(git, prefix, paths):
+            if index.split('\0') != plan.staged or plan.proposal != _proposal(
+                git, prefix, plan.paths
+            ):
                 raise ValueError('Changes while awaiting confirmation. Inspect and retry.')
-            changed_files = proposal[1]
+            changed_files = plan.proposal[1]
             if changed_files:
                 git(
                     'add',
@@ -227,28 +316,53 @@ def push(data_root: str | Path) -> None:
                     '--pathspec-file-nul',
                     input=''.join(f':(top,literal){name}\0' for name in changed_files),
                 )
-            print(git('commit', '-m', message), file=sys.stderr)
+            result = git('commit', '-m', message)
+            if not quiet:
+                print(result, file=sys.stderr)
             tip = git('rev-parse', 'HEAD')
-    elif not pending:
-        print('No knowledge changes or pending commits to push.', file=sys.stderr)
+    elif not plan.pending:
         return
     try:
         # A writer advancing the local branch after confirmation stays local.
-        if tracking:
+        if plan.tracking:
             protect_commits(git, prefix, git('rev-parse', '@{upstream}'), tip)
-        git('push', '--', remote, f'{tip}:{destination}')
+        scope = ()
+        if plan.push_url is not None:
+            if _single_target(git, remote) != plan.push_url:
+                raise ValueError('Push destination changed. Review the publication again.')
+            scope = ('--no-follow-tags', '--recurse-submodules=no')
+        git('push', *scope, '--', remote, f'{tip}:{destination}')
     except ValueError as exc:
         raise ValueError(
             f'Push failed; local commits are retained. Resolve the Git error and retry '
             f'knot push.\n{exc}'
         ) from exc
-    if not tracking:
+    if not plan.tracking:
         # Pushing an object ID cannot set branch tracking via --set-upstream.
         upstream = remote + '/' + destination.removeprefix('refs/heads/')
         try:
-            git('branch', f'--set-upstream-to={upstream}', '--', branch)
+            git('branch', f'--set-upstream-to={upstream}', '--', plan.branch)
         except ValueError as error:
             raise ValueError(
                 'Pushed the commit. Configure branch tracking before refreshing.'
             ) from error
-    print('Knowledge committed and pushed.' if changes else 'Pending commits pushed.')
+    if not quiet:
+        print('Knowledge committed and pushed.' if plan.changes else 'Pending commits pushed.')
+
+
+def push(data_root: str | Path) -> None:
+    plan = prepare_push(data_root)
+    print(f'Push destination: {plan.remote} {plan.destination}', file=sys.stderr)
+    if plan.pending:
+        print(f'Pending commits (all will be pushed):\n{plan.pending}', file=sys.stderr)
+    message = ''
+    if plan.changes:
+        print(f'Knowledge changes to commit:\n{plan.changes}', file=sys.stderr)
+        message = console.ask('Commit message (Enter to cancel):').strip()
+        if not message:
+            print('Cancelled; nothing staged or committed.', file=sys.stderr)
+            return
+    elif not plan.pending:
+        print('No knowledge changes or pending commits to push.', file=sys.stderr)
+        return
+    publish(plan, message)

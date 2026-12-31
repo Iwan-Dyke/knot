@@ -339,6 +339,15 @@ A failed push retains local commits, and retry does not create duplicate commits
 Use a private remote for personal data. See
 [ADR 0043](../design_decisions/0043-local-datasets-and-optional-git.md).
 
+### Synchronising from an owner editor
+
+An editor using [`knot.sync/1`](reference/python-api.md#owner-local-tasks-and-synchronisation)
+can request a clean fast-forward on a trusted standalone checkout with an
+existing upstream. Previewing a push inspects local state. Confirm the file
+list, destination and pending commits before publishing. Avoid other Git
+writers during the transfer. A failed push can leave a local commit for
+your next preview. Use the CLI for setup, mixed repositories or reconciliation.
+
 ### When reviews and curation diverge
 
 Commit local work first. A failed push already retained the local commit.

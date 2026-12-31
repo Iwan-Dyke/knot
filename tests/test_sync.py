@@ -34,6 +34,100 @@ class TestSync:
             check=True,
         ).stdout.strip()
 
+    def standalone(self):
+        (self.root / 'knot.json').write_text('{"schema_version":1}')
+        self.git('add', 'knot.json')
+        self.git('commit', '-m', 'Dataset marker')
+        self.git('push')
+
+    def test_owner_sync_requires_a_standalone_tracked_dataset(self):
+        from knot.interfaces import sync_client
+
+        assert sync_client.CONTRACT == 'knot.sync/1'
+        self.standalone()
+        assert sync_client.preview(self.root) == {'state': 'sync_clean'}
+        nested = self.root / 'data'
+        (nested / 'knot.json').write_text('{"schema_version":1}')
+        assert sync_client.preview(nested) == {'state': 'sync_setup'}
+        self.git('branch', '--unset-upstream')
+        assert sync_client.pull(self.root) == {'state': 'sync_setup'}
+        assert sync_client.preview(self.root) == {'state': 'sync_setup'}
+
+    def test_review_covers_other_changes_pending_commits_and_destination(self, capsys):
+        from knot.interfaces import sync_client
+
+        self.standalone()
+        before = self.git('rev-parse', 'HEAD')
+        self.git('commit', '--allow-empty', '-m', 'Other local commit')
+        other = self.root / 'other note.txt'
+        other.write_text('Private content')
+        review = sync_client.preview(self.root)
+        assert review['state'] == 'sync_review'
+        assert review['remote'] == 'origin' and review['branch'] == 'main'
+        assert 'Other local commit' in review['pending'] and 'other note.txt' in review['changes']
+        assert 'Private content' not in str(review) and str(self.root) not in str(review)
+        assert self.git('diff', '--cached', '--name-only') == ''
+        assert sync_client.pull(self.root) == {'state': 'sync_dirty'}
+        other.write_text('Different bytes')
+        assert sync_client.push(self.root, review['token']) == {'state': 'sync_changed'}
+        review = sync_client.preview(self.root)
+        self.git('remote', 'set-url', '--push', 'origin', str(self.remote / 'missing'))
+        assert sync_client.push(self.root, review['token']) == {'state': 'sync_changed'}
+        assert self.git('diff', '--cached', '--name-only') == ''
+        assert self.git('rev-parse', '@{upstream}') == before
+        # A failed transfer retains the local commit. Even a pending-only retry
+        # requires a new review, and must not duplicate the commit.
+        review = sync_client.preview(self.root)
+        assert sync_client.push(self.root, review['token']) == {'state': 'sync_failed'}
+        tip = self.git('rev-parse', 'HEAD')
+        self.git('remote', 'set-url', '--push', 'origin', str(self.remote))
+        retry = sync_client.preview(self.root)
+        assert retry['pending'] and not retry['changes']
+        assert sync_client.push(self.root, '') == {'state': 'sync_changed'}
+        assert self.git('rev-parse', '@{upstream}') == before
+        assert sync_client.push(self.root, retry['token']) == {'state': 'sync_pushed'}
+        assert self.git('rev-parse', '@{upstream}') == self.git('rev-parse', 'HEAD') == tip
+        assert sync_client.preview(self.root) == {'state': 'sync_clean'}
+        assert capsys.readouterr() == ('', '')
+
+    def test_owner_pull_uses_existing_guarded_refresh(self, capsys):
+        from knot.interfaces import sync_client
+
+        self.standalone()
+        self.advance_remote()
+        assert sync_client.pull(self.root) == {'state': 'sync_pulled'}
+        assert (self.root / 'data/remote-note.txt').is_file()
+        assert capsys.readouterr() == ('', '')
+
+    def test_owner_preview_names_each_changed_head_once_without_body_text(self):
+        from knot.interfaces import sync_client
+        from knot.writing.notes import create_note, save_note
+
+        self.standalone()
+        item = create_note(self.root, 'Private passage', title='First note')
+        save_note(self.root, item['note'], 'Private revision', expected=item['revision'])
+        create_note(self.root, 'Private task', title='Another note')
+        preview = sync_client.preview(self.root)
+        assert preview['notes'] == ['Another note', 'First note']
+        assert 'Private' not in str(preview)
+        assert sync_client.push(self.root, preview['token']) == {'state': 'sync_pushed'}
+        assert sync_client.preview(self.root) == {'state': 'sync_clean'}
+
+    def test_owner_push_cannot_publish_unlisted_tags_or_multiple_targets(self):
+        from knot.interfaces import sync_client
+
+        self.standalone()
+        self.git('config', 'push.followTags', 'true')
+        self.git('commit', '--allow-empty', '-m', 'Ordinary local commit')
+        self.git('tag', '-a', 'unreviewed', '-m', 'Private annotation')
+        self.git('remote', 'set-url', '--add', '--push', 'origin', str(self.remote))
+        self.git('remote', 'set-url', '--add', '--push', 'origin', str(self.remote / 'another'))
+        assert sync_client.preview(self.root) == {'state': 'sync_setup'}
+        self.git('config', '--unset-all', 'remote.origin.pushurl')
+        review = sync_client.preview(self.root)
+        assert sync_client.push(self.root, review['token']) == {'state': 'sync_pushed'}
+        assert self.git('ls-remote', '--tags', 'origin') == ''
+
     def test_commit_and_push_with_literal_message(self):
         (self.root / 'data/note.txt').write_text('Updated')
         message = 'Notes with $(touch unwanted) and `literal` text'

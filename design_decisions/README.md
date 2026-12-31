@@ -8,6 +8,7 @@ operate them. The [release checklist](../docs/release.md) tracks pending deliver
 
 | Topic | Start here |
 | --- | --- |
+| Owner editor synchronisation | [0076](0076-review-owner-editor-sync.md) (Proposed) |
 | Open-source distribution and data separation | [0038](0038-open-source-tool-and-private-datasets.md), [0042](0042-retire-experiments-and-export-tool-only.md), [0043](0043-local-datasets-and-optional-git.md), [0064](0064-reproducible-contributor-checks.md) (Proposed) |
 | Storage, source preservation and native notes | [0002](0002-portable-rdf-storage.md), [0009](0009-auditable-archive-migration.md), [0022](0022-native-free-text-knowledge-and-entity-notes.md) |
 | Claims, reviews and identity | [0003](0003-assertions-and-provenance.md), [0010](0010-persistent-assertion-review.md), [0011](0011-resolve-confirmed-identities-in-query-view.md), [0029](0029-semantic-integrity-and-explicit-identity-resolution.md) |
@@ -155,6 +156,7 @@ not current command references; use the linked guides for today's behaviour.
 | [0071](0071-viewer-review.md) | Review one relationship or entity match against its source | Proposed | Implemented in the local app with offline inspection |
 | [0072](0072-app-and-export.md) | Separate opening KNOT from exporting a file | Proposed | Implemented in the checkout |
 | [0074](0074-coherent-local-reads-and-reviews.md) | Keep local reads and reviews coherent | Proposed | Local implementation and synthetic fault tests |
+| [0076](0076-review-owner-editor-sync.md) | Review publication from an owner editor | Proposed | Local implementation and synthetic Git tests |
 
 ## Add or revise a decision
 

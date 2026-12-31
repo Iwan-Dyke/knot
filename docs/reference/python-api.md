@@ -147,6 +147,38 @@ index_note_revisions(root)
 This verifies the old committed ancestry and replaces only the registry. Immutable
 bodies/manifests and assertion reviews are unchanged. MCP never runs this write.
 
+## Owner-local tasks and synchronisation
+
+Use an explicit canonical dataset `Path` with whole-dataset owner permission.
+Both interfaces are local Python calls. Neither exposes a network listener or
+changes the selected dataset or MCP grants.
+
+- `knot.interfaces.task_client` advertises `CONTRACT == 'knot.tasks/1'`.
+  For a `project(root, update)` decision supply the displayed `id`, `revision`,
+  `expected` checklist head and `command`. Only `complete` accepts an optional
+  `completion_note`. Require `COMPLETION_NOTE_LIMIT` before offering it. Older
+  builds ignore extra fields. Omit the field to skip. Otherwise send one
+  nonblank plain line up to the advertised 500 Unicode characters. On success
+  a completed row returns that text separately from its source and reason.
+  Read the projection again on `conflict`.
+- `knot.interfaces.sync_client` advertises `CONTRACT == 'knot.sync/1'`.
+  `preview(root)` returns `sync_clean` or `sync_review`. Show the remote alias
+  and branch, note titles, complete file changes, commit message and pending
+  commits before asking for confirmation. Titles come from changed local note
+  heads and do not summarise pending commits. Pass only the reviewed `token`
+  to `push(root, token)`. A successful publish returns `sync_pushed`. Recheck
+  `sync_changed` with a fresh preview and a new confirmation.
+- `pull(root)` returns `sync_pulled` after a clean guarded fast-forward or an
+  already up-to-date checkout. `sync_dirty` means local changes prevented the
+  pull. `sync_setup` requires the owner to check the standalone repository and
+  upstream. On `sync_failed` inspect local state before any retry. The
+  interface returns no raw Git errors, credentials or remote URLs.
+
+Transfer commands run the owner's configured Git. Call them only after an
+explicit request, in a trusted checkout with a private upstream. A preview
+token checks freshness and cannot grant access. Callers must protect file
+names, titles and commit subjects as private data.
+
 ## Owner-local text clients
 
 Trusted, local editors can use `knot.interfaces.text_client`. Require
